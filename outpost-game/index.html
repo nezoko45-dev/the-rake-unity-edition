@@ -202,14 +202,14 @@ function updateRake(dt){
  const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];
  const actor=rake.userData.portalActor||(rake.userData.portalActor={pos:rake.position,group:rake});actor.pos=rake.position;
  thinkTimer-=dt;rake.userData.senseTimer=Math.max(0,(rake.userData.senseTimer||0)-dt);
- // 45-unit perception radius, with a small lock hysteresis so a moving target
- // does not flicker in and out of the sensor at the boundary.
+ // No perception-distance limit: consider every living target that has a
+ // reachable projection on the currently streamed polygon navigation mesh.
  const currentValid=target&&target.alive&&targets.includes(target);
  let best=null,bestScore=Infinity;
  if((!currentValid&&rake.userData.senseTimer<=0)||(currentValid&&thinkTimer<=0)){
   rake.userData.senseTimer=.45;
   for(const candidate of targets){
-   const range=dist(rake.position,candidate.pos);if(range>45)continue;
+   const range=dist(rake.position,candidate.pos);
    const navPoint=rakeClosestNavPoint(candidate.pos.x,candidate.pos.z,12);if(!navPoint)continue;
    const route=rakePortalPath(rake.position.x,rake.position.z,navPoint.x,navPoint.z);if(!route||route.length<2)continue;
    const score=range+dist(candidate.pos,navPoint)*2.2;
