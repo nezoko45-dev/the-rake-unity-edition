@@ -83,13 +83,12 @@ function scoreRakeDirection(actor,goal,dt,speed){
  }
  setRakeRayLine(rakeWallRay,origin,wallEnd,!!nearest);
 
- const blocked=!!targetHit;
+ // Wall guidance is persistent: target-ray visibility does not switch it off.
+ // The target ray remains a visual/diagnostic ray only.
  let moveDirection=targetDirection.clone();
- if(!blocked){
-  ud.rakeWallSide=0;ud.rakeWallObstacle=null;
- }else if(nearest&&wallDirection){
-  // Pick a side once per obstacle and keep it until the target ray clears.
-  // This prevents left/right oscillation when the Rake is between trees.
+ if(nearest&&wallDirection){
+  // Pick a side once per obstacle and keep following that wall even when
+  // the target ray is clear. This prevents LOS flicker and side oscillation.
   if(ud.rakeWallObstacle!==nearest||!ud.rakeWallSide){
    const tangentA=new THREE.Vector3(-wallDirection.z,0,wallDirection.x);
    const tangentB=tangentA.clone().negate();
