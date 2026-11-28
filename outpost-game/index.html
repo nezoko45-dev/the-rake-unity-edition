@@ -19,7 +19,7 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const obstacles=[],obstacleMeshes=[];const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let rakeNavNeedsBuild=false;let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
+const obstacles=[],obstacleMeshes=[];const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
 function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52,record={x,z,r:.72,meshes:[]};const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);record.meshes.push(trunk);for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown);record.meshes.push(crown)}for(const mesh of record.meshes)mesh.userData.rakeObstacle=record;obs.push(record)}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunkMap.has(key))return;const items=[],obs=[];let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
 const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
@@ -32,7 +32,6 @@ function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.f
    Each tree/rock contributes an expanded circular forbidden footprint.
    Candidate travel directions are scored analytically against those
    footprints; no navmesh, raycasts, triangle graph, or portal routing. */
-let rakeNavVisible=false;
 function scoreRakeDirection(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt||!goal)return false;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,goalDistance=Math.hypot(dx,dz);
@@ -40,7 +39,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
  const desired=Math.atan2(dx,dz);
  const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
- const candidates=48;
+ const candidates=49;
  let best=null,bestScore=-Infinity;
  for(let i=0;i<candidates;i++){
   const angle=current+((i/(candidates-1))-.5)*Math.PI*2;
@@ -113,7 +112,7 @@ const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=r+o.r;if(dx*dx+dz*dz<min*min)return false}return true}
-function moveSurvivorWithRayAvoidance(actor,goal,dt,speed,radius=.65){
+function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed,radius=.65){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
  const vx=dx/d,vz=dz/d;
