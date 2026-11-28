@@ -97,7 +97,9 @@ function rakeClippedPortalPath(sx,sz,gx,gz){
  if(!rakeClippedNavTriangles.length||!rakeClippedNavInside(sx,sz)||!rakeClippedNavInside(gx,gz))return null;
  if(rakeClippedNavSegmentClear(sx,sz,gx,gz,.2))return[{x:sx,z:sz},{x:gx,z:gz}];
  const start=rakeFindClippedTriangle(sx,sz),goal=rakeFindClippedTriangle(gx,gz);if(!start||!goal)return null;
- const open=[],costs=new Map([[start.id,0]]),parents=new Map(),via=new Map(),closed=new Set();
+ // Greedy corridor discovery: rank candidate triangles by remaining distance
+ // to the goal. The funnel, not triangle centers, controls actual movement.
+ const open=[],parents=new Map(),via=new Map(),closed=new Set(),queued=new Set([start.id]);
  const push=(node,f)=>{const q={node,f};open.push(q);let i=open.length-1;while(i>0){const p=(i-1)>>1;if(open[p].f<=f)break;open[i]=open[p];i=p}open[i]=q};
  const pop=()=>{const first=open[0],last=open.pop();if(open.length){let i=0;while(true){let c=i*2+1;if(c>=open.length)break;if(c+1<open.length&&open[c+1].f<open[c].f)c++;if(open[c].f>=last.f)break;open[i]=open[c];i=c}open[i]=last}return first};
  const heuristic=n=>Math.hypot(n.x-gx,n.z-gz);push(start,heuristic(start));
@@ -114,7 +116,7 @@ function rakeClippedPortalPath(sx,sz,gx,gz){
    for(let i=0;i<route.length-1;i++)if(!rakeClippedNavSegmentClear(route[i].x,route[i].z,route[i+1].x,route[i+1].z,.16))return null;
    return route;
   }
-  for(const link of cur.links){const next=rakeClippedNavTriangles[link.to];if(!next||closed.has(next.id))continue;const nextCost=(costs.get(cur.id)||0)+Math.hypot(next.x-cur.x,next.z-cur.z);if(nextCost>=(costs.get(next.id)??Infinity))continue;costs.set(next.id,nextCost);parents.set(next.id,cur.id);via.set(next.id,{...link,node:cur});push(next,nextCost+heuristic(next))}
+  for(const link of cur.links){const next=rakeClippedNavTriangles[link.to];if(!next||closed.has(next.id)||queued.has(next.id))continue;queued.add(next.id);parents.set(next.id,cur.id);via.set(next.id,{...link,node:cur});push(next,heuristic(next))}
  }
  return null;
 }
