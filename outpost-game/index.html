@@ -38,11 +38,41 @@ function scoreRakeDirection(actor,goal,dt,speed){
  if(goalDistance<.12)return false;
  const desired=Math.atan2(dx,dz);
  const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+ const ud=rake.userData;
+ // A 90-degree forward FOV checks obstacle bounds (the circular footprints),
+ // replacing ray probes. LOS is tested analytically against those same bounds.
+ const losBlocked=obstacles.some(o=>{
+  const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z;
+  const along=THREE.MathUtils.clamp((ox*dx+oz*dz)/(goalDistance*goalDistance),0,1);
+  const px=actor.pos.x+dx*along,pz=actor.pos.z+dz*along;
+  return Math.hypot(o.x-px,o.z-pz)<(o.r||.7)+.92;
+ });
+ const halfFov=Math.PI/4;
+ const fovObstacle=obstacles.some(o=>{
+  const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z,d=Math.hypot(ox,oz);
+  if(d>.1&&d>5.5)return false;
+  const angle=Math.atan2(ox,oz);
+  const delta=Math.atan2(Math.sin(angle-current),Math.cos(angle-current));
+  return Math.abs(delta)<=halfFov&&(d<=(o.r||.7)+.92+5.5);
+ });
+ ud.rakeBypassTimer=Math.max(0,(ud.rakeBypassTimer??8)-frameDt);
+ if(losBlocked&&fovObstacle){
+  // Every blocked-LOS frame refreshes the eight-second lock window.
+  ud.rakeBypassTimer=8;
+ }else if(!losBlocked){
+  // A clear target LOS immediately releases the bypass direction.
+  ud.rakeBypassTimer=0;ud.rakeBypassHeading=null;
+ }
+ const locked=losBlocked&&ud.rakeBypassTimer>0&&Number.isFinite(ud.rakeBypassHeading);
  const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
- const candidates=49;
+ const candidates=locked?1:49;
  let best=null,bestScore=-Infinity;
  for(let i=0;i<candidates;i++){
-  const angle=current+((i/(candidates-1))-.5)*Math.PI*2;
+  const angle=locked?ud.rakeBypassHeading:current+((i/(candidates-1))-.5)*Math.PI*2;
+  if(!locked&&losBlocked&&fovObstacle){
+   const rel=Math.atan2(Math.sin(angle-current),Math.cos(angle-current));
+   if(Math.abs(rel)>halfFov)continue;
+  }
   const vx=Math.sin(angle),vz=Math.cos(angle);
   const endX=actor.pos.x+vx*lookAhead,endZ=actor.pos.z+vz*lookAhead;
   const futureDistance=Math.hypot(goal.x-endX,goal.z-endZ);
@@ -64,26 +94,23 @@ function scoreRakeDirection(actor,goal,dt,speed){
     const escapeCredit=startDistance<required?Math.max(0,endDistance-startDistance):0;
     clearancePenalty+=penetration*penetration*34;
     clearancePenalty-=escapeCredit*22;
-   }else if(minDistance<required+1.5){
-    clearancePenalty+=(required+1.5-minDistance)*1.7;
-   }
+   }else if(minDistance<required+1.5)clearancePenalty+=(required+1.5-minDistance)*1.7;
    clearanceBonus+=Math.min(1.5,Math.max(0,minDistance-required))*.025;
   }
   const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus;
   if(score>bestScore){bestScore=score;best={angle,vx,vz}}
  }
  if(!best)return false;
+ if(losBlocked&&fovObstacle&&!locked)ud.rakeBypassHeading=best.angle;
  const turnDelta=Math.atan2(Math.sin(best.angle-current),Math.cos(best.angle-current));
  actor.heading=current+THREE.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
  actor.group.rotation.y=actor.heading;
  const vx=Math.sin(actor.heading),vz=Math.cos(actor.heading);
  const step=Math.min(speed*frameDt,goalDistance);
  const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
- // Cutout collision guard: the scoring system steers around footprints;
- // this final analytic check prevents the body entering one on a sharp turn.
  if(!obstacleClear(nx,nz,.92)){
-  actor.heading=best.angle;
-  actor.group.rotation.y=actor.heading;
+  if(locked)return false;
+  actor.heading=best.angle;actor.group.rotation.y=actor.heading;
   const sx=actor.pos.x+Math.sin(actor.heading)*step*.55;
   const sz=actor.pos.z+Math.cos(actor.heading)*step*.55;
   if(!obstacleClear(sx,sz,.92))return false;
