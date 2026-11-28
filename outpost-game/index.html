@@ -27,7 +27,7 @@ const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.r
 for(let i=0;i<24;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<9||Math.abs(z)<7)continue;pine(x,z,6+cr()*9,items,obs)}
 for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock);o.position.set(x,rr*.55,z);scene.add(o);items.push(o);obs.push({x,z,r:rr})}
 chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);rakeNavNeedsBuild=true}
-function updateChunks(){const p=controls.getObject().position,cx=Math.floor(p.x/CHUNK),cz=Math.floor(p.z/CHUNK);for(let x=cx-CHUNK_RADIUS;x<=cx+CHUNK_RADIUS;x++)for(let z=cz-CHUNK_RADIUS;z<=cz+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){if(Math.abs(c.cx-cx)>CHUNK_RADIUS+1||Math.abs(c.cz-cz)>CHUNK_RADIUS+1){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}chunkMap.delete(key);rakeNavNeedsBuild=true}}if(rakeNavNeedsBuild){buildRakeNavmesh();rakeNavNeedsBuild=false}}
+function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}chunkMap.delete(key);rakeNavNeedsBuild=true}}if(rakeNavNeedsBuild){buildRakeNavmesh();rakeNavNeedsBuild=false}}
 
 /* Polygon-clipped forest navmesh. Triangles share real edge portals;
    the Rake follows a funnel-smoothed corridor, never triangle centres. */
@@ -92,12 +92,12 @@ function rakePortalPath(sx,sz,gx,gz){
  return null;
 }
 function buildRakeNavmesh(){
- const floor=(()=>{let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;for(const ch of chunkMap.values()){minX=Math.min(minX,ch.cx*CHUNK-CHUNK/2);maxX=Math.max(maxX,ch.cx*CHUNK+CHUNK/2);minZ=Math.min(minZ,ch.cz*CHUNK-CHUNK/2);maxZ=Math.max(maxZ,ch.cz*CHUNK+CHUNK/2)}return{minX,maxX,minZ,maxZ}})();
- if(!Number.isFinite(floor.minX))return;
- const floorPoly=[[[floor.minX,floor.minZ],[floor.maxX,floor.minZ],[floor.maxX,floor.maxZ],[floor.minX,floor.maxZ],[floor.minX,floor.minZ]]];
+ const floorPolys=[...chunkMap.values()].map(ch=>{const x=ch.cx*CHUNK,z=ch.cz*CHUNK,h=CHUNK/2;return [[[x-h,z-h],[x+h,z-h],[x+h,z+h],[x-h,z+h],[x-h,z-h]]]});
+ if(!floorPolys.length)return;
+ const floorUnion=polygonClipping.union(...floorPolys);
  const clips=obstacles.map(o=>{const ring=[];const radius=o.r+1.08;for(let i=0;i<16;i++){const a=i*Math.PI*2/16;ring.push([o.x+Math.cos(a)*radius,o.z+Math.sin(a)*radius])}ring.push(ring[0]);return [ring]});
  const merged=clips.length?polygonClipping.union(...clips):[];
- const regions=clips.length?polygonClipping.difference(floorPoly,merged):floorPoly;
+ const regions=clips.length?polygonClipping.difference(floorUnion,merged):floorUnion;
  rakeClippedNavRegions=regions;rakeBuildPortalGraph(regions);
  if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
  const positions=[],indices=[];
@@ -150,8 +150,8 @@ function makeSurvivor(x,z,i){const root=new THREE.Group();const torso=new THREE.
 const allies=[];for(let i=0;i<6;i++){const a=rand()*Math.PI*2,r=24+rand()*35;allies.push(makeSurvivor(Math.cos(a)*r,Math.sin(a)*r,i))}
 const loader=new GLTFLoader();let rake=null,rakeMixer=null,rakeActions={},rakeCurrent=null;const RAKE_SPAWN=new THREE.Vector3(0,0,-6);
 function chooseClip(names,patterns){return names.find(n=>patterns.some(p=>p.test(n)))}
-loader.load('../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.setScalar(.85);model.position.copy(RAKE_SPAWN);model.updateMatrixWorld(true);const rakeBounds=new THREE.Box3().setFromObject(model);model.position.y+=Math.max(.08,-rakeBounds.min.y+.08);model.updateMatrixWorld(true);scene.add(model);rake=model;rakeMixer=new THREE.AnimationMixer(model);const names=g.animations.map(c=>c.name);const specs={idle:[/idle/i,/stand/i],walk:[/walk/i],run:[/run/i],attack:[/attack/i,/hit/i],retreat:[/retreat/i,/scream/i]};for(const [key,patterns] of Object.entries(specs)){const clip=g.animations.find(c=>patterns.some(p=>p.test(c.name)));if(clip){const action=rakeMixer.clipAction(clip);action.setLoop(key==='attack'||key==='retreat'?THREE.LoopOnce:THREE.LoopRepeat);if(key==='attack'||key==='retreat')action.clampWhenFinished=true;rakeActions[key]=action}}playRake('idle');},undefined,e=>{console.error(e);notice('Rake model failed to load. Check Assets/the raker.glb')});
-function playRake(name){if(!rakeActions[name])return;if(rakeCurrent===rakeActions[name])return;if(rakeCurrent)rakeCurrent.fadeOut(.18);rakeCurrent=rakeActions[name];rakeCurrent.reset().fadeIn(.18).play()}
+loader.load('../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.setScalar(.85);model.position.copy(RAKE_SPAWN);model.updateMatrixWorld(true);const rakeBounds=new THREE.Box3().setFromObject(model);model.position.y+=Math.max(.08,-rakeBounds.min.y+.08);model.updateMatrixWorld(true);scene.add(model);rake=model;rakeMixer=new THREE.AnimationMixer(model);const names=g.animations.map(c=>c.name);const specs={idle:[/idle/i,/stand/i],walk:[/walk/i],run:[/run/i],attack:[/attack|hit|bite|strike|swipe|kill/i],retreat:[/retreat/i,/scream/i]};for(const [key,patterns] of Object.entries(specs)){const clip=g.animations.find(c=>patterns.some(p=>p.test(c.name)));if(clip){const action=rakeMixer.clipAction(clip);action.setLoop(key==='attack'||key==='retreat'?THREE.LoopOnce:THREE.LoopRepeat);if(key==='attack'||key==='retreat')action.clampWhenFinished=true;rakeActions[key]=action}}playRake('idle');},undefined,e=>{console.error(e);notice('Rake model failed to load. Check Assets/the raker.glb')});
+function playRake(name,restart=false){const next=rakeActions[name];if(!next)return;if(rakeCurrent===next&&!restart&&next.isRunning())return;if(rakeCurrent&&rakeCurrent!==next)rakeCurrent.fadeOut(.14);rakeCurrent=next;rakeCurrent.reset().fadeIn(.14).play()}
 const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url));const night=new Audio(new URL('../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url));const hunt=new Audio(new URL('../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));day.loop=night.loop=hunt.loop=true;day.volume=night.volume=.45;hunt.volume=.62;let nightPhase=true,huntActive=false;const DAY_LENGTH=150,NIGHT_LENGTH=450,PHASE_LENGTH=DAY_LENGTH+NIGHT_LENGTH;
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
@@ -204,7 +204,7 @@ function updateRake(dt){
  thinkTimer-=dt;rake.userData.senseTimer=Math.max(0,(rake.userData.senseTimer||0)-dt);
  // 45-unit perception radius, with a small lock hysteresis so a moving target
  // does not flicker in and out of the sensor at the boundary.
- const currentValid=target&&target.alive&&targets.includes(target)&&dist(rake.position,target.pos)<=50;
+ const currentValid=target&&target.alive&&targets.includes(target);
  let best=null,bestScore=Infinity;
  if((!currentValid&&rake.userData.senseTimer<=0)||(currentValid&&thinkTimer<=0)){
   rake.userData.senseTimer=.45;
@@ -233,18 +233,19 @@ function updateRake(dt){
   }
   const d=dist(rake.position,target.pos),goal=rake.userData.huntGoal||target.pos,goalDistance=dist(rake.position,goal);
   if(d<=3.4){
-   rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);playRake('attack');
-   if(rakeAttack<=0){damage(target,target===player?28:24);rakeAttack=2.2}
+   rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);
+   if(rakeAttack<=0){playRake('attack',true);damage(target,target===player?28:24);rakeAttack=2.2}
+   else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else if(goalDistance>.28){
    const moved=moveRakeThroughPortals(actor,goal,dt,d<13?10:8.2);
-   if(moved){rake.userData.noProgress=0;playRake(d<18?'run':'walk')}
+   if(moved){rake.userData.noProgress=0;playRake(d<=45?'run':'walk')}
    else{
-    rake.userData.noProgress=(rake.userData.noProgress||0)+dt;actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;playRake('walk');
+    rake.userData.noProgress=(rake.userData.noProgress||0)+dt;actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;playRake(d<=45?'run':'walk');
     if(rake.userData.noProgress>1.25){thinkTimer=0;rake.userData.noProgress=0}
    }
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
-  }else{actor.funnelRoute=null;thinkTimer=0;playRake('walk');if(aiLabel)aiLabel.textContent='RAKE AI · REACQUIRING TARGET'}
+  }else{actor.funnelRoute=null;thinkTimer=0;playRake(d<=45?'run':'walk');if(aiLabel)aiLabel.textContent='RAKE AI · REACQUIRING TARGET'}
   const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
   const forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));setHuntMusic(d<60&&forward.dot(toTarget)>.65);
   return;
