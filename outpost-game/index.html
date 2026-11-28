@@ -95,7 +95,6 @@ function rakeFunnelPath(start,goal,portals){
 }
 function rakeClippedPortalPath(sx,sz,gx,gz){
  if(!rakeClippedNavTriangles.length||!rakeClippedNavInside(sx,sz)||!rakeClippedNavInside(gx,gz))return null;
- if(rakeClippedNavSegmentClear(sx,sz,gx,gz,.2))return[{x:sx,z:sz},{x:gx,z:gz}];
  const start=rakeFindClippedTriangle(sx,sz),goal=rakeFindClippedTriangle(gx,gz);if(!start||!goal)return null;
  // Greedy corridor discovery: rank candidate triangles by remaining distance
  // to the goal. The funnel, not triangle centers, controls actual movement.
@@ -112,21 +111,9 @@ function rakeClippedPortalPath(sx,sz,gx,gz){
     const cross=dx*(link.a.z-mz)-dz*(link.a.x-mx);
     return cross>0?{left:link.a,right:link.b}:{left:link.b,right:link.a};
    });
-   const clearRoute=route=>route.length>=2&&route.every((p,i)=>i===0||rakeClippedNavSegmentClear(route[i-1].x,route[i-1].z,p.x,p.z,.12));
-   const route=rakeFunnelPath({x:sx,z:sz},{x:gx,z:gz},portals);
-   if(clearRoute(route))return route;
-   // Robust fallback: walk triangle interiors and cross each shared portal.
-   // Every leg stays within one triangle or its immediate neighbour.
-   const safe=[{x:sx,z:sz}];
-   for(let i=0;i<links.length;i++){
-    const from=links[i].node,to=rakeClippedNavTriangles[links[i].to],mid=links[i].mid;
-    const center={x:from.x,z:from.z};
-    if(Math.hypot(safe[safe.length-1].x-center.x,safe[safe.length-1].z-center.z)>.08)safe.push(center);
-    safe.push({x:mid.x,z:mid.z});
-    if(i===links.length-1)safe.push({x:to.x,z:to.z});
-   }
-   safe.push({x:gx,z:gz});
-   return clearRoute(safe)?safe:null;
+   // The corridor is defined exclusively by shared portals. Funnel corners
+   // are the only intermediate steering points; never route through triangle centers.
+   return rakeFunnelPath({x:sx,z:sz},{x:gx,z:gz},portals);
   }
   for(const link of cur.links){const next=rakeClippedNavTriangles[link.to];if(!next||closed.has(next.id)||queued.has(next.id))continue;queued.add(next.id);parents.set(next.id,cur.id);via.set(next.id,{...link,node:cur});push(next,heuristic(next))}
  }
@@ -143,8 +130,14 @@ function rakeClippedNavBuild(){
  const positions=[],indices=[];let base=0;
  for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
   const flat=[...rings[0],...rings.slice(1).flat()];const tris=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  for(const p of flat)positions.push(p.x,.035,p.y);
-  for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
+  // Refine the displayed surface into small triangles without multiplying
+  // the runtime portal graph or its pathfinding cost.
+  const splitFace=(a,b,c,depth)=>{
+   if(depth<=0){const n=positions.length/3;positions.push(a.x,.035,a.y,b.x,.035,b.y,c.x,.035,c.y);indices.push(n,n+1,n+2);return}
+   const ab={x:(a.x+b.x)*.5,y:(a.y+b.y)*.5},bc={x:(b.x+c.x)*.5,y:(b.y+c.y)*.5},ca={x:(c.x+a.x)*.5,y:(c.y+a.y)*.5};
+   splitFace(a,ab,ca,depth-1);splitFace(ab,b,bc,depth-1);splitFace(ca,bc,c,depth-1);splitFace(ab,bc,ca,depth-1);
+  };
+  for(const tri of tris)splitFace(flat[tri[0]],flat[tri[1]],flat[tri[2]],2);
  }
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
  const navGroup=new THREE.Group();navGroup.name='Clipped triangulated forest navigation mesh';
@@ -294,26 +287,46 @@ function bridgeClear(ax,az,bx,bz){
 }
 function triangleNavMove(actor,goal,dt,speed){
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||speed<=0)return false;
- if(rakeGlobalObstacleMap.dirty)rebuildRakeGlobalObstacleMap();
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
  let route=actor.funnelRoute;
- const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>1.0;
+ const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>2.0;
  const retryFailed=!route&&elapsed>=(actor.funnelRetryAt||0);
- if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.65){
+ if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>1.35){
   route=rakeClippedPortalPath(actor.x,actor.z,goal.x,goal.z);
-  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.3;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
+  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.6;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
  }
  if(!route||route.length<2)return false;
  let i=actor.funnelIndex||1;
- while(i<route.length-1&&Math.hypot(route[i].x-actor.x,route[i].z-actor.z)<.22)i++;
+ while(i<route.length-1&&Math.hypot(route[i].x-actor.x,route[i].z-actor.z)<.28)i++;
  actor.funnelIndex=i;
- const waypoint=route[i],dx=waypoint.x-actor.x,dz=waypoint.z-actor.z,d=Math.hypot(dx,dz);
- if(d<.025)return false;
- const step=Math.min(d,speed*frameDt),nx=actor.x+dx/d*step,nz=actor.z+dz/d*step;
- if(!rakeClippedNavSegmentClear(actor.x,actor.z,nx,nz,.16)||!rakeClippedNavInside(nx,nz)){
-  actor.funnelRoute=null;actor.funnelAt=0;return false;
+ // Aim ahead along the funnel polyline so the actor arcs through portal openings
+ // instead of snapping its heading at each funnel corner.
+ const lookDistance=1.35;let lookX=route[i].x,lookZ=route[i].z,remaining=lookDistance;
+ for(let j=i;j<route.length;j++){
+  const ax=j===i?actor.x:route[j-1].x,az=j===i?actor.z:route[j-1].z,bx=route[j].x,bz=route[j].z;
+  const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
+  if(len>=remaining&&len>1e-6){lookX=ax+dx/len*remaining;lookZ=az+dz/len*remaining;break}
+  remaining-=len;lookX=bx;lookZ=bz;
  }
- actor.x=nx;actor.z=nz;actor.yaw=Math.atan2(dx,dz);return step>.0001;
+ let dx=lookX-actor.x,dz=lookZ-actor.z,d=Math.hypot(dx,dz);
+ if(d<.025){dx=route[i].x-actor.x;dz=route[i].z-actor.z;d=Math.hypot(dx,dz)}
+ if(d<.025)return false;
+ const desiredX=dx/d,desiredZ=dz/d;
+ if(!Number.isFinite(actor.steerX)||!Number.isFinite(actor.steerZ)){actor.steerX=desiredX;actor.steerZ=desiredZ}
+ const blend=1-Math.exp(-frameDt*7.5);
+ let sx=actor.steerX+(desiredX-actor.steerX)*blend,sz=actor.steerZ+(desiredZ-actor.steerZ)*blend,sl=Math.hypot(sx,sz);
+ if(sl>1e-6){sx/=sl;sz/=sl}else{sx=desiredX;sz=desiredZ}
+ const step=Math.min(speed*frameDt,Math.max(.025,d)),nx=actor.x+sx*step,nz=actor.z+sz*step;
+ if(!rakeClippedNavSegmentClear(actor.x,actor.z,nx,nz,.16)){
+  // Tighten the steering toward the next portal corner if the smoothed arc
+  // would leave the clipped walkable surface.
+  const wx=route[i].x-actor.x,wz=route[i].z-actor.z,wl=Math.hypot(wx,wz);
+  if(wl<.025)return false;
+  const tx=actor.x+wx/wl*step,tz=actor.z+wz/wl*step;
+  if(!rakeClippedNavSegmentClear(actor.x,actor.z,tx,tz,.16)){actor.funnelRoute=null;actor.funnelAt=0;return false}
+  sx=wx/wl;sz=wz/wl;actor.steerX=sx;actor.steerZ=sz;actor.x=tx;actor.z=tz;
+ }else{actor.steerX=sx;actor.steerZ=sz;actor.x=nx;actor.z=nz}
+ actor.yaw=Math.atan2(actor.steerX,actor.steerZ);return true;
 }
 updateChunks();
 const survivors=[];const survivorMat=mat(0x8aa4bd),skinMat=mat(0xc4a18a),gearMat=mat(0x354454);
