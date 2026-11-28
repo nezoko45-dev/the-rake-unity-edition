@@ -199,7 +199,7 @@ function rakeAnimationForState(state,moving,actualSpeed=0){
  const walk=clips.find(c=>c.name.trim().toLowerCase()==='walk')||clips.find(c=>/^walk(?:ing)?(?:$|[_ .-])/i.test(c.name)||/walk/i.test(c.name)&&!/run|attack|hurt|idle/i.test(c.name));
  const run=clips.find(c=>/run|sprint/i.test(c.name)&&!/attack|hurt/i.test(c.name));
  const idle=clips.find(c=>/idle|stand|breath/i.test(c.name));
- // Hunt states are only assigned while a target is within the 45-unit detection radius.
+ // Hunt locomotion follows actual movement while a target remains selected.
  // Zumba-style collision turns drive the Rake; locomotion clips follow actual movement.
  if(moving){const locomotion=hunting?(run||walk):(walk||run);const rate=hunting?THREE.MathUtils.clamp(actualSpeed/5.8, .85, 1.25):THREE.MathUtils.clamp(actualSpeed/3.7,.72,1.3);if(locomotion)playRakeClip(locomotion,rate)}
  else if(idle)playRakeClip(idle,1);
@@ -379,8 +379,16 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
  if(!isNight){enemyState='retreat';goal=rakeSpawn;enemySpeed=6.2;patrolTarget=null;chaseTarget=null;aiCheckAt=elapsed+11}
  else{
   const living=survivors.filter(a=>a.hp>0&&a.mesh.visible),entities=[{entity:p,x:p.x,z:p.z,isPlayer:true},...living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false}))];
+  // Accumulate actual travel every frame, but only make target decisions on
+  // the 11-second scan. This catches targets that move in bursts or return near
+  // their starting point between scans, without making the Rake retarget each frame.
+  for(const e of entities){
+   const prev=aiPositions.get(e.entity);
+   if(prev){prev.distance=(prev.distance||0)+Math.hypot(e.x-prev.x,e.z-prev.z);prev.x=e.x;prev.z=e.z}
+   else aiPositions.set(e.entity,{x:e.x,z:e.z,distance:0});
+  }
   if(elapsed>=aiCheckAt){
-   const moved=entities.map(e=>{const prev=aiPositions.get(e.entity),movement=prev?Math.hypot(e.x-prev.x,e.z-prev.z):0;aiPositions.set(e.entity,{x:e.x,z:e.z});return {...e,movement}}).filter(e=>e.movement>.15);
+   const moved=entities.map(e=>{const sample=aiPositions.get(e.entity),movement=sample?.distance||0;if(sample)sample.distance=0;return {...e,movement}}).filter(e=>e.movement>.15);
    aiCheckAt=elapsed+11;
    if(chaseTarget&&!entities.some(e=>e.entity===chaseTarget))chaseTarget=null;
    const inRange=e=>Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=110;
