@@ -285,18 +285,54 @@ function bridgeClear(ax,az,bx,bz){
  for(let i=1;i<=samples;i++){const t=i/samples;if(!rakeClippedNavInside(ax+dx*t,az+dz*t))return false}
  return true;
 }
+function rakeNearestClippedNavPoint(x,z,maxDistance=Infinity){
+ // Recover targets that land just outside a clipped polygon (for example,
+ // on a cutout edge). Return the closest point on the actual walkable triangles.
+ let best=null,bestD2=maxDistance*maxDistance;
+ const segmentPoint=(p,a,b)=>{
+  const dx=b.x-a.x,dz=b.z-a.z,l2=dx*dx+dz*dz;
+  const t=l2>1e-10?THREE.MathUtils.clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/l2,0,1):0;
+  return {x:a.x+dx*t,z:a.z+dz*t};
+ };
+ const p={x,z};
+ for(const tri of rakeClippedNavTriangles){
+  let q;
+  if(rakePointInTriangle(x,z,tri))q=p;
+  else{
+   const a=tri.points[0],b=tri.points[1],c=tri.points[2];
+   const candidates=[segmentPoint(p,a,b),segmentPoint(p,b,c),segmentPoint(p,c,a)];
+   q=candidates.reduce((v,n)=>((n.x-x)**2+(n.z-z)**2<(v.x-x)**2+(v.z-z)**2?n:v));
+  }
+  const d2=(q.x-x)**2+(q.z-z)**2;
+  if(d2<bestD2){bestD2=d2;best={x:q.x,z:q.z}}
+ }
+ return best;
+}
 function triangleNavMove(actor,goal,dt,speed){
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||speed<=0)return false;
  // Build the clipped navmesh lazily after chunks/obstacles have been created.
  // Without this rebuild the portal graph is empty and every actor stays still.
  if(rakeGlobalObstacleMap.dirty)rebuildRakeGlobalObstacleMap();
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
+ // Resolve the destination against the walkable triangle surface. Previously,
+ // a target on/just beyond a clipped edge made rakeClippedPortalPath return null
+ // forever, leaving the hunter visibly idle despite having a valid target.
+ const projectedGoal=rakeClippedNavInside(goal.x,goal.z)
+  ? {x:goal.x,z:goal.z}
+  : rakeNearestClippedNavPoint(goal.x,goal.z,32);
+ if(!projectedGoal)return false;
+ if(!rakeClippedNavInside(actor.x,actor.z)){
+  const projectedStart=rakeNearestClippedNavPoint(actor.x,actor.z,3);
+  if(!projectedStart)return false;
+  actor.x=projectedStart.x;actor.z=projectedStart.z;
+ }
+ const goalX=projectedGoal.x,goalZ=projectedGoal.z;
  let route=actor.funnelRoute;
- const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>.65;
+ const goalMoved=!route||Math.hypot(goalX-(actor.funnelGoalX??Infinity),goalZ-(actor.funnelGoalZ??Infinity))>.65;
  const retryFailed=!route&&elapsed>=(actor.funnelRetryAt||0);
  if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.65){
-  route=rakeClippedPortalPath(actor.x,actor.z,goal.x,goal.z);
-  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.6;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
+  route=rakeClippedPortalPath(actor.x,actor.z,goalX,goalZ);
+  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.35;actor.funnelGoalX=goalX;actor.funnelGoalZ=goalZ;actor.funnelIndex=1;
  }
  if(!route||route.length<2)return false;
  let i=actor.funnelIndex||1;
