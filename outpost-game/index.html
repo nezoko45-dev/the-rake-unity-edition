@@ -95,17 +95,25 @@ function scoreRakeDirection(actor,goal,dt,speed){
   if(Math.hypot(o.x-px,o.z-pz)<(o.r||.7)+.92)blockingBounds.push(o);
  }
  const losBlocked=blockingBounds.length>0;
- // Give each blocking object its own stable randomized time contribution.
- // Larger bounds contribute more seconds; overlapping bounds add together.
- let objectTimerSeconds=0;
- for(const o of blockingBounds){
-  if(!Number.isFinite(o.rakeBypassSeconds)){
+ // Each newly encountered object adjusts the current timer once per
+ // blocked-LOS episode: small bounds subtract seconds; large bounds add.
+ if(!ud.rakeTimerEpisode)ud.rakeTimerEpisode={seen:new Set(),seconds:8};
+ if(!losBlocked){
+  ud.rakeTimerEpisode=null;
+ }else{
+  const episode=ud.rakeTimerEpisode;
+  for(const o of blockingBounds){
+   if(episode.seen.has(o))continue;
+   episode.seen.add(o);
    const size=Math.max(.5,o.r||.7);
-   o.rakeBypassSeconds=2+size*1.6+Math.random()*(1+size*1.2);
+   const random= Math.random();
+   const adjustment=size<1.15
+    ? -(2+random*2.5)
+    : (1.5+(size-1.15)*2.2+random*(.8+size*.45));
+   episode.seconds=THREE.MathUtils.clamp(episode.seconds+adjustment,2,30);
   }
-  objectTimerSeconds+=o.rakeBypassSeconds;
  }
- objectTimerSeconds=Math.min(30,Math.max(4,objectTimerSeconds));
+ const objectTimerSeconds=ud.rakeTimerEpisode?ud.rakeTimerEpisode.seconds:8;
  const halfFov=Math.PI/4;
  const fovObstacle=obstacles.some(o=>{
   const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z,d=Math.hypot(ox,oz);
@@ -116,8 +124,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
  });
  ud.rakeBypassTimer=Math.max(0,(ud.rakeBypassTimer??8)-frameDt);
  if(losBlocked&&(fovObstacle||Number.isFinite(ud.rakeBypassHeading))){
-  // Refresh using the combined randomized duration of the bounds blocking
-  // this target, instead of a fixed eight-second value.
+  // Keep the currently adjusted episode duration active while LOS is blocked.
   ud.rakeBypassTimer=objectTimerSeconds;
  }else if(!losBlocked){
   // A clear target LOS immediately releases the bypass direction.
