@@ -87,12 +87,25 @@ function scoreRakeDirection(actor,goal,dt,speed){
  }
  // A 90-degree forward FOV checks obstacle bounds (the circular footprints),
  // replacing ray probes. LOS is tested analytically against those same bounds.
- const losBlocked=obstacles.some(o=>{
+ const blockingBounds=[];
+ for(const o of obstacles){
   const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z;
   const along=THREE.MathUtils.clamp((ox*dx+oz*dz)/(goalDistance*goalDistance),0,1);
   const px=actor.pos.x+dx*along,pz=actor.pos.z+dz*along;
-  return Math.hypot(o.x-px,o.z-pz)<(o.r||.7)+.92;
- });
+  if(Math.hypot(o.x-px,o.z-pz)<(o.r||.7)+.92)blockingBounds.push(o);
+ }
+ const losBlocked=blockingBounds.length>0;
+ // Give each blocking object its own stable randomized time contribution.
+ // Larger bounds contribute more seconds; overlapping bounds add together.
+ let objectTimerSeconds=0;
+ for(const o of blockingBounds){
+  if(!Number.isFinite(o.rakeBypassSeconds)){
+   const size=Math.max(.5,o.r||.7);
+   o.rakeBypassSeconds=2+size*1.6+Math.random()*(1+size*1.2);
+  }
+  objectTimerSeconds+=o.rakeBypassSeconds;
+ }
+ objectTimerSeconds=Math.min(30,Math.max(4,objectTimerSeconds));
  const halfFov=Math.PI/4;
  const fovObstacle=obstacles.some(o=>{
   const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z,d=Math.hypot(ox,oz);
@@ -103,10 +116,9 @@ function scoreRakeDirection(actor,goal,dt,speed){
  });
  ud.rakeBypassTimer=Math.max(0,(ud.rakeBypassTimer??8)-frameDt);
  if(losBlocked&&(fovObstacle||Number.isFinite(ud.rakeBypassHeading))){
-  // Keep refreshing the eight-second window for the entire blocked-LOS
-  // period once a FOV direction has been captured. Do not require the
-  // obstacle to remain inside the FOV after the initial steering choice.
-  ud.rakeBypassTimer=8;
+  // Refresh using the combined randomized duration of the bounds blocking
+  // this target, instead of a fixed eight-second value.
+  ud.rakeBypassTimer=objectTimerSeconds;
  }else if(!losBlocked){
   // A clear target LOS immediately releases the bypass direction.
   ud.rakeBypassTimer=0;ud.rakeBypassHeading=null;
