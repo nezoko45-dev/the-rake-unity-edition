@@ -302,9 +302,15 @@ function triangleNavMove(actor,goal,dt,speed){
  let i=actor.funnelIndex||1;
  while(i<route.length-1&&Math.hypot(route[i].x-actor.x,route[i].z-actor.z)<.28)i++;
  actor.funnelIndex=i;
- // Aim ahead along the funnel polyline so the actor arcs through portal openings
- // instead of snapping its heading at each funnel corner.
- const lookDistance=1.35;let lookX=route[i].x,lookZ=route[i].z,remaining=lookDistance;
+ // Target-aware look-ahead: sample only forward along the funnel corridor,
+ // and shorten the horizon near the goal so it cannot steer past the target.
+ let remainingPath=0;
+ for(let j=i;j<route.length;j++){
+  const ax=j===i?actor.x:route[j-1].x,az=j===i?actor.z:route[j-1].z;
+  remainingPath+=Math.hypot(route[j].x-ax,route[j].z-az);
+ }
+ const lookDistance=Math.min(1.35,Math.max(.18,remainingPath*.32));
+ let lookX=route[i].x,lookZ=route[i].z,remaining=lookDistance;
  for(let j=i;j<route.length;j++){
   const ax=j===i?actor.x:route[j-1].x,az=j===i?actor.z:route[j-1].z,bx=route[j].x,bz=route[j].z;
   const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
@@ -316,9 +322,12 @@ function triangleNavMove(actor,goal,dt,speed){
  if(d<.025)return false;
  const desiredX=dx/d,desiredZ=dz/d;
  if(!Number.isFinite(actor.steerX)||!Number.isFinite(actor.steerZ)){actor.steerX=desiredX;actor.steerZ=desiredZ}
- const blend=1-Math.exp(-frameDt*7.5);
+ const blend=1-Math.exp(-frameDt*10);
  let sx=actor.steerX+(desiredX-actor.steerX)*blend,sz=actor.steerZ+(desiredZ-actor.steerZ)*blend,sl=Math.hypot(sx,sz);
  if(sl>1e-6){sx/=sl;sz/=sl}else{sx=desiredX;sz=desiredZ}
+ // Never allow retained steering momentum to point backward along the
+ // current funnel direction; snap forward rather than drifting away.
+ if(sx*desiredX+sz*desiredZ<.15){sx=desiredX;sz=desiredZ}
  const step=Math.min(speed*frameDt,Math.max(.025,d)),nx=actor.x+sx*step,nz=actor.z+sz*step;
  if(!rakeClippedNavSegmentClear(actor.x,actor.z,nx,nz,.16)){
   // Tighten the steering toward the next portal corner if the smoothed arc
