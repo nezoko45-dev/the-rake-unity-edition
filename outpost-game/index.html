@@ -102,8 +102,10 @@ function scoreRakeDirection(actor,goal,dt,speed){
   return Math.abs(delta)<=halfFov&&(d<=(o.r||.7)+.92+5.5);
  });
  ud.rakeBypassTimer=Math.max(0,(ud.rakeBypassTimer??8)-frameDt);
- if(losBlocked&&fovObstacle){
-  // Every blocked-LOS frame refreshes the eight-second lock window.
+ if(losBlocked&&(fovObstacle||Number.isFinite(ud.rakeBypassHeading))){
+  // Keep refreshing the eight-second window for the entire blocked-LOS
+  // period once a FOV direction has been captured. Do not require the
+  // obstacle to remain inside the FOV after the initial steering choice.
   ud.rakeBypassTimer=8;
  }else if(!losBlocked){
   // A clear target LOS immediately releases the bypass direction.
