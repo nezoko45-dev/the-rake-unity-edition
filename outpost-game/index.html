@@ -112,9 +112,21 @@ function rakeClippedPortalPath(sx,sz,gx,gz){
     const cross=dx*(link.a.z-mz)-dz*(link.a.x-mx);
     return cross>0?{left:link.a,right:link.b}:{left:link.b,right:link.a};
    });
+   const clearRoute=route=>route.length>=2&&route.every((p,i)=>i===0||rakeClippedNavSegmentClear(route[i-1].x,route[i-1].z,p.x,p.z,.12));
    const route=rakeFunnelPath({x:sx,z:sz},{x:gx,z:gz},portals);
-   for(let i=0;i<route.length-1;i++)if(!rakeClippedNavSegmentClear(route[i].x,route[i].z,route[i+1].x,route[i+1].z,.16))return null;
-   return route;
+   if(clearRoute(route))return route;
+   // Robust fallback: walk triangle interiors and cross each shared portal.
+   // Every leg stays within one triangle or its immediate neighbour.
+   const safe=[{x:sx,z:sz}];
+   for(let i=0;i<links.length;i++){
+    const from=links[i].node,to=rakeClippedNavTriangles[links[i].to],mid=links[i].mid;
+    const center={x:from.x,z:from.z};
+    if(Math.hypot(safe[safe.length-1].x-center.x,safe[safe.length-1].z-center.z)>.08)safe.push(center);
+    safe.push({x:mid.x,z:mid.z});
+    if(i===links.length-1)safe.push({x:to.x,z:to.z});
+   }
+   safe.push({x:gx,z:gz});
+   return clearRoute(safe)?safe:null;
   }
   for(const link of cur.links){const next=rakeClippedNavTriangles[link.to];if(!next||closed.has(next.id)||queued.has(next.id))continue;queued.add(next.id);parents.set(next.id,cur.id);via.set(next.id,{...link,node:cur});push(next,heuristic(next))}
  }
@@ -286,9 +298,10 @@ function triangleNavMove(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
  let route=actor.funnelRoute;
  const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>1.0;
- if(!route||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.45){
+ const retryFailed=!route&&elapsed>=(actor.funnelRetryAt||0);
+ if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.65){
   route=rakeClippedPortalPath(actor.x,actor.z,goal.x,goal.z);
-  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
+  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.3;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
  }
  if(!route||route.length<2)return false;
  let i=actor.funnelIndex||1;
@@ -352,19 +365,22 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
   const living=survivors.filter(a=>a.hp>0&&a.mesh.visible),entities=[{entity:p,x:p.x,z:p.z,isPlayer:true},...living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false}))];
   if(elapsed>=aiCheckAt){
    const moved=entities.map(e=>{const prev=aiPositions.get(e.entity),movement=prev?Math.hypot(e.x-prev.x,e.z-prev.z):0;aiPositions.set(e.entity,{x:e.x,z:e.z});return {...e,movement}}).filter(e=>e.movement>.15);
-   aiCheckAt=elapsed+11;
+   aiCheckAt=elapsed+.6;
    if(chaseTarget&&!entities.some(e=>e.entity===chaseTarget))chaseTarget=null;
-   const inRange=e=>Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=45;
-   const current=entities.find(e=>e.entity===chaseTarget);if(current&&!inRange(current))chaseTarget=null;
-   // Hunt/switch only among entities inside 45 units; otherwise return to patrol.
+   const inRange=e=>Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=110;
+   const current=entities.find(e=>e.entity===chaseTarget);
+   if(current&&inRange(current))monster.chaseMemoryUntil=elapsed+30;
+   else if(current&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
+   // Keep pursuing a known target through brief occlusion and beyond the old 45-unit cutoff.
    const nearbyMoved=moved.filter(inRange);
    if(chaseTarget&&nearbyMoved.length){const alternatives=nearbyMoved.filter(e=>e.entity!==chaseTarget);if(alternatives.length){alternatives.sort((a,b)=>b.movement-a.movement);chaseTarget=alternatives[0].entity}}
    else if(!chaseTarget&&nearbyMoved.length){nearbyMoved.sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z));chaseTarget=nearbyMoved[0].entity}
    if(moved.length){moved.sort((a,b)=>b.movement-a.movement);patrolTarget=moved[0].entity;patrolPickAt=elapsed+11}
   }
-  // A chase target is valid only while within 45 units. Losing it clears chase
-  // state immediately and falls through to investigation/patrol instead.
-  const target=entities.find(e=>e.entity===chaseTarget&&Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=45)||null;
+  // Retain the last acquired target through temporary loss of sight/range.
+  // The target is released only after its memory expires or the entity disappears.
+  const target=entities.find(e=>e.entity===chaseTarget&&
+   (Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=110||elapsed<=(monster.chaseMemoryUntil||0)))||null;
   if(target){const td=Math.hypot(target.x-monster.position.x,target.z-monster.position.z);if(td<2.2){enemyState='attack';goal={x:target.x,z:target.z};enemySpeed=0}else{enemyState=target.isPlayer?'hunt-player':'hunt-survivor';goal={x:target.x,z:target.z};enemySpeed=td<4?6.8:5.8}}
   else{
    chaseTarget=null;
