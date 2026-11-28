@@ -115,13 +115,21 @@ function moveRakeThroughPortals(actor,goal,dt,speed){
  let route=actor.funnelRoute;const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>.65,retryFailed=!route&&elapsed>=(actor.funnelRetryAt||0);
  if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.65){route=rakePortalPath(actor.pos.x,actor.pos.z,goal.x,goal.z);actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.6;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1}
  if(!route||route.length<2)return false;let i=actor.funnelIndex||1;while(i<route.length-1&&Math.hypot(route[i].x-actor.pos.x,route[i].z-actor.pos.z)<.32)i++;actor.funnelIndex=i;
- const lookDistance=1.35;let lookX=route[i].x,lookZ=route[i].z,remaining=lookDistance;
- for(let j=i;j<route.length;j++){const ax=j===i?actor.pos.x:route[j-1].x,az=j===i?actor.pos.z:route[j-1].z,bx=route[j].x,bz=route[j].z,dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);if(len>=remaining&&len>1e-6){lookX=ax+dx/len*remaining;lookZ=az+dz/len*remaining;break}remaining-=len;lookX=bx;lookZ=bz}
- let dx=lookX-actor.pos.x,dz=lookZ-actor.pos.z,d=Math.hypot(dx,dz);if(d<.025){dx=route[i].x-actor.pos.x;dz=route[i].z-actor.pos.z;d=Math.hypot(dx,dz)}if(d<.025)return false;
+ // Follow the funnel polyline conservatively. Long look-ahead chords can cut across
+ // clipped tree islands, so keep the steering target close and validate every small step.
+ const waypoint=route[i];let dx=waypoint.x-actor.pos.x,dz=waypoint.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.025){if(i<route.length-1){actor.funnelIndex=++i;return true}return false}
  const desiredX=dx/d,desiredZ=dz/d;if(!Number.isFinite(actor.steerX)||!Number.isFinite(actor.steerZ)){actor.steerX=desiredX;actor.steerZ=desiredZ}
- const blend=1-Math.exp(-frameDt*7.5);let sx=actor.steerX+(desiredX-actor.steerX)*blend,sz=actor.steerZ+(desiredZ-actor.steerZ)*blend,sl=Math.hypot(sx,sz);if(sl>1e-6){sx/=sl;sz/=sl}else{sx=desiredX;sz=desiredZ}
- const step=Math.min(speed*frameDt,Math.max(.025,d)),nx=actor.pos.x+sx*step,nz=actor.pos.z+sz*step;
- if(!rakeNavSegmentClear(actor.pos.x,actor.pos.z,nx,nz)){const wx=route[i].x-actor.pos.x,wz=route[i].z-actor.pos.z,wl=Math.hypot(wx,wz);if(wl<.025)return false;const tx=actor.pos.x+wx/wl*step,tz=actor.pos.z+wz/wl*step;if(!rakeNavSegmentClear(actor.pos.x,actor.pos.z,tx,tz)){actor.funnelRoute=null;actor.funnelAt=0;return false}sx=wx/wl;sz=wz/wl;actor.pos.x=tx;actor.pos.z=tz}else{actor.pos.x=nx;actor.pos.z=nz}
+ const blend=1-Math.exp(-frameDt*11);let sx=actor.steerX+(desiredX-actor.steerX)*blend,sz=actor.steerZ+(desiredZ-actor.steerZ)*blend,sl=Math.hypot(sx,sz);if(sl>1e-6){sx/=sl;sz/=sl}else{sx=desiredX;sz=desiredZ}
+ let step=Math.min(speed*frameDt,.22,d),moved=false;
+ // If smoothed heading would cross a clipped obstacle, progressively bend toward the portal corner.
+ for(let attempt=0;attempt<5;attempt++){
+  let vx=sx, vz=sz, nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+  if(rakeNavSegmentClear(actor.pos.x,actor.pos.z,nx,nz)){actor.pos.x=nx;actor.pos.z=nz;moved=true;break}
+  const blendToPortal=(attempt+1)/5,tx=desiredX*(1-blendToPortal)+desiredX*blendToPortal,tz=desiredZ*(1-blendToPortal)+desiredZ*blendToPortal,tl=Math.hypot(tx,tz)||1;vx=tx/tl;vz=tz/tl;nx=actor.pos.x+vx*step;nz=actor.pos.z+vz*step;
+  if(rakeNavSegmentClear(actor.pos.x,actor.pos.z,nx,nz)){sx=vx;sz=vz;actor.pos.x=nx;actor.pos.z=nz;moved=true;break}
+  step*=.5;
+ }
+ if(!moved){actor.funnelRoute=null;actor.funnelAt=0;return false}
  actor.steerX=sx;actor.steerZ=sz;actor.group.rotation.y=Math.atan2(sx,sz);return true;
 }
 
@@ -168,7 +176,7 @@ const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];
  const projected=rakeClosestNavPoint(target.pos.x,target.pos.z,3.2);
  if(projected){const goal=rake.userData.huntGoal;if(!goal||Math.hypot(projected.x-goal.x,projected.z-goal.z)>.65){rake.userData.huntGoal={x:projected.x,z:projected.z};actor.funnelRoute=null;actor.funnelAt=0}}
  const huntGoal=rake.userData.huntGoal||target.pos,d=dist(rake.position,target.pos),goalDistance=dist(rake.position,huntGoal),speed=d<8?10:7.2;
- if(d>2.8&&goalDistance>.3){if(moveRakeThroughPortals(actor,huntGoal,dt,speed)){playRake(d<16?'run':'walk')}else{rake.userData.huntGoal=null;actor.funnelRoute=null;thinkTimer=0;playRake('idle')}}
+ if(d>2.8&&goalDistance>.3){if(moveRakeThroughPortals(actor,huntGoal,dt,speed)){playRake(d<16?'run':'walk')}else{rake.userData.huntGoal=null;actor.funnelRoute=null;actor.funnelAt=0;thinkTimer=0;playRake('walk')}}
  else if(d<=3.4){rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);playRake('attack');if(rakeAttack<=0){damage(target,target===player?28:24);rakeAttack=2.2}}
  else{actor.funnelRoute=null;thinkTimer=0;playRake('idle')}
 const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize(),forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));setHuntMusic(d<60&&forward.dot(toTarget)>.65);
