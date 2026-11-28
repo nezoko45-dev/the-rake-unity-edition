@@ -39,6 +39,52 @@ function scoreRakeDirection(actor,goal,dt,speed){
  const desired=Math.atan2(dx,dz);
  const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const ud=rake.userData;
+ // Detect a genuine stall from per-frame position progress.
+ const lastX=ud.rakeProgressX,lastZ=ud.rakeProgressZ;
+ if(Number.isFinite(lastX)&&Number.isFinite(lastZ)&&Math.hypot(actor.pos.x-lastX,actor.pos.z-lastZ)<.012){
+  ud.rakeStuckTime=(ud.rakeStuckTime||0)+frameDt;
+ }else ud.rakeStuckTime=0;
+ ud.rakeProgressX=actor.pos.x;ud.rakeProgressZ=actor.pos.z;
+ // On a two-second stall, face the closest obstacle and reverse away from it.
+ if(!ud.rakeRecoveryTime&&ud.rakeStuckTime>=2){
+  let nearest=null,nearestDistance=Infinity;
+  for(const o of obstacles){
+   const d=Math.hypot(o.x-actor.pos.x,o.z-actor.pos.z);
+   if(d<nearestDistance){nearestDistance=d;nearest=o}
+  }
+  if(nearest&&nearestDistance<(nearest.r||.7)+.92+2.8){
+   ud.rakeRecoveryObstacle=nearest;ud.rakeRecoveryTime=.85;
+   ud.rakeStuckTime=0;ud.rakeBypassTimer=0;ud.rakeBypassHeading=null;
+  }else ud.rakeStuckTime=0;
+ }
+ if(ud.rakeRecoveryTime>0){
+  const o=ud.rakeRecoveryObstacle;
+  ud.rakeRecoveryTime=Math.max(0,ud.rakeRecoveryTime-frameDt);
+  if(o){
+   const faceX=o.x-actor.pos.x,faceZ=o.z-actor.pos.z;
+   const faceAngle=Math.atan2(faceX,faceZ);
+   actor.heading=faceAngle;actor.group.rotation.y=faceAngle;
+   const backX=-Math.sin(faceAngle),backZ=-Math.cos(faceAngle);
+   const step=Math.min(7*frameDt,Math.hypot(faceX,faceZ));
+   const nx=actor.pos.x+backX*step,nz=actor.pos.z+backZ*step;
+   // Permit exiting an overlapping bound, but never enter or move deeper
+   // into another obstacle footprint while backing away.
+   let safe=true;
+   for(const other of obstacles){
+    const required=(other.r||.7)+.92;
+    const before=Math.hypot(actor.pos.x-other.x,actor.pos.z-other.z);
+    const after=Math.hypot(nx-other.x,nz-other.z);
+    if(after<required&&after<=before+.001){safe=false;break}
+   }
+   if(safe){
+    actor.pos.x=nx;actor.pos.z=nz;
+    actor.group.position.set(nx,actor.group.position.y,nz);
+   }
+   actor.steerX=backX;actor.steerZ=backZ;
+  }
+  if(ud.rakeRecoveryTime<=0)ud.rakeRecoveryObstacle=null;
+  return true;
+ }
  // A 90-degree forward FOV checks obstacle bounds (the circular footprints),
  // replacing ray probes. LOS is tested analytically against those same bounds.
  const losBlocked=obstacles.some(o=>{
