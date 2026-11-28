@@ -125,7 +125,7 @@ function rakeClippedNavBuild(){
  if(clips.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
  rakeClippedNavRegions=regions;
  rakeBuildClippedPortalGraph(regions);
- if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.geometry.dispose()}
+ if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
  const positions=[],indices=[];let base=0;
  for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
   const flat=[...rings[0],...rings.slice(1).flat()];const tris=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
@@ -133,7 +133,10 @@ function rakeClippedNavBuild(){
   for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
  }
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- rakeClippedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.22,depthWrite:false}));rakeClippedNavMesh.name='Polygon-clipped navigation surface';rakeClippedNavMesh.userData.navigationSurface=true;rakeClippedNavMesh.visible=rakeClippedNavGizmosVisible;scene.add(rakeClippedNavMesh);
+ const navGroup=new THREE.Group();navGroup.name='Clipped triangulated forest navigation mesh';
+ const fill=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.2,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));fill.userData.navigationSurface=true;fill.renderOrder=19;navGroup.add(fill);
+ const edges=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x72f0bc,side:THREE.DoubleSide,transparent:true,opacity:.82,wireframe:true,depthTest:false}));edges.userData.navigationTriangleEdges=true;edges.renderOrder=22;navGroup.add(edges);
+ rakeClippedNavMesh=navGroup;rakeClippedNavMesh.visible=rakeClippedNavGizmosVisible;scene.add(rakeClippedNavMesh);
  rakeClippedNavSignature=String(clips.length)+':'+positions.length;return rakeClippedNavRegions;
 }
 function rakeClippedNavInside(x,z){
