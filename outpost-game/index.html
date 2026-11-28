@@ -173,7 +173,7 @@ function moveSurvivorWithRayAvoidance(actor,goal,dt,speed,radius=.65){
  survivorAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),direction);
  survivorAvoidRaycaster.far=5.8;
  const hit=survivorAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
- updateRayGizmo(actor.rayGizmo,{x:actor.pos.x,y:.62,z:actor.pos.z},direction,hit?hit.distance:survivorAvoidRaycaster.far);
+ updateRayGizmo(actor.rayGizmo,{x:actor.pos.x,y:.62,z:actor.pos.z},direction,survivorAvoidRaycaster.far);
  if(hit&&hit.object.userData.rakeObstacle){
   if(!actor.obstacleMemory)actor.obstacleMemory=new Map();
   actor.obstacleMemory.set(hit.object.userData.rakeObstacle,elapsed+12);
@@ -234,7 +234,7 @@ function moveRakeWithRayAvoidance(actor,goal,dt,speed){
  rakeAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),direction);
  rakeAvoidRaycaster.far=5.8;
  const hit=rakeAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
- updateRayGizmo(actor.rayGizmo,{x:actor.pos.x,y:.62,z:actor.pos.z},direction,hit?hit.distance:rakeAvoidRaycaster.far);
+ updateRayGizmo(actor.rayGizmo,{x:actor.pos.x,y:.62,z:actor.pos.z},direction,rakeAvoidRaycaster.far);
  if(hit&&hit.object.userData.rakeObstacle)hit.object.userData.rakeObstacle.rakeAvoidUntil=elapsed+12;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
  const desiredX=dx/d,desiredZ=dz/d;
