@@ -365,7 +365,7 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
   const living=survivors.filter(a=>a.hp>0&&a.mesh.visible),entities=[{entity:p,x:p.x,z:p.z,isPlayer:true},...living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false}))];
   if(elapsed>=aiCheckAt){
    const moved=entities.map(e=>{const prev=aiPositions.get(e.entity),movement=prev?Math.hypot(e.x-prev.x,e.z-prev.z):0;aiPositions.set(e.entity,{x:e.x,z:e.z});return {...e,movement}}).filter(e=>e.movement>.15);
-   aiCheckAt=elapsed+.6;
+   aiCheckAt=elapsed+11;
    if(chaseTarget&&!entities.some(e=>e.entity===chaseTarget))chaseTarget=null;
    const inRange=e=>Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=110;
    const current=entities.find(e=>e.entity===chaseTarget);
