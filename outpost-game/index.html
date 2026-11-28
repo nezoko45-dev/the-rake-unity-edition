@@ -166,7 +166,7 @@ const groundTile=new THREE.Mesh(chunkGroundGeometry,chunkGroundMaterial);groundT
 for(let i=0;i<24;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<9||Math.abs(z)<7)continue;pine(x,z,6+cr()*9,items,obs)}
 for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock);o.position.set(x,rr*.55,z);scene.add(o);items.push(o);obs.push({x,z,r:rr*.8,meshes:[o]})}
 chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);rakeGlobalObstacleMap.dirty=true}
-function updateChunks(){const p=controls.getObject().position,cx=Math.floor(p.x/CHUNK),cz=Math.floor(p.z/CHUNK);for(let x=cx-CHUNK_RADIUS;x<=cx+CHUNK_RADIUS;x++)for(let z=cz-CHUNK_RADIUS;z<=cz+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){if(Math.abs(c.cx-cx)>CHUNK_RADIUS+1||Math.abs(c.cz-cz)>CHUNK_RADIUS+1){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}chunkMap.delete(key);rakeGlobalObstacleMap.dirty=true;globalPolygonDebugCache=null}}}
+function updateChunks(){const p=controls.getObject().position,cx=Math.floor(p.x/CHUNK),cz=Math.floor(p.z/CHUNK);for(let x=cx-CHUNK_RADIUS;x<=cx+CHUNK_RADIUS;x++)for(let z=cz-CHUNK_RADIUS;z<=cz+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){if(Math.abs(c.cx-cx)>CHUNK_RADIUS+1||Math.abs(c.cz-cz)>CHUNK_RADIUS+1){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}chunkMap.delete(key);rakeGlobalObstacleMap.dirty=true}}}
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const ft=new THREE.Object3D();ft.position.set(0,0,-12);camera.add(ft);flashlight.target=ft;let lightOn=false;
 const loader=new GLTFLoader();let template=null,clips=[],monster=null,mixer=null,action=null,headBone=null,headBaseY=0;
 const paths=['/the-rake-unity-edition/Assets/the%20raker.glb','../Assets/the%20raker.glb','/the-rake-unity-edition/Assets/dover_demon_the_rake_-_v1.glb','../Assets/dover_demon_the_rake_-_v1.glb','../Assets/MONSTER2.GLB.GLB'];
@@ -204,8 +204,6 @@ function damageRake(source){if(!monster||rakeDamageCd>0)return false;rakeHP=Math
 function playerRakeHit(){if(!started||gameover||!monster||rakeDamageCd>0)return;const p=controls.getObject().position,d=Math.hypot(p.x-monster.position.x,p.z-monster.position.z);if(d<=8)damageRake('Player');else notice('Get within 8 studs to hit THE RAKE');}
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat)toggleRAKEClippedNavGizmos();if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?150:0}});addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('mousedown',e=>{if(e.button===0)playerRakeHit()});
-const NAV_TRI_CELL=1.5;
-let globalPolygonDebugCache=null,globalPolygonDebugSignature='';
 
 function blocked(x,z){return obstacles.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.8)}
 let rakeTrailGizmo=null;
@@ -271,75 +269,6 @@ function updateRakeTrailGizmo(points,mode='direct'){
  }
  rakeTrailGizmo.steeringTarget.set(lookX,y,lookZ);
 }
-function triangleContainsPoint(poly,x,z){
- const [a,b,c]=poly.vertices;
- const v0x=c.x-a.x,v0z=c.z-a.z,v1x=b.x-a.x,v1z=b.z-a.z,v2x=x-a.x,v2z=z-a.z;
- const dot00=v0x*v0x+v0z*v0z,dot01=v0x*v1x+v0z*v1z,dot02=v0x*v2x+v0z*v2z,dot11=v1x*v1x+v1z*v1z,dot12=v1x*v2x+v1z*v2z;
- const den=dot00*dot11-dot01*dot01;if(Math.abs(den)<1e-8)return false;
- const u=(dot11*dot02-dot01*dot12)/den,v=(dot00*dot12-dot01*dot02)/den;
- return u>=-.001&&v>=-.001&&u+v<=1.001;
-}
-function pointSegmentDistanceSq(px,pz,a,b){
- const dx=b.x-a.x,dz=b.z-a.z,l2=dx*dx+dz*dz;
- const t=l2>1e-9?THREE.MathUtils.clamp(((px-a.x)*dx+(pz-a.z)*dz)/l2,0,1):0;
- const x=a.x+dx*t,z=a.z+dz*t;return(px-x)*(px-x)+(pz-z)*(pz-z);
-}
-function triangleTouchesObstacle(vertices,o){
- const radius=o.r+.8,r2=radius*radius;
- if(triangleContainsPoint({vertices},o.x,o.z))return true;
- for(let i=0;i<3;i++){
-  const a=vertices[i],b=vertices[(i+1)%3];
-  if(pointSegmentDistanceSq(o.x,o.z,a,b)<=r2)return true;
- }
- return false;
-}
-function buildGlobalPolygonDebug(){
- const signature=[...chunkMap.keys()].sort().join('|')+':'+obstacles.length;
- if(globalPolygonDebugCache&&signature===globalPolygonDebugSignature)return globalPolygonDebugCache;
- globalPolygonDebugSignature=signature;
- const polygons=new Map(),edges=new Map(),key=(ix,iz,t)=>ix+','+iz+','+t;
- // Bucket obstacles once so each triangle checks only nearby objects, not the entire forest.
- const obstacleCell=16,obstacleBuckets=new Map();
- // Include a full clearance margin when selecting buckets: an obstacle can
- // carve triangles even when its center lies in an adjacent bucket.
- let obstacleSearchMargin=4.5;
- for(const o of obstacles){obstacleSearchMargin=Math.max(obstacleSearchMargin,o.r+2.2);const bx=Math.floor(o.x/obstacleCell),bz=Math.floor(o.z/obstacleCell),bk=bx+','+bz;let bucket=obstacleBuckets.get(bk);if(!bucket)obstacleBuckets.set(bk,bucket=[]);bucket.push(o)}
- for(const chunk of chunkMap.values()){
-  const minX=chunk.cx*CHUNK-CHUNK*.5,maxX=chunk.cx*CHUNK+CHUNK*.5;
-  const minZ=chunk.cz*CHUNK-CHUNK*.5,maxZ=chunk.cz*CHUNK+CHUNK*.5;
-  const minIx=Math.floor(minX/NAV_TRI_CELL)-1,maxIx=Math.ceil(maxX/NAV_TRI_CELL)+1;
-  const minIz=Math.floor(minZ/NAV_TRI_CELL)-1,maxIz=Math.ceil(maxZ/NAV_TRI_CELL)+1;
-  for(let iz=minIz;iz<=maxIz;iz++)for(let ix=minIx;ix<=maxIx;ix++){
-   const x=ix*NAV_TRI_CELL,z=iz*NAV_TRI_CELL,n=NAV_TRI_CELL,cx=x+n*.5,cz=z+n*.5;
-   if(cx<minX||cx>=maxX||cz<minZ||cz>=maxZ)continue;
-   const A={x,z},B={x:x+n,z},C={x:x+n,z:z+n},D={x,z:z+n};
-   const tris=[[A,B,C],[A,C,D]];
-   for(let t=0;t<2;t++){
-    const vertices=tris[t];
-    // Carve only triangles intersecting an obstacle's actual circular bounds.
-    // Neighboring triangles remain walkable, preserving narrow passages.
-    let carved=false;
-    const minBX=Math.floor((x-obstacleSearchMargin)/obstacleCell),maxBX=Math.floor((x+n+obstacleSearchMargin)/obstacleCell),minBZ=Math.floor((z-obstacleSearchMargin)/obstacleCell),maxBZ=Math.floor((z+n+obstacleSearchMargin)/obstacleCell);
-    for(let bz=minBZ;bz<=maxBZ&&!carved;bz++)for(let bx=minBX;bx<=maxBX&&!carved;bx++){
-     const nearby=obstacleBuckets.get(bx+','+bz);if(!nearby)continue;
-     for(const o of nearby){if(Math.abs(o.x-cx)>o.r+2.2||Math.abs(o.z-cz)>o.r+2.2)continue;if(triangleTouchesObstacle(vertices,o)){carved=true;break}}
-    }
-    if(carved)continue;
-    const tx=(vertices[0].x+vertices[1].x+vertices[2].x)/3,tz=(vertices[0].z+vertices[1].z+vertices[2].z)/3;
-    const poly={key:key(ix,iz,t),ix,iz,tri:t,x:tx,z:tz,vertices,neighbors:[]};
-    polygons.set(poly.key,poly);
-    for(let e=0;e<3;e++){
-     const a=vertices[e],b=vertices[(e+1)%3];
-     const ak=a.x+','+a.z,bk=b.x+','+b.z,edge=ak<bk?ak+'|'+bk:bk+'|'+ak;
-     const list=edges.get(edge)||[];list.push(poly);edges.set(edge,list);
-    }
-   }
-  }
- }
- // Only triangles sharing a complete edge are connected.
- for(const list of edges.values())if(list.length===2){list[0].neighbors.push(list[1]);list[1].neighbors.push(list[0])}
- globalPolygonDebugCache=polygons;return polygons;
-}
 function bridgeClear(ax,az,bx,bz){
  // The clipped navmesh is the walkability authority. The old circular obstacle
  // radii are deliberately not consulted here: they over-inflate tree canopies
@@ -348,88 +277,6 @@ function bridgeClear(ax,az,bx,bz){
  const dx=bx-ax,dz=bz-az,length=Math.hypot(dx,dz),samples=Math.max(1,Math.ceil(length/.22));
  for(let i=1;i<=samples;i++){const t=i/samples;if(!rakeClippedNavInside(ax+dx*t,az+dz*t))return false}
  return true;
-}
-function rakeMeshSteerFallback(actor,goal,dt,speed){
- if(!rakeClippedNavRegions.length||!goal)return false;
- const dx=goal.x-actor.x,dz=goal.z-actor.z,dist=Math.hypot(dx,dz);if(dist<.05)return false;
- const desired=Math.atan2(dx,dz),step=Math.min(Math.max(speed*Math.min(dt,.05),.025),Math.max(.025,dist));
- // Direct steering is preferred whenever the clipped surface is clear.
- // Only when a carved-out hole blocks the look-ahead do we bend around its edge.
- const look=Math.min(Math.max(1.1,speed*.7),Math.max(1.1,dist));
- const directX=actor.x+Math.sin(desired)*look,directZ=actor.z+Math.cos(desired)*look;
- let chosen=desired,blockedDirect=!rakeClippedNavSegmentClear(actor.x,actor.z,directX,directZ,.22);
- if(blockedDirect){
-  const previous=Number.isFinite(actor.steerAngle)?actor.steerAngle:desired;
-  const preferredSide=actor.avoidSide||0;
-  let bestScore=-Infinity,bestAngle=null,bestSide=preferredSide;
-  // Probe the clipped walkable polygon, not physics rays. Keep a consistent
-  // side around each hole and penalize sudden steering reversals.
-  for(let ring=1;ring<=18;ring++){
-   const magnitude=ring*(Math.PI/36);
-   for(const side of (preferredSide?[preferredSide,-preferredSide]:[1,-1])){
-    const angle=desired+side*magnitude;
-    const ex=actor.x+Math.sin(angle)*look,ez=actor.z+Math.cos(angle)*look;
-    if(!rakeClippedNavSegmentClear(actor.x,actor.z,ex,ez,.22))continue;
-    const progress=Math.hypot(goal.x-actor.x,goal.z-actor.z)-Math.hypot(goal.x-ex,goal.z-ez);
-    const alignment=Math.cos(angle-desired);
-    const continuity=Math.cos(angle-previous);
-    const score=progress*2.2+alignment*1.1+continuity*.9-magnitude*.08;
-    if(score>bestScore){bestScore=score;bestAngle=angle;bestSide=side}
-   }
-   if(bestAngle!==null)break;
-  }
-  if(bestAngle===null)return false;
-  chosen=bestAngle;actor.avoidSide=bestSide;
- }else{
-  actor.avoidSide=0;
- }
- // Smooth heading changes to prevent left/right oscillation.
- const previous=Number.isFinite(actor.steerAngle)?actor.steerAngle:chosen;
- let delta=Math.atan2(Math.sin(chosen-previous),Math.cos(chosen-previous));
- const maxTurn=(blockedDirect?2.0:3.4)*Math.max(0,Math.min(dt,.05));
- actor.steerAngle=previous+Math.max(-maxTurn,Math.min(maxTurn,delta));
- const nx=actor.x+Math.sin(actor.steerAngle)*step,nz=actor.z+Math.cos(actor.steerAngle)*step;
- if(!rakeClippedNavSegmentClear(actor.x,actor.z,nx,nz,.18)){
-  // Tighten the step rather than selecting a new portal/waypoint.
-  const shortStep=step*.35,sx=actor.x+Math.sin(actor.steerAngle)*shortStep,sz=actor.z+Math.cos(actor.steerAngle)*shortStep;
-  if(!rakeClippedNavSegmentClear(actor.x,actor.z,sx,sz,.12))return false;
-  actor.x=sx;actor.z=sz;
- }else{actor.x=nx;actor.z=nz}
- actor.yaw=actor.steerAngle;
- return true;
-}
-function nearestWalkableTriangle(polygons,x,z,maxDistance=7){
- const ix=Math.floor(x/NAV_TRI_CELL),iz=Math.floor(z/NAV_TRI_CELL);
- const radius=Math.ceil(maxDistance/NAV_TRI_CELL)+1;let nearest=null,bestSq=maxDistance*maxDistance;
- for(let dz=-radius;dz<=radius;dz++)for(let dx=-radius;dx<=radius;dx++){
-  const base=ix+dx+','+(iz+dz)+',';
-  for(let t=0;t<2;t++){const poly=polygons.get(base+t);if(!poly)continue;
-   if(triangleContainsPoint(poly,x,z))return poly;
-   const ddx=poly.x-x,ddz=poly.z-z,d2=ddx*ddx+ddz*ddz;
-   if(d2<bestSq){bestSq=d2;nearest=poly}
-  }
- }
- return nearest;
-}
-function triangleRoute(start,goal){
- if(!start||!goal)return null;
- if(start===goal)return[start];
- const heap=[],dist=new Map([[start.key,0]]),parent=new Map(),visited=new Set();
- const push=(node,cost)=>{const item={node,cost};heap.push(item);let i=heap.length-1;while(i>0){const p=(i-1)>>1;if(heap[p].cost<=cost)break;heap[i]=heap[p];i=p}heap[i]=item};
- const pop=()=>{const first=heap[0],last=heap.pop();if(heap.length){let i=0;while(true){let child=i*2+1;if(child>=heap.length)break;if(child+1<heap.length&&heap[child+1].cost<heap[child].cost)child++;if(heap[child].cost>=last.cost)break;heap[i]=heap[child];i=child}heap[i]=last}return first};
- push(start,0);
- while(heap.length){
-  const item=pop(),node=item.node;
-  if(visited.has(node.key)||item.cost!==dist.get(node.key))continue;
-  if(node===goal){const path=[node];let at=node;while(parent.has(at.key)){at=parent.get(at.key);path.push(at)}path.reverse();return path}
-  visited.add(node.key);
-  for(const next of node.neighbors){
-   if(visited.has(next.key))continue;
-   const cost=item.cost+Math.hypot(next.x-node.x,next.z-node.z);
-   if(cost<(dist.get(next.key)??Infinity)){dist.set(next.key,cost);parent.set(next.key,node);push(next,cost)}
-  }
- }
- return null;
 }
 function triangleNavMove(actor,goal,dt,speed){
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||speed<=0)return false;
