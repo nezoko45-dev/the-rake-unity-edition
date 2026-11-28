@@ -191,30 +191,43 @@ function chooseRakePatrolCell(actor){
 const rakeAvoidRaycaster=new THREE.Raycaster();
 function moveRakeWithRayAvoidance(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
- // Sweep one low horizontal ray continuously around the Rake. A detected
- // obstacle stays on the avoidance list for twelve seconds.
+ // A low horizontal ray spins around the Rake. Every hit is remembered for 12s.
  actor.rayAngle=(actor.rayAngle||0)+frameDt*2.8;
  const direction=new THREE.Vector3(Math.sin(actor.rayAngle),0,Math.cos(actor.rayAngle));
  rakeAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),direction);
  rakeAvoidRaycaster.far=5.8;
  const hit=rakeAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
  if(hit&&hit.object.userData.rakeObstacle)hit.object.userData.rakeObstacle.rakeAvoidUntil=elapsed+12;
- let dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
- let vx=dx/d,vz=dz/d,avoidX=0,avoidZ=0;
+ const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
+ const desiredX=dx/d,desiredZ=dz/d;
+ let avoidX=0,avoidZ=0;
+ // A remembered object only bends the chase when it is close AND ahead.
+ // Objects behind or beside the Rake cannot pull it sideways.
  for(const obstacle of obstacles){
   if((obstacle.rakeAvoidUntil||0)<=elapsed)continue;
-  const ox=actor.pos.x-obstacle.x,oz=actor.pos.z-obstacle.z,range=Math.hypot(ox,oz),limit=obstacle.r+3.8;
-  if(range<limit&&range>.001){const strength=(limit-range)/limit;avoidX+=ox/range*strength;avoidZ+=oz/range*strength}
+  const ox=actor.pos.x-obstacle.x,oz=actor.pos.z-obstacle.z,range=Math.hypot(ox,oz);
+  const towardObstacleX=-ox/(range||1),towardObstacleZ=-oz/(range||1);
+  const ahead=towardObstacleX*desiredX+towardObstacleZ*desiredZ;
+  const limit=obstacle.r+3.2;
+  if(range<limit&&ahead>.2){const strength=(limit-range)/limit*ahead;avoidX+=ox/(range||1)*strength;avoidZ+=oz/(range||1)*strength}
  }
  const avoidLength=Math.hypot(avoidX,avoidZ);
- if(avoidLength>.001){vx+=avoidX/avoidLength*1.65;vz+=avoidZ/avoidLength*1.65;const l=Math.hypot(vx,vz)||1;vx/=l;vz/=l}
+ let vx=desiredX,vz=desiredZ;
+ if(avoidLength>.015){
+  vx+=avoidX/avoidLength*1.35;vz+=avoidZ/avoidLength*1.35;
+  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
+ }
  const step=Math.min(speed*frameDt,.18,d);
- const choices=[[vx,vz],[Math.sin(Math.atan2(vx,vz)+.55),Math.cos(Math.atan2(vx,vz)+.55)],[Math.sin(Math.atan2(vx,vz)-.55),Math.cos(Math.atan2(vx,vz)-.55)],[Math.sin(Math.atan2(vx,vz)+1.05),Math.cos(Math.atan2(vx,vz)+1.05)],[Math.sin(Math.atan2(vx,vz)-1.05),Math.cos(Math.atan2(vx,vz)-1.05)]];
- let best=null,bestScore=-Infinity;
- for(const [cx,cz] of choices){const nx=actor.pos.x+cx*step,nz=actor.pos.z+cz*step;if(!obstacleClear(nx,nz,.92))continue;const score=cx*(dx/d)+cz*(dz/d);if(score>bestScore){bestScore=score;best={x:cx,z:cz,nx,nz}}}
- if(!best)return false;
- actor.pos.x=best.nx;actor.pos.z=best.nz;
- if(actor.group){actor.group.position.set(best.nx,actor.group.position.y,best.nz);actor.group.rotation.y=Math.atan2(best.x,best.z)}
+ let nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+ // With no detected obstacle influence, keep the direct chase vector.
+ if(!obstacleClear(nx,nz,.92)&&avoidLength>.015){
+  const side=Math.sign(desiredX*avoidZ-desiredZ*avoidX)||1;
+  const angle=Math.atan2(vx,vz)+side*.72;
+  vx=Math.sin(angle);vz=Math.cos(angle);nx=actor.pos.x+vx*step;nz=actor.pos.z+vz*step;
+ }
+ if(!obstacleClear(nx,nz,.92))return false;
+ actor.pos.x=nx;actor.pos.z=nz;
+ if(actor.group){actor.group.position.set(nx,actor.group.position.y,nz);actor.group.rotation.y=Math.atan2(vx,vz)}
  return true;
 }
 function updateRake(dt){
