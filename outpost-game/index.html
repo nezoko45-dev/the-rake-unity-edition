@@ -394,13 +394,6 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
    const current=entities.find(e=>e.entity===chaseTarget);
    if(current&&inRange(current))monster.chaseMemoryUntil=elapsed+30;
    else if(current&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
-   const playerTarget=entities[0];
-   const playerInRange=inRange(playerTarget);
-   // The player is the Rake's primary prey: acquire and keep the player whenever
-   // within detection range, even when standing still or temporarily occluded.
-   // Survivors are secondary targets only while the player is outside that range.
-   if(playerInRange){chaseTarget=p;monster.chaseMemoryUntil=elapsed+30}
-   else if(chaseTarget===p&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
    const nearbyMoved=moved.filter(e=>!e.isPlayer&&inRange(e));
    if(!playerInRange&&chaseTarget!==p){
     if(!chaseTarget&&nearbyMoved.length){nearbyMoved.sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z));chaseTarget=nearbyMoved[0].entity}
@@ -412,6 +405,11 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
    // Daytime behavior: retreat to the Rake's spawn point instead of hunting.
    enemyState='retreat';goal=rakeSpawn;enemySpeed=6.2;patrolTarget=null;chaseTarget=null;aiCheckAt=elapsed+11;
   }else{
+  // Check player acquisition every frame so the 11-second survivor scan cannot
+  // leave the Rake chasing a secondary target after the player enters range.
+  const playerInRange=Math.hypot(p.x-monster.position.x,p.z-monster.position.z)<=110;
+  if(playerInRange){chaseTarget=p;monster.chaseMemoryUntil=elapsed+30}
+  else if(chaseTarget===p&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
   // Retain the last acquired target through temporary loss of sight/range.
   // The target is released only after its memory expires or the entity disappears.
   const target=entities.find(e=>e.entity===chaseTarget&&
