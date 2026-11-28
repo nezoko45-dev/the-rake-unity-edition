@@ -215,7 +215,7 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,d<13?10:8.2);
+   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7);
    if(chasingMoved)playRake(d<13?'run':'walk');
    else playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
