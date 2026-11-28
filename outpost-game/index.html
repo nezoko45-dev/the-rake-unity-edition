@@ -376,8 +376,7 @@ function updateRakeHeadLook(dt){
  return Math.hypot(actor.x-beforeX,actor.z-beforeZ)/Math.max(dt,.001);
 }
 function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamageCd=Math.max(0,rakeDamageCd-dt);const p=controls.getObject().position,dx=p.x-monster.position.x,dz=p.z-monster.position.z,d=Math.hypot(dx,dz);let goal,oldX=monster.position.x,oldZ=monster.position.z;
- if(!isNight){enemyState='retreat';goal=rakeSpawn;enemySpeed=6.2;patrolTarget=null;chaseTarget=null;aiCheckAt=elapsed+11}
- else{
+ {
   const living=survivors.filter(a=>a.hp>0&&a.mesh.visible),entities=[{entity:p,x:p.x,z:p.z,isPlayer:true},...living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false}))];
   // Accumulate actual travel every frame, but only make target decisions on
   // the 11-second scan. This catches targets that move in bursts or return near
@@ -395,10 +394,18 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
    const current=entities.find(e=>e.entity===chaseTarget);
    if(current&&inRange(current))monster.chaseMemoryUntil=elapsed+30;
    else if(current&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
-   // Keep pursuing a known target through brief occlusion and beyond the old 45-unit cutoff.
-   const nearbyMoved=moved.filter(inRange);
-   if(chaseTarget&&nearbyMoved.length){const alternatives=nearbyMoved.filter(e=>e.entity!==chaseTarget);if(alternatives.length){alternatives.sort((a,b)=>b.movement-a.movement);chaseTarget=alternatives[0].entity}}
-   else if(!chaseTarget&&nearbyMoved.length){nearbyMoved.sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z));chaseTarget=nearbyMoved[0].entity}
+   const playerTarget=entities[0];
+   const playerInRange=inRange(playerTarget);
+   // The player is the Rake's primary prey: acquire and keep the player whenever
+   // within detection range, even when standing still or temporarily occluded.
+   // Survivors are secondary targets only while the player is outside that range.
+   if(playerInRange){chaseTarget=p;monster.chaseMemoryUntil=elapsed+30}
+   else if(chaseTarget===p&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
+   const nearbyMoved=moved.filter(e=>!e.isPlayer&&inRange(e));
+   if(!playerInRange&&chaseTarget!==p){
+    if(!chaseTarget&&nearbyMoved.length){nearbyMoved.sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z));chaseTarget=nearbyMoved[0].entity}
+    else if(chaseTarget&&nearbyMoved.some(e=>e.entity!==chaseTarget)){const alternatives=nearbyMoved.filter(e=>e.entity!==chaseTarget);alternatives.sort((a,b)=>b.movement-a.movement);chaseTarget=alternatives[0].entity}
+   }
    if(moved.length){moved.sort((a,b)=>b.movement-a.movement);patrolTarget=moved[0].entity;patrolPickAt=elapsed+11}
   }
   // Retain the last acquired target through temporary loss of sight/range.
