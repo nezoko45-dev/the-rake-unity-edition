@@ -200,6 +200,14 @@ function updateRake(dt){
   if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';return;
  }
  const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];
+ // Sample actual target displacement each frame. Moving targets always outrank
+ // stationary ones; distance is used only to choose within the same group.
+ for(const candidate of targets){
+  const last=candidate._rakeMotionSample;
+  const moved=last?Math.hypot(candidate.pos.x-last.x,candidate.pos.z-last.z):0;
+  candidate._rakeMoving=dt>0&&moved/dt>.25;
+  candidate._rakeMotionSample={x:candidate.pos.x,z:candidate.pos.z};
+ }
  const actor=rake.userData.portalActor||(rake.userData.portalActor={pos:rake.position,group:rake});actor.pos=rake.position;
  thinkTimer-=dt;rake.userData.senseTimer=Math.max(0,(rake.userData.senseTimer||0)-dt);
  // No perception-distance limit: consider every living target that has a
@@ -212,7 +220,7 @@ function updateRake(dt){
    const range=dist(rake.position,candidate.pos);
    const navPoint=rakeClosestNavPoint(candidate.pos.x,candidate.pos.z,12);if(!navPoint)continue;
    const route=rakePortalPath(rake.position.x,rake.position.z,navPoint.x,navPoint.z);if(!route||route.length<2)continue;
-   const score=range+dist(candidate.pos,navPoint)*2.2;
+   const score=(candidate._rakeMoving?0:1000000)+range+dist(candidate.pos,navPoint)*2.2;
    if(score<bestScore){bestScore=score;best={candidate,navPoint,route}}
   }
   if(best){
