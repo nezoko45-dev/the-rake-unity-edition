@@ -1,487 +1,60 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>THE RAKE: FOREST FREEPLAY</title>
-<style>*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#080b10;color:#e8edf2;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;background:#071019d9;border:1px solid #52708066;border-radius:9px;padding:12px;z-index:2}#hud{top:14px;left:14px;min-width:210px}#help{bottom:14px;left:14px;color:#bac8d2;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509df;z-index:5;text-align:center}#panel{max-width:500px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}.debug-toggle{margin-top:9px;padding:6px 9px;border:1px solid #668397;border-radius:5px;background:#172633;color:#dceaf2;font-size:11px;font-weight:800;letter-spacing:.04em}.debug-toggle.active{background:#24533a;border-color:#68d99a;color:#baffd1}</style>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head><body>
-<div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST FREEPLAY</span></b><div id="status">DAY · FOREST</div><div id="clock">DAY 02:00</div><div id="stats">HP 100 · Freeplay</div><div style="height:6px;background:#27323a;margin-top:8px"><div id="bar" style="height:100%;width:100%;background:#64d68a"></div></div><div id="survivor-hud" style="margin-top:8px;font-size:12px;line-height:1.5">SURVIVORS<br>Loading…</div><small>Explore the forest. Survive as long as you can.</small></div>
-<div id="help">WASD move · Mouse look · Shift sprint · F flashlight · Click mouse lock<br>Freeplay · Explore the forest</div><div id="cross"></div><div id="notice"></div>
-<div id="overlay"><div id="panel"><h1>THE RAKE: FOREST FREEPLAY</h1><p>No objectives. No missions. Just freeplay—explore while the hunter roams and reacts to you.</p><p><small>Same Rake model and soundtrack assets; new map and AI behavior.</small></p><button id="start">ENTER THE FOREST</button></div></div>
-<script>window.addEventListener('error',e=>{const n=document.querySelector('#notice');n.style.display='block';n.textContent='Game error: '+e.message+' @ '+e.lineno;console.error(e.error)});
-let noticeHideTimer=0;function notice(message){const el=document.querySelector('#notice');if(!el)return;el.textContent=String(message);el.style.display='block';clearTimeout(noticeHideTimer);noticeHideTimer=setTimeout(()=>{el.style.display='none'},2800)}window.addEventListener('unhandledrejection',e=>{const n=document.querySelector('#notice');n.style.display='block';n.textContent='Load error: '+e.reason;console.error(e.reason)});</script>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>THE RAKE — FOREST HUNT</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">DAY · FOREST</div><div id="clock">DAY 02:00</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · G nav debug off/on<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. The Rake sleeps at its den during daylight and hunts when night falls.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
-import * as THREE from 'three';import polygonClipping from 'https://esm.sh/polygon-clipping@0.15.7';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';import * as SU from 'three/addons/utils/SkeletonUtils.js';
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
-// Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
-// into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
-let rakeClippedNavGizmosVisible=false;
-function toggleRAKEClippedNavGizmos(){rakeClippedNavGizmosVisible=!rakeClippedNavGizmosVisible;if(rakeClippedNavMesh)rakeClippedNavMesh.visible=rakeClippedNavGizmosVisible;}
-let rakeClippedNavMesh=null,rakeClippedNavRegions=[],rakeClippedNavSignature='';
-function rakeClippedNavHull(points){
- points.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],hi=[];
- for(const p of points){while(lo.length>1&&cross(lo[lo.length-2],lo[lo.length-1],p)<=1e-7)lo.pop();lo.push(p)}
- for(let i=points.length-1;i>=0;i--){const p=points[i];while(hi.length>1&&cross(hi[hi.length-2],hi[hi.length-1],p)<=1e-7)hi.pop();hi.push(p)}
- lo.pop();hi.pop();return lo.concat(hi);
-}
-function rakeClippedNavFootprint(mesh){
- mesh.updateMatrixWorld(true);
- const pos=mesh.geometry?.attributes?.position;if(!pos)return null;
- const pts=[];
- // Tree blockers provide a compact, explicit trunk footprint. Never project
- // elevated foliage/canopies onto the ground as if they were solid walls.
- if(mesh.userData?.navFootprintRadius){
-  const center=new THREE.Vector3();mesh.getWorldPosition(center);
-  const radius=mesh.userData.navFootprintRadius;
-  const ring=[];for(let i=0;i<16;i++){const ang=i*Math.PI*2/16;ring.push([center.x+Math.cos(ang)*radius,center.z+Math.sin(ang)*radius])}
-  const hull=rakeClippedNavHull(ring);return hull.length>=3?[[...hull,hull[0]]]:null;
- }
- for(let i=0;i<pos.count;i++){
-  const v=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld);
-  pts.push([v.x,v.z]);
- }
- const hull=rakeClippedNavHull(pts);return hull.length>=3?[[...hull,hull[0]]]:null;
-}
-function rakeBuildClippedPortalGraph(regions){
- const triangles=[],edgeMap=new Map(),pointKey=p=>Math.round(p.x*1000)+','+Math.round(p.y*1000);
- for(let ri=0;ri<regions.length;ri++){
-  const poly=regions[ri],rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));
-  if(!rings.length||rings[0].length<3)continue;
-  const flat=[...rings[0],...rings.slice(1).flat()],faces=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  for(const face of faces){
-   if(face.length!==3)continue;
-   const pts=face.map(i=>({x:flat[i].x,z:flat[i].y}));
-   const area=Math.abs((pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x));
-   if(area<1e-5)continue;
-   const node={id:triangles.length,region:ri,points:pts,x:(pts[0].x+pts[1].x+pts[2].x)/3,z:(pts[0].z+pts[1].z+pts[2].z)/3,links:[]};
-   triangles.push(node);
-   for(let e=0;e<3;e++){
-    const a=pts[e],b=pts[(e+1)%3],ka=pointKey({x:a.x,y:a.z}),kb=pointKey({x:b.x,y:b.z}),key=ka<kb?ka+'|'+kb:kb+'|'+ka;
-    let list=edgeMap.get(key);if(!list)edgeMap.set(key,list=[]);list.push({node,a,b});
-   }
-  }
- }
- for(const list of edgeMap.values())if(list.length===2){
-  const a=list[0],b=list[1],mid={x:(a.a.x+a.b.x)*.5,z:(a.a.z+a.b.z)*.5};
-  a.node.links.push({to:b.node.id,a:a.a,b:a.b,mid});
-  b.node.links.push({to:a.node.id,a:a.a,b:a.b,mid});
- }
- rakeClippedNavTriangles=triangles;rakeClippedNavRevision++;
-}
-let rakeClippedNavTriangles=[],rakeClippedNavRevision=0;
-function rakePointInTriangle(x,z,t){
- const [a,b,c]=t.points,v0x=c.x-a.x,v0z=c.z-a.z,v1x=b.x-a.x,v1z=b.z-a.z,v2x=x-a.x,v2z=z-a.z;
- const d00=v0x*v0x+v0z*v0z,d01=v0x*v1x+v0z*v1z,d02=v0x*v2x+v0z*v2z,d11=v1x*v1x+v1z*v1z,d12=v1x*v2x+v1z*v2z,den=d00*d11-d01*d01;
- if(Math.abs(den)<1e-10)return false;const u=(d11*d02-d01*d12)/den,v=(d00*d12-d01*d02)/den;return u>=-1e-4&&v>=-1e-4&&u+v<=1.0001;
-}
-function rakeFindClippedTriangle(x,z){
- for(const t of rakeClippedNavTriangles)if(rakePointInTriangle(x,z,t))return t;
- return null;
-}
-function rakeFunnelPath(start,goal,portals){
- const sequence=[{left:start,right:start},...portals,{left:goal,right:goal}],out=[{x:start.x,z:start.z}];
- let apex={x:start.x,z:start.z},left={...apex},right={...apex},apexI=0,leftI=0,rightI=0;
- const area=(a,b,c)=>(b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
- for(let i=1;i<sequence.length;i++){
-  const nl=sequence[i].left,nr=sequence[i].right;
-  if(area(apex,right,nr)<=1e-8){
-   if(Math.hypot(apex.x-right.x,apex.z-right.z)<1e-8||area(apex,left,nr)>1e-8){right=nr;rightI=i}
-   else{out.push({x:left.x,z:left.z});apex={x:left.x,z:left.z};apexI=leftI;left={...apex};right={...apex};leftI=rightI=apexI;i=apexI;continue}
-  }
-  if(area(apex,left,nl)>=-1e-8){
-   if(Math.hypot(apex.x-left.x,apex.z-left.z)<1e-8||area(apex,right,nl)<-1e-8){left=nl;leftI=i}
-   else{out.push({x:right.x,z:right.z});apex={x:right.x,z:right.z};apexI=rightI;left={...apex};right={...apex};leftI=rightI=apexI;i=apexI;continue}
-  }
- }
- if(Math.hypot(out[out.length-1].x-goal.x,out[out.length-1].z-goal.z)>1e-4)out.push({x:goal.x,z:goal.z});
- return out;
-}
-function rakeClippedPortalPath(sx,sz,gx,gz){
- if(!rakeClippedNavTriangles.length||!rakeClippedNavInside(sx,sz)||!rakeClippedNavInside(gx,gz))return null;
- const start=rakeFindClippedTriangle(sx,sz),goal=rakeFindClippedTriangle(gx,gz);if(!start||!goal)return null;
- // Greedy corridor discovery: rank candidate triangles by remaining distance
- // to the goal. The funnel, not triangle centers, controls actual movement.
- const open=[],parents=new Map(),via=new Map(),closed=new Set(),queued=new Set([start.id]);
- const push=(node,f)=>{const q={node,f};open.push(q);let i=open.length-1;while(i>0){const p=(i-1)>>1;if(open[p].f<=f)break;open[i]=open[p];i=p}open[i]=q};
- const pop=()=>{const first=open[0],last=open.pop();if(open.length){let i=0;while(true){let c=i*2+1;if(c>=open.length)break;if(c+1<open.length&&open[c+1].f<open[c].f)c++;if(open[c].f>=last.f)break;open[i]=open[c];i=c}open[i]=last}return first};
- const heuristic=n=>Math.hypot(n.x-gx,n.z-gz);push(start,heuristic(start));
- while(open.length){
-  const cur=pop().node;if(closed.has(cur.id))continue;closed.add(cur.id);
-  if(cur.id===goal.id){
-   const links=[];let id=goal.id;while(id!==start.id){const link=via.get(id);if(!link)return null;links.push(link);id=parents.get(id);if(id===undefined)return null}links.reverse();
-   const portals=links.map(link=>{
-    const next=rakeClippedNavTriangles[link.to],dx=next.x-link.node.x,dz=next.z-link.node.z,mx=(link.a.x+link.b.x)*.5,mz=(link.a.z+link.b.z)*.5;
-    const cross=dx*(link.a.z-mz)-dz*(link.a.x-mx);
-    return cross>0?{left:link.a,right:link.b}:{left:link.b,right:link.a};
-   });
-   // The corridor is defined exclusively by shared portals. Funnel corners
-   // are the only intermediate steering points; never route through triangle centers.
-   return rakeFunnelPath({x:sx,z:sz},{x:gx,z:gz},portals);
-  }
-  for(const link of cur.links){const next=rakeClippedNavTriangles[link.to];if(!next||closed.has(next.id)||queued.has(next.id))continue;queued.add(next.id);parents.set(next.id,cur.id);via.set(next.id,{...link,node:cur});push(next,heuristic(next))}
- }
- return null;
-}
-function rakeClippedNavBuild(){
- const clips=[];
- for(const source of obstacles){const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh)continue;const p=rakeClippedNavFootprint(m);if(p)clips.push(p)}}
- const floor=(()=>{let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;for(const ch of chunkMap.values()){a=Math.min(a,ch.cx*CHUNK-CHUNK/2);b=Math.max(b,ch.cx*CHUNK+CHUNK/2);c=Math.min(c,ch.cz*CHUNK-CHUNK/2);d=Math.max(d,ch.cz*CHUNK+CHUNK/2)}return{minX:Number.isFinite(a)?a:-64,maxX:Number.isFinite(b)?b:64,minZ:Number.isFinite(c)?c:-64,maxZ:Number.isFinite(d)?d:64}})();let regions=[[[[floor.minX,floor.minZ],[floor.maxX,floor.minZ],[floor.maxX,floor.maxZ],[floor.minX,floor.maxZ],[floor.minX,floor.minZ]]]];
- if(clips.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
- rakeClippedNavRegions=regions;
- rakeBuildClippedPortalGraph(regions);
- if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
- const positions=[],indices=[];let base=0;
- for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
-  const flat=[...rings[0],...rings.slice(1).flat()];const tris=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  // Refine the displayed surface into small triangles without multiplying
-  // the runtime portal graph or its pathfinding cost.
-  const splitFace=(a,b,c,depth)=>{
-   if(depth<=0){const n=positions.length/3;positions.push(a.x,.035,a.y,b.x,.035,b.y,c.x,.035,c.y);indices.push(n,n+1,n+2);return}
-   const ab={x:(a.x+b.x)*.5,y:(a.y+b.y)*.5},bc={x:(b.x+c.x)*.5,y:(b.y+c.y)*.5},ca={x:(c.x+a.x)*.5,y:(c.y+a.y)*.5};
-   splitFace(a,ab,ca,depth-1);splitFace(ab,b,bc,depth-1);splitFace(ca,bc,c,depth-1);splitFace(ab,bc,ca,depth-1);
-  };
-  for(const tri of tris)splitFace(flat[tri[0]],flat[tri[1]],flat[tri[2]],2);
- }
- const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- const navGroup=new THREE.Group();navGroup.name='Clipped triangulated forest navigation mesh';
- const fill=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.2,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));fill.userData.navigationSurface=true;fill.renderOrder=19;navGroup.add(fill);
- const edges=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x72f0bc,side:THREE.DoubleSide,transparent:true,opacity:.82,wireframe:true,depthTest:false}));edges.userData.navigationTriangleEdges=true;edges.renderOrder=22;navGroup.add(edges);
- rakeClippedNavMesh=navGroup;rakeClippedNavMesh.visible=rakeClippedNavGizmosVisible;scene.add(rakeClippedNavMesh);
- rakeClippedNavSignature=String(clips.length)+':'+positions.length;return rakeClippedNavRegions;
-}
-function rakeClippedNavInside(x,z){
- for(const poly of rakeClippedNavRegions){let inside=false;const ring=poly[0];for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))inside=!inside}if(inside){let hole=false;for(let h=1;h<poly.length;h++){const r=poly[h];let hit=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i],b=r[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))hit=!hit}if(hit){hole=true;break}}if(!hole)return true}}
- return false;
-}
-function rakeClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!rakeClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
-const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,250);camera.position.set(0,2,14);
-const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
+const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);camera.position.set(0,2,14);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.35));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
 const controls=new PointerLockControls(camera,renderer.domElement);scene.add(controls.getObject());controls.getObject().position.set(0,2,14);
-const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,2.0);sun.position.set(-20,35,12);scene.add(sun);
-const mat=(c,r=.85)=>new THREE.MeshStandardMaterial({color:c,roughness:r});const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),pathMat=mat(0x3c3b32);
-const chunkGroundGeometry=new THREE.PlaneGeometry(32,32),chunkGroundMaterial=mat(0x18251b);
-const obstacles=[];const rakeGlobalObstacleMap={cell:16,cells:new Map(),dirty:true};
-function rakeMapCellKey(x,z){return Math.floor(x/rakeGlobalObstacleMap.cell)+','+Math.floor(z/rakeGlobalObstacleMap.cell)}
-function rebuildRakeGlobalObstacleMap(){const map=rakeGlobalObstacleMap;map.cells.clear();for(const obstacle of obstacles){const bounds=new THREE.Box3();bounds.makeEmpty();for(const mesh of obstacle.meshes||[]){mesh.updateMatrixWorld(true);bounds.union(new THREE.Box3().setFromObject(mesh))}if(bounds.isEmpty())continue;const entry={obstacle,contour:{minX:bounds.min.x,maxX:bounds.max.x,minZ:bounds.min.z,maxZ:bounds.max.z}};for(let ix=Math.floor(bounds.min.x/map.cell);ix<=Math.floor(bounds.max.x/map.cell);ix++)for(let iz=Math.floor(bounds.min.z/map.cell);iz<=Math.floor(bounds.max.z/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.dirty=false;rakeClippedNavBuild()}
-function queryRakeGlobalObstacleMap(x,z,radius=30){const map=rakeGlobalObstacleMap;if(map.dirty)rebuildRakeGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.obstacle))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.obstacle,e)}return [...found.values()]}
-function box(x,y,z,sx,sy,sz,m,block=true){const o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),m);o.position.set(x,y,z);scene.add(o);if(block){obstacles.push({x,z,r:Math.max(sx,sz)*.52,meshes:[o]});rakeGlobalObstacleMap.dirty=true}return o}
-const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),pathMat);trail.rotation.x=-Math.PI/2;trail.position.y=.015;scene.add(trail);
-const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),pathMat);trail2.rotation.x=-Math.PI/2;trail2.position.y=.02;scene.add(trail2);
-let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
-const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();
-function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);trunk.userData.navFootprintRadius=.62;scene.add(trunk);items.push(trunk);for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown)}obs.push({x,z,r:.62,meshes:[trunk]})}
+const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,2);sun.position.set(-20,35,12);scene.add(sun);
+const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
+const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
+const obstacles=[];const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
+function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);obs.push({x,z,r:.72});for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown)}}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunkMap.has(key))return;const items=[],obs=[];let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
-const groundTile=new THREE.Mesh(chunkGroundGeometry,chunkGroundMaterial);groundTile.rotation.x=-Math.PI/2;groundTile.position.set(cx*CHUNK,-.025,cz*CHUNK);groundTile.receiveShadow=true;scene.add(groundTile);items.push(groundTile);
+const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
 for(let i=0;i<24;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<9||Math.abs(z)<7)continue;pine(x,z,6+cr()*9,items,obs)}
-for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock);o.position.set(x,rr*.55,z);scene.add(o);items.push(o);obs.push({x,z,r:rr*.8,meshes:[o]})}
-chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);rakeGlobalObstacleMap.dirty=true}
-function updateChunks(){const p=controls.getObject().position,cx=Math.floor(p.x/CHUNK),cz=Math.floor(p.z/CHUNK);for(let x=cx-CHUNK_RADIUS;x<=cx+CHUNK_RADIUS;x++)for(let z=cz-CHUNK_RADIUS;z<=cz+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){if(Math.abs(c.cx-cx)>CHUNK_RADIUS+1||Math.abs(c.cz-cz)>CHUNK_RADIUS+1){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}chunkMap.delete(key);rakeGlobalObstacleMap.dirty=true}}}
-const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const ft=new THREE.Object3D();ft.position.set(0,0,-12);camera.add(ft);flashlight.target=ft;let lightOn=false;
-const loader=new GLTFLoader();let template=null,clips=[],monster=null,mixer=null,action=null,headBone=null,headBaseY=0;
-const paths=['/the-rake-unity-edition/Assets/the%20raker.glb','../Assets/the%20raker.glb','/the-rake-unity-edition/Assets/dover_demon_the_rake_-_v1.glb','../Assets/dover_demon_the_rake_-_v1.glb','../Assets/MONSTER2.GLB.GLB'];
-function loadModel(i=0){if(i>=paths.length){notice('Monster model failed; refresh after checking Assets.');return}loader.load(paths[i],g=>{template=g.scene;clips=g.animations;spawnMonster();console.log('Loaded reused Rake GLB',paths[i],clips.map(c=>c.name))},undefined,()=>loadModel(i+1))}
-function findHeadControlBone(root){const bones=[];root.traverse(o=>{if(o.isBone)bones.push(o)});if(!bones.length)return null;const named=bones.map(b=>{const n=b.name.toLowerCase();let score=0;if(/head|skull|cranium/.test(n))score+=100;if(/neck/.test(n))score+=45;if(/face|jaw|eye|look/.test(n))score+=25;if(/upper|top/.test(n))score+=5;return {bone:b,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);if(named.length)return named[0].bone;root.updateMatrixWorld(true);let highest=null,maxY=-Infinity;for(const b of bones){const p=new THREE.Vector3();b.getWorldPosition(p);if(p.y>maxY){maxY=p.y;highest=b}}return highest}
-function addRakeNeonEyes(){if(!headBone)return;if(rakeEyeGlow){rakeEyeGlow.parent?.remove(rakeEyeGlow);rakeEyeGlow=null}rakeEyeGlow=new THREE.Group();rakeEyeGlow.name='Rake Neon Eyes';const eyeMat=new THREE.MeshStandardMaterial({color:0xff1010,emissive:0xff0000,emissiveIntensity:8,roughness:.18,metalness:0});for(const side of [-1,1]){const eye=new THREE.Mesh(new THREE.SphereGeometry(.045,12,8),eyeMat);eye.position.set(side*.085,.025,.105);rakeEyeGlow.add(eye);const halo=new THREE.PointLight(0xff0808,.45,1.8,2);halo.position.copy(eye.position);rakeEyeGlow.add(halo)}headBone.add(rakeEyeGlow)}
-function spawnMonster(){monster=SU.clone(template);headBone=null;monster.traverse(o=>{if(o.isBone&&(o.name==='Head_12_13'||o.name==='head'))headBone=o});if(!headBone)headBone=findHeadControlBone(monster);if(headBone){headBaseY=headBone.rotation.y;headBone.userData.trackYaw=0;addRakeNeonEyes();console.log('Forest Freeplay Rake head bone:',headBone.name)}else console.warn('Forest Freeplay Rake skeleton has no head bone; tracking disabled');monster.scale.setScalar(1.25);monster.position.set(rakeSpawn.x,0,rakeSpawn.z);scene.add(monster);const bounds=new THREE.Box3().setFromObject(monster);monster.position.y+=Math.max(0,-bounds.min.y)+.85;scene.add(monster);mixer=new THREE.AnimationMixer(monster);const c=clips.find(x=>/idle/i.test(x.name))||clips[0];if(c){action=mixer.clipAction(c);action.play()}activeClip=c?.name||'';monsterGroundOffset=monster.position.y;}
-const rakeSpawn={x:0,z:-36};let patrolTarget=null,patrolPickAt=0,chaseTarget=null,aiCheckAt=0;const aiPositions=new Map();const moon=new THREE.PointLight(0x9bbcff,0,80);moon.position.set(0,18,0);scene.add(moon);let activeClip='',monsterGroundOffset=0,rakeEyeGlow=null;
-function playRakeClip(clip,speed=1){
- if(!mixer||!clip)return;
- if(activeClip!==clip.name||!action){
-  if(action){action.stop();mixer.uncacheAction(action.getClip(),monster)}
-  action=mixer.clipAction(clip);action.reset();action.enabled=true;action.setLoop(THREE.LoopRepeat,Infinity);action.clampWhenFinished=false;action.setEffectiveWeight(1);action.setEffectiveTimeScale(speed);action.play();activeClip=clip.name;
- }else{action.enabled=true;action.setEffectiveWeight(1);action.setEffectiveTimeScale(speed);if(!action.isRunning())action.play()}
+for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock);o.position.set(x,rr*.55,z);scene.add(o);items.push(o);obs.push({x,z,r:rr})}
+chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs)}
+function updateChunks(){const p=controls.getObject().position,cx=Math.floor(p.x/CHUNK),cz=Math.floor(p.z/CHUNK);for(let x=cx-CHUNK_RADIUS;x<=cx+CHUNK_RADIUS;x++)for(let z=cz-CHUNK_RADIUS;z<=cz+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){if(Math.abs(c.cx-cx)>CHUNK_RADIUS+1||Math.abs(c.cz-cz)>CHUNK_RADIUS+1){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}chunkMap.delete(key)}}}
+const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
+const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;let lightOn=false;
+const player={pos:controls.getObject().position,hp:100,alive:true};
+function makeSurvivor(x,z,i){const root=new THREE.Group();const torso=new THREE.Mesh(new THREE.BoxGeometry(.52,.72,.28),survivorMat);torso.position.y=1.25;root.add(torso);const chest=new THREE.Mesh(new THREE.BoxGeometry(.58,.24,.31),gearMat);chest.position.y=1.48;root.add(chest);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),skinMat);head.position.y=1.82;root.add(head);const arms=[],legs=[];function limb(len,r,m){const p=new THREE.Group(),mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.72,r,len,8),m);mesh.position.y=-len/2;p.add(mesh);root.add(p);return p}arms.push(limb(.48,.105,survivorMat),limb(.48,.105,survivorMat));legs.push(limb(.58,.13,gearMat),limb(.58,.13,gearMat));arms[0].position.set(-.36,1.48,0);arms[1].position.set(.36,1.48,0);legs[0].position.set(-.16,.9,0);legs[1].position.set(.16,.9,0);root.position.set(x,0,z);scene.add(root);return {group:root,pos:root.position,alive:true,hp:65,phase:rand()*6.28,arms,legs,id:i,think:rand()*3}}
+const allies=[];for(let i=0;i<6;i++){const a=rand()*Math.PI*2,r=24+rand()*35;allies.push(makeSurvivor(Math.cos(a)*r,Math.sin(a)*r,i))}
+const loader=new GLTFLoader();let rake=null,rakeMixer=null,rakeActions={},rakeCurrent=null;const RAKE_SPAWN=new THREE.Vector3(0,0,-36);
+function chooseClip(names,patterns){return names.find(n=>patterns.some(p=>p.test(n)))}
+loader.load('../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.setScalar(.85);model.position.copy(RAKE_SPAWN);scene.add(model);rake=model;rakeMixer=new THREE.AnimationMixer(model);const names=g.animations.map(c=>c.name);const specs={idle:[/idle/i,/stand/i],walk:[/walk/i],run:[/run/i],attack:[/attack/i,/hit/i],retreat:[/retreat/i,/scream/i]};for(const [key,patterns] of Object.entries(specs)){const clip=g.animations.find(c=>patterns.some(p=>p.test(c.name)));if(clip){const action=rakeMixer.clipAction(clip);action.setLoop(key==='attack'||key==='retreat'?THREE.LoopOnce:THREE.LoopRepeat);if(key==='attack'||key==='retreat')action.clampWhenFinished=true;rakeActions[key]=action}}playRake('idle');},undefined,e=>{console.error(e);notice('Rake model failed to load. Check Assets/the raker.glb')});
+function playRake(name){if(!rakeActions[name])return;if(rakeCurrent===rakeActions[name])return;if(rakeCurrent)rakeCurrent.fadeOut(.18);rakeCurrent=rakeActions[name];rakeCurrent.reset().fadeIn(.18).play()}
+const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url));const night=new Audio(new URL('../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url));const hunt=new Audio(new URL('../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));day.loop=night.loop=hunt.loop=true;day.volume=night.volume=.45;hunt.volume=.62;let nightPhase=false,huntActive=false;const DAY_LENGTH=150,NIGHT_LENGTH=450,PHASE_LENGTH=DAY_LENGTH+NIGHT_LENGTH;
+function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
+function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
+function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG')notice('Navigation debug is disabled in this rebuilt game.')});addEventListener('keyup',e=>keys[e.code]=false);
+document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
+function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
+function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=r+o.r;if(dx*dx+dz*dz<min*min)return false}return true}
+function steer(actor,target,speed,dt,radius=.8){const dx=target.x-actor.pos.x,dz=target.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.65)return false;const desiredX=dx/d,desiredZ=dz/d;let best=null,bestScore=-Infinity;const prev=actor.heading||{x:desiredX,z:desiredZ};for(let i=0;i<24;i++){const a=i*Math.PI*2/24,vx=Math.sin(a),vz=Math.cos(a);let clear=0;for(const len of [1,2,3.5,5,7]){if(obstacleClear(actor.pos.x+vx*len,actor.pos.z+vz*len,radius))clear=len}if(clear===0)continue;const progress=vx*desiredX+vz*desiredZ,continuity=vx*prev.x+vz*prev.z;const score=progress*5+continuity*1.7+Math.min(clear,5)*.25;if(score>bestScore){bestScore=score;best={x:vx,z:vz}}}if(!best)return false;const h=actor.heading||(actor.heading={x:best.x,z:best.z}),blend=1-Math.exp(-dt*5);h.x+=(best.x-h.x)*blend;h.z+=(best.z-h.z)*blend;const l=Math.hypot(h.x,h.z)||1;h.x/=l;h.z/=l;const step=Math.min(speed*dt,d),nx=actor.pos.x+h.x*step,nz=actor.pos.z+h.z*step;if(!obstacleClear(nx,nz,radius)){actor.heading={x:desiredX,z:desiredZ};return false}actor.pos.x=nx;actor.pos.z=nz;actor.group?actor.group.position.set(nx,actor.group.position.y,nz):null;actor.group&&(actor.group.rotation.y=Math.atan2(h.x,h.z));return true}
+function damage(target,amount){if(!target.alive)return;target.hp-=amount;if(target.hp<=0){target.hp=0;target.alive=false;if(target.group)target.group.visible=false;if(target===player){notice('You were caught by the Rake.');player.hp=100;setTimeout(()=>{player.alive=true;controls.getObject().position.set(0,2,14);},3000)}}}
+let elapsed=0,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
+function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
+function updateRake(dt){if(!rake)return;rakeAttack=Math.max(0,rakeAttack-dt);if(!nightPhase){target=null;setHuntMusic(false);const dx=RAKE_SPAWN.x-rake.position.x,dz=RAKE_SPAWN.z-rake.position.z,d=Math.hypot(dx,dz);if(d>1){const n=Math.hypot(dx,dz)||1;rake.position.x+=dx/n*Math.min(7*dt,d);rake.position.z+=dz/n*Math.min(7*dt,d);rake.rotation.y=Math.atan2(dx,dz);playRake('retreat')}else playRake('idle');return}
+const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];if(!targets.length){playRake('idle');setHuntMusic(false);return}if(!target||!target.alive||thinkTimer<=0){target=targets.reduce((a,b)=>dist(rake.position,a.pos)<dist(rake.position,b.pos)?a:b);thinkTimer=1.5}else thinkTimer-=dt;
+const d=dist(rake.position,target.pos);const speed=d<8?10:7.2;if(d>2.3){const actor={pos:rake.position,group:rake,heading:rake.userData.heading};steer(actor,target.pos,speed,dt,.95);rake.userData.heading=actor.heading;playRake(d<16?'run':'walk')}else{rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);playRake('attack');if(rakeAttack<=0){damage(target,target===player?28:24);rakeAttack=2.2}}
+const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize(),forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));setHuntMusic(d<60&&forward.dot(toTarget)>.65);
 }
-function anim(regex){playRakeClip(clips.find(x=>regex.test(x.name)))}
-let attackAnimUntil=0;
-function rakeAnimationForState(state,moving,actualSpeed=0){
- const hurt=clips.find(c=>/hurt1|hurt/i.test(c.name)),attack=clips.find(c=>/attack|hit|bite|kill/i.test(c.name));
- if(elapsed<rakeHurtUntil&&hurt){playRakeClip(hurt,1);return}
- if((elapsed<attackAnimUntil||state==='attack')&&attack){playRakeClip(attack,1);return}
- const hunting=/hunt|retreat/i.test(state);
- const walk=clips.find(c=>c.name.trim().toLowerCase()==='walk')||clips.find(c=>/^walk(?:ing)?(?:$|[_ .-])/i.test(c.name)||/walk/i.test(c.name)&&!/run|attack|hurt|idle/i.test(c.name));
- const run=clips.find(c=>/run|sprint/i.test(c.name)&&!/attack|hurt/i.test(c.name));
- const idle=clips.find(c=>/idle|stand|breath/i.test(c.name));
- // Hunt locomotion follows actual movement while a target remains selected.
- // Zumba-style collision turns drive the Rake; locomotion clips follow actual movement.
- if(moving){const locomotion=hunting?(run||walk):(walk||run);const rate=hunting?THREE.MathUtils.clamp(actualSpeed/5.8, .85, 1.25):THREE.MathUtils.clamp(actualSpeed/3.7,.72,1.3);if(locomotion)playRakeClip(locomotion,rate)}
- else if(idle)playRakeClip(idle,1);
-}
-const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url));const night=new Audio(new URL('../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url));const hunt=new Audio(new URL('../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));day.loop=night.loop=hunt.loop=true;day.volume=night.volume=.45;hunt.volume=.62;let isNight=false,huntActive=false;const DAY_LENGTH=150,NIGHT_LENGTH=450;function syncMusic(){const wanted=huntActive?hunt:(isNight?night:day);for(const track of [day,night,hunt])if(track!==wanted)track.pause();if(wanted.paused)wanted.play().catch(()=>{})}function setHuntMusic(active){if(huntActive===active)return;huntActive=active;if(active){hunt.currentTime=0;syncMusic()}else{hunt.pause();syncMusic()}}function setPhase(n){if(isNight!==n){isNight=n;if(n){scene.background.set(0x010204);scene.fog.color.set(0x010204);scene.fog.near=3;scene.fog.far=38;hemi.intensity=.015;sun.intensity=0;moon.intensity=.035}else{scene.background.set(0x8db5d3);scene.fog.color.set(0x8db5d3);scene.fog.near=55;scene.fog.far=190;hemi.intensity=2.2;sun.intensity=2;moon.intensity=0}}syncMusic()}function playMusic(){syncMusic()}
-const player={hp:100};let keys={},started=false,elapsed=0,phaseTime=0,enemyState='patrol',lastNoise=0,noisePos=new THREE.Vector3(),enemySpeed=4.3,attackCd=0,gameover=false,rakeHP=15000,rakeDamageCd=0,rakeHurtUntil=0,rakeSlowUntil=0;
-function playRakeHurtSound(){try{const ctx=new (window.AudioContext||window.webkitAudioContext)(),now=ctx.currentTime;const osc=ctx.createOscillator(),gain=ctx.createGain(),filter=ctx.createBiquadFilter();osc.type='sawtooth';osc.frequency.setValueAtTime(260,now);osc.frequency.exponentialRampToValueAtTime(72,now+.42);filter.type='lowpass';filter.frequency.value=950;gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.22,now+.035);gain.gain.exponentialRampToValueAtTime(.0001,now+.62);osc.connect(filter);filter.connect(gain);gain.connect(ctx.destination);osc.start(now);osc.stop(now+.65);setTimeout(()=>ctx.close(),900)}catch(e){}}
-function damageRake(source){if(!monster||rakeDamageCd>0)return false;rakeHP=Math.max(0,rakeHP-45);rakeDamageCd=3;rakeHurtUntil=elapsed+1.15;rakeSlowUntil=elapsed+1.8;attackAnimUntil=0;anim(/hurt1|hurt/i);if(action)action.timeScale=1;playRakeHurtSound();notice(source+' hit THE RAKE (-45) · '+rakeHP+' HP');return true}
-function playerRakeHit(){if(!started||gameover||!monster||rakeDamageCd>0)return;const p=controls.getObject().position,d=Math.hypot(p.x-monster.position.x,p.z-monster.position.z);if(d<=8)damageRake('Player');else notice('Get within 8 studs to hit THE RAKE');}
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat)toggleRAKEClippedNavGizmos();if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?150:0}});addEventListener('keyup',e=>keys[e.code]=false);
-addEventListener('mousedown',e=>{if(e.button===0)playerRakeHit()});
-
-function blocked(x,z){return obstacles.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.8)}
-let rakeTrailGizmo=null;
-function updateRakeTrailGizmo(points,mode='direct'){
- if(!monster)return;
- if(!rakeTrailGizmo){
-  const geometry=new THREE.BufferGeometry();
-  const material=new THREE.LineBasicMaterial({color:0x36cfff,transparent:true,opacity:.95,depthTest:false});
-  const line=new THREE.Line(geometry,material);line.renderOrder=22;scene.add(line);
-  rakeTrailGizmo={line,steeringTarget:new THREE.Vector3()};
- }
- const y=monster.position.y+.16;
- const raw=[{x:monster.position.x,z:monster.position.z},...points];
- // Round each route corner into a short continuous arc. Keep the rounded
- // segment only when every sample remains clear of obstacle collision bounds.
- const path=[new THREE.Vector3(raw[0].x,y,raw[0].z)];
- for(let i=1;i<raw.length-1;i++){
-  const prev=raw[i-1],corner=raw[i],next=raw[i+1];
-  const inPoint={x:corner.x+(prev.x-corner.x)*.32,z:corner.z+(prev.z-corner.z)*.32};
-  const outPoint={x:corner.x+(next.x-corner.x)*.32,z:corner.z+(next.z-corner.z)*.32};
-  const arc=[];
-  for(let j=1;j<=6;j++){
-   const t=j/6,u=1-t;
-   arc.push({x:u*u*inPoint.x+2*u*t*corner.x+t*t*outPoint.x,z:u*u*inPoint.z+2*u*t*corner.z+t*t*outPoint.z});
-  }
-  let safe=true,last=path[path.length-1];
-  for(const p of arc){if(!bridgeClear(last.x,last.z,p.x,p.z)){safe=false;break}last=p}
-  if(safe){
-   const first=path[path.length-1];
-   if(Math.hypot(first.x-inPoint.x,first.z-inPoint.z)>.025)path.push(new THREE.Vector3(inPoint.x,y,inPoint.z));
-   for(const p of arc)path.push(new THREE.Vector3(p.x,y,p.z));
-  }else path.push(new THREE.Vector3(corner.x,y,corner.z));
- }
- const last=raw[raw.length-1];
- if(raw.length>1)path.push(new THREE.Vector3(last.x,y,last.z));
- if(path.length<2)path.push(path[0].clone());
- const geometry=new THREE.BufferGeometry().setFromPoints(path);
- rakeTrailGizmo.line.geometry.dispose();rakeTrailGizmo.line.geometry=geometry;
- const color=mode==='avoid'?0x45f5b0:mode==='blocked'?0xff4545:0x36cfff;
- rakeTrailGizmo.line.material.color.setHex(color);
- // Read the actual BufferGeometry vertices and calculate a look-ahead point
- // directly from the cyan line. No separate marker Object3D is involved.
- const vertices=rakeTrailGizmo.line.geometry.attributes.position;
- const count=vertices.count;
- let bestDistance=Infinity,bestIndex=0,bestT=0;
- for(let i=0;i<count-1;i++){
-  const ax=vertices.getX(i),az=vertices.getZ(i),bx=vertices.getX(i+1),bz=vertices.getZ(i+1);
-  const dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz;
-  const t=l2>1e-8?THREE.MathUtils.clamp(((monster.position.x-ax)*dx+(monster.position.z-az)*dz)/l2,0,1):0;
-  const px=ax+dx*t,pz=az+dz*t,d2=(monster.position.x-px)**2+(monster.position.z-pz)**2;
-  if(d2<bestDistance){bestDistance=d2;bestIndex=i;bestT=t}
- }
- let lookX=vertices.getX(bestIndex)+(vertices.getX(bestIndex+1)-vertices.getX(bestIndex))*bestT;
- let lookZ=vertices.getZ(bestIndex)+(vertices.getZ(bestIndex+1)-vertices.getZ(bestIndex))*bestT;
- let remaining=1.65;
- for(let i=bestIndex;i<count-1;i++){
-  let sx=vertices.getX(i),sz=vertices.getZ(i);
-  const bx=vertices.getX(i+1),bz=vertices.getZ(i+1);
-  if(i===bestIndex){sx=lookX;sz=lookZ}
-  const dx=bx-sx,dz=bz-sz,len=Math.hypot(dx,dz);
-  if(len>=remaining){lookX=sx+dx/len*remaining;lookZ=sz+dz/len*remaining;remaining=0;break}
-  remaining-=len;lookX=bx;lookZ=bz;
- }
- rakeTrailGizmo.steeringTarget.set(lookX,y,lookZ);
-}
-function bridgeClear(ax,az,bx,bz){
- // The clipped navmesh is the walkability authority. The old circular obstacle
- // radii are deliberately not consulted here: they over-inflate tree canopies
- // and reject visually open floor corridors.
- if(rakeGlobalObstacleMap.dirty)rebuildRakeGlobalObstacleMap();
- const dx=bx-ax,dz=bz-az,length=Math.hypot(dx,dz),samples=Math.max(1,Math.ceil(length/.22));
- for(let i=1;i<=samples;i++){const t=i/samples;if(!rakeClippedNavInside(ax+dx*t,az+dz*t))return false}
- return true;
-}
-function triangleNavMove(actor,goal,dt,speed){
- if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||speed<=0)return false;
- // Build the clipped navmesh lazily after chunks/obstacles have been created.
- // Without this rebuild the portal graph is empty and every actor stays still.
- if(rakeGlobalObstacleMap.dirty)rebuildRakeGlobalObstacleMap();
- const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
- let route=actor.funnelRoute;
- const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>.65;
- const retryFailed=!route&&elapsed>=(actor.funnelRetryAt||0);
- if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.65){
-  route=rakeClippedPortalPath(actor.x,actor.z,goal.x,goal.z);
-  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.6;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
- }
- if(!route||route.length<2)return false;
- let i=actor.funnelIndex||1;
- while(i<route.length-1&&Math.hypot(route[i].x-actor.x,route[i].z-actor.z)<.28)i++;
- actor.funnelIndex=i;
- // Aim ahead along the funnel polyline so the actor arcs through portal openings
- // instead of snapping its heading at each funnel corner.
- const lookDistance=1.35;let lookX=route[i].x,lookZ=route[i].z,remaining=lookDistance;
- for(let j=i;j<route.length;j++){
-  const ax=j===i?actor.x:route[j-1].x,az=j===i?actor.z:route[j-1].z,bx=route[j].x,bz=route[j].z;
-  const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
-  if(len>=remaining&&len>1e-6){lookX=ax+dx/len*remaining;lookZ=az+dz/len*remaining;break}
-  remaining-=len;lookX=bx;lookZ=bz;
- }
- let dx=lookX-actor.x,dz=lookZ-actor.z,d=Math.hypot(dx,dz);
- if(d<.025){dx=route[i].x-actor.x;dz=route[i].z-actor.z;d=Math.hypot(dx,dz)}
- if(d<.025)return false;
- const desiredX=dx/d,desiredZ=dz/d;
- if(!Number.isFinite(actor.steerX)||!Number.isFinite(actor.steerZ)){actor.steerX=desiredX;actor.steerZ=desiredZ}
- const blend=1-Math.exp(-frameDt*7.5);
- let sx=actor.steerX+(desiredX-actor.steerX)*blend,sz=actor.steerZ+(desiredZ-actor.steerZ)*blend,sl=Math.hypot(sx,sz);
- if(sl>1e-6){sx/=sl;sz/=sl}else{sx=desiredX;sz=desiredZ}
- const step=Math.min(speed*frameDt,Math.max(.025,d)),nx=actor.x+sx*step,nz=actor.z+sz*step;
- if(!rakeClippedNavSegmentClear(actor.x,actor.z,nx,nz,.16)){
-  // Tighten the steering toward the next portal corner if the smoothed arc
-  // would leave the clipped walkable surface.
-  const wx=route[i].x-actor.x,wz=route[i].z-actor.z,wl=Math.hypot(wx,wz);
-  if(wl<.025)return false;
-  const tx=actor.x+wx/wl*step,tz=actor.z+wz/wl*step;
-  if(!rakeClippedNavSegmentClear(actor.x,actor.z,tx,tz,.16)){actor.funnelRoute=null;actor.funnelAt=0;return false}
-  sx=wx/wl;sz=wz/wl;actor.steerX=sx;actor.steerZ=sz;actor.x=tx;actor.z=tz;
- }else{actor.steerX=sx;actor.steerZ=sz;actor.x=nx;actor.z=nz}
- actor.yaw=Math.atan2(actor.steerX,actor.steerZ);return true;
-}
-updateChunks();
-const survivors=[];const survivorMat=mat(0x8aa4bd),skinMat=mat(0xc4a18a),gearMat=mat(0x354454);
-function limb(parent,material,len,r){const pivot=new THREE.Group();parent.add(pivot);const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.72,r,len,8),material);mesh.position.y=-len/2;pivot.add(mesh);return pivot}
-function makeSurvivor(x,z,i){const root=new THREE.Group(),torso=new THREE.Mesh(new THREE.BoxGeometry(.52,.72,.28),survivorMat);torso.position.y=1.25;root.add(torso);const chest=new THREE.Mesh(new THREE.BoxGeometry(.58,.24,.31),gearMat);chest.position.y=1.48;root.add(chest);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),skinMat);head.position.y=1.82;root.add(head);const neck=new THREE.Mesh(new THREE.CylinderGeometry(.09,.1,.12,8),skinMat);neck.position.y=1.68;root.add(neck);
-const arms=[limb(root,survivorMat,.48,.105),limb(root,survivorMat,.48,.105)],legs=[limb(root,gearMat,.58,.13),limb(root,gearMat,.58,.13)];arms[0].position.set(-.36,1.48,0);arms[1].position.set(.36,1.48,0);legs[0].position.set(-.16,.9,0);legs[1].position.set(.16,.9,0);
-const hands=[];for(const a of arms){const h=new THREE.Mesh(new THREE.SphereGeometry(.09,8,6),skinMat);h.position.y=-.5;a.add(h);hands.push(h)}scene.add(root);root.position.set(x,0,z);return {id:i,mesh:root,x,z,spawnX:x,spawnZ:z,hp:100,respawnAt:0,nextHitAt:0,arms,legs,phase:i*1.7,target:null,nextPick:0,attack:false}}
-for(let i=0;i<4;i++)survivors.push(makeSurvivor([-8,8,-8,8][i],[8,8,-8,-8][i],i));
-function updateSurvivors(dt){const p=controls.getObject().position;for(const a of survivors){if(monster&&a.hp>0&&a.mesh.visible&&Math.hypot(monster.position.x-a.x,monster.position.z-a.z)<=8&&rakeDamageCd<=0)damageRake('Survivor '+(a.id+1));if(a.hp<=0){if(elapsed>=a.respawnAt){a.hp=100;a.x=a.spawnX;a.z=a.spawnZ;a.mesh.visible=true;a.target=null;a.nextPick=elapsed+1;notice('A survivor respawned')}else{a.mesh.visible=false;continue}}const rakeD=Math.hypot(monster?monster.position.x-a.x:999,monster?monster.position.z-a.z:999);a.attack=!!monster&&rakeD<2.8;let moving=false;if(a.attack){a.mesh.rotation.y=Math.atan2(monster.position.x-a.x,monster.position.z-a.z);a.phase+=dt*8;a.arms[0].rotation.x=-1.8+Math.sin(a.phase)*.25;a.arms[1].rotation.x=-1.8-Math.sin(a.phase)*.25;a.legs[0].rotation.x=0;a.legs[1].rotation.x=0}
-else{if(!a.target||Math.hypot(a.target.x-a.x,a.target.z-a.z)<2||elapsed>a.nextPick){let tx=a.x,tz=a.z;for(let tries=0;tries<14;tries++){const angle=rand()*Math.PI*2,dist=8+rand()*22;tx=a.x+Math.cos(angle)*dist;tz=a.z+Math.sin(angle)*dist;if(!blocked(tx,tz))break}a.target={x:tx,z:tz};a.nextPick=elapsed+5+rand()*6}
-const beforeX=a.x,beforeZ=a.z;triangleNavMove(a,a.target,dt,randWalkSpeed(a));moving=Math.hypot(a.x-beforeX,a.z-beforeZ)>.002;if(moving)a.mesh.rotation.y=Math.atan2(a.target.x-a.x,a.target.z-a.z);a.phase+=dt*(moving?7:2);const swing=moving?Math.sin(a.phase)*.65:Math.sin(a.phase)*.04;a.legs[0].rotation.x=swing;a.legs[1].rotation.x=-swing;a.arms[0].rotation.x=-swing*.7;a.arms[1].rotation.x=swing*.7}
-a.mesh.position.set(a.x,Math.abs(Math.sin(a.phase))* (moving ? .045 : .012),a.z)}}
-function randWalkSpeed(a){return 2.1+((a.phase*17)%1)*.8}
-
-function noise(strength=1){lastNoise=elapsed;noisePos.copy(controls.getObject().position);if(strength>1)notice('Your footsteps echo through the forest…')}
-function updateRakeHeadLook(dt){
- if(!monster||!headBone)return;
- const p=controls.getObject().position;
- let target={x:p.x,z:p.z},best=Math.hypot(p.x-monster.position.x,p.z-monster.position.z);
- for(const s of survivors){if(s.hp<=0||!s.mesh.visible)continue;const d=Math.hypot(s.x-monster.position.x,s.z-monster.position.z);if(d<best){best=d;target={x:s.x,z:s.z}}}
- monster.updateMatrixWorld(true);headBone.parent?.updateMatrixWorld(true);
- const boneWorld=new THREE.Vector3();headBone.getWorldPosition(boneWorld);
- const parentQ=headBone.parent?headBone.parent.getWorldQuaternion(new THREE.Quaternion()):monster.getWorldQuaternion(new THREE.Quaternion());
- const parentYaw=new THREE.Euler().setFromQuaternion(parentQ,'YXZ').y;
- let offset=0;if(best<=28){let yaw=Math.atan2(target.x-boneWorld.x,target.z-boneWorld.z)-parentYaw;yaw=Math.atan2(Math.sin(yaw),Math.cos(yaw));offset=THREE.MathUtils.clamp(yaw,-1.25,1.25)}
- headBone.userData.trackYaw=THREE.MathUtils.damp(headBone.userData.trackYaw||0,offset,9,dt);
- // Three.js mixer updates bone.quaternion before this; layer a local-Y offset after animation.
- const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),headBone.userData.trackYaw);
- headBone.quaternion.multiply(q);headBone.userData.trackApplied=q.clone();
-}function rakeSeesPlayerInFov(){if(!monster)return false;const p=controls.getObject().position;const dx=p.x-monster.position.x,dz=p.z-monster.position.z;const len=Math.hypot(dx,dz);if(len<.001)return false;const forwardX=Math.sin(monster.rotation.y),forwardZ=Math.cos(monster.rotation.y);const dot=(forwardX*dx+forwardZ*dz)/len;return dot>=Math.cos(THREE.MathUtils.degToRad(30))}function rakeZumbaMove(goal,dt,speed){
- if(!monster||!goal||speed<=0)return 0;
- // Follow connected walkable triangles and their shared-edge portals.
- // The clipped polygon surface remains the final segment-clearance authority.
- const actor=monster.zumba||(monster.zumba={x:monster.position.x,z:monster.position.z,yaw:monster.rotation.y,triangleRoute:null,triangleRouteIndex:0});
- actor.x=monster.position.x;actor.z=monster.position.z;actor.yaw=monster.rotation.y;
- const beforeX=actor.x,beforeZ=actor.z;
- triangleNavMove(actor,goal,Math.min(Math.max(dt,0),.05),speed,false);
- if(Math.hypot(actor.x-beforeX,actor.z-beforeZ)>.0001){
-  monster.position.x=actor.x;monster.position.z=actor.z;
-  const yaw=Math.atan2(actor.x-beforeX,actor.z-beforeZ);
-  const delta=Math.atan2(Math.sin(yaw-monster.rotation.y),Math.cos(yaw-monster.rotation.y));
-  monster.rotation.y+=Math.sign(delta)*Math.min(Math.abs(delta),3.2*Math.max(0,dt));
- }
- return Math.hypot(actor.x-beforeX,actor.z-beforeZ)/Math.max(dt,.001);
-}
-function moveEnemy(dt){
- if(!monster||gameover)return;
- if(rakeDamageCd>0)rakeDamageCd=Math.max(0,rakeDamageCd-dt);
- const p=controls.getObject().position,dx=p.x-monster.position.x,dz=p.z-monster.position.z,d=Math.hypot(dx,dz);
- let goal=null,enemySpeed=0;
- const living=survivors.filter(a=>a.hp>0&&a.mesh.visible);
- const entities=[{entity:p,x:p.x,z:p.z,isPlayer:true},...living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false}))];
- if(!isNight){
-  // The Rake is dormant and fixed at its spawn until night begins.
-  monster.position.x=rakeSpawn.x;monster.position.z=rakeSpawn.z;
-  enemyState='dormant';chaseTarget=null;monster.chaseMemoryUntil=0;
-  monster.patrolGoal=null;monster.patrolTargetRef=null;aiCheckAt=elapsed+11;
- }else{
-  // Player detection is continuous and has priority; it does not depend on
-  // movement samples, line of sight, or the survivor scan timer.
-  const playerInRange=Math.hypot(p.x-monster.position.x,p.z-monster.position.z)<=110;
-  if(playerInRange){chaseTarget=p;monster.chaseMemoryUntil=elapsed+30}
-  else if(chaseTarget===p&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
-
-  // Keep a selected target briefly through occlusion, then choose the nearest
-  // living survivor on the 11-second scan. Stationary survivors are valid too.
-  if(elapsed>=aiCheckAt){
-   aiCheckAt=elapsed+11;
-   if(chaseTarget!==p){
-    const current=survivors.find(a=>a===chaseTarget&&a.hp>0&&a.mesh.visible);
-    if(current&&Math.hypot(current.x-monster.position.x,current.z-monster.position.z)<=110){
-     monster.chaseMemoryUntil=elapsed+30;
-    }else if(!current||elapsed>(monster.chaseMemoryUntil||0)){
-     const candidates=living.map(a=>({entity:a,distance:Math.hypot(a.x-monster.position.x,a.z-monster.position.z)}))
-      .filter(a=>a.distance<=110).sort((a,b)=>a.distance-b.distance);
-     chaseTarget=candidates[0]?.entity||null;
-     monster.chaseMemoryUntil=chaseTarget?elapsed+30:0;
-    }
-   }
-  }
-  let target=entities.find(e=>e.entity===chaseTarget)||null;
-  if(target&&target.isPlayer&&elapsed>(monster.chaseMemoryUntil||0)&&!playerInRange){chaseTarget=null;target=null}
-  if(target&&!target.isPlayer&&target.entity.hp<=0){chaseTarget=null;target=null}
-  if(!target&&chaseTarget!==p){
-   const nearest=living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false,distance:Math.hypot(a.x-monster.position.x,a.z-monster.position.z)}))
-    .filter(a=>a.distance<=110).sort((a,b)=>a.distance-b.distance)[0];
-   if(nearest){chaseTarget=nearest.entity;monster.chaseMemoryUntil=elapsed+30;target=nearest}
-  }
-  if(target){
-   const td=Math.hypot(target.x-monster.position.x,target.z-monster.position.z);
-   if(td<2.2){enemyState='attack';goal={x:target.x,z:target.z};enemySpeed=0}
-   else{enemyState=target.isPlayer?'hunt-player':'hunt-survivor';goal={x:target.x,z:target.z};enemySpeed=td<4?6.8:5.8}
-  }else{
-   // No portal roaming: always lock onto the nearest live entity.
-   const fallback=entities.slice().sort((a,b)=>
-    Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-
-    Math.hypot(b.x-monster.position.x,b.z-monster.position.z))[0]||null;
-   if(fallback){
-    chaseTarget=fallback.entity;monster.chaseMemoryUntil=elapsed+30;
-    const td=Math.hypot(fallback.x-monster.position.x,fallback.z-monster.position.z);
-    enemyState=fallback.isPlayer?'hunt-player':'hunt-survivor';
-    goal={x:fallback.x,z:fallback.z};enemySpeed=td<4?6.8:5.8;
-   }else{enemyState='dormant';goal=null;enemySpeed=0}
-  }
- }
- if(elapsed<rakeSlowUntil)enemySpeed*=.48;
- const actualSpeed=isNight?rakeZumbaMove(goal,dt,enemySpeed):0;
- monster.position.y=monsterGroundOffset;
- const moving=actualSpeed>.08;rakeAnimationForState(enemyState,moving,actualSpeed);
- attackCd-=dt;
- if(chaseTarget===p&&d<2.2&&attackCd<=0){
-  player.hp=Math.max(0,player.hp-24);attackCd=1.05;notice('THE HUNTER HIT YOU!');attackAnimUntil=elapsed+1.0;anim(/attack|hit|bite|kill/i);
-  if(player.hp<=0){player.hp=100;controls.getObject().position.set(0,2,14);noise(1);notice('You respawned!')}
- }
- for(const a of survivors){
-  if(a.hp>0&&chaseTarget===a&&Math.hypot(monster.position.x-a.x,monster.position.z-a.z)<2.2&&elapsed>=a.nextHitAt){
-   a.hp=Math.max(0,a.hp-35);a.nextHitAt=elapsed+1.05;attackAnimUntil=elapsed+1.0;anim(/attack|hit|bite|kill/i);
-   if(a.hp<=0){a.respawnAt=elapsed+8;a.mesh.visible=false;notice('Survivor '+(a.id+1)+' down! Respawning in 8s')}
-  }
- }
- document.querySelector('#survivor-hud').innerHTML='<b>SURVIVORS</b><br>'+survivors.map(a=>'S'+(a.id+1)+' '+(a.hp>0?a.hp+' HP':'DOWN')).join(' · ');
- document.querySelector('#status').textContent='HUNTER: '+enemyState.toUpperCase();
-}
-const clock=new THREE.Clock();function tick(){
- requestAnimationFrame(tick);
- const dt=Math.min(clock.getDelta(),.05);
- if(started&&!gameover){
-  elapsed+=dt;phaseTime+=dt;
-  const phaseDuration=isNight?NIGHT_LENGTH:DAY_LENGTH;
-  if(phaseTime>=phaseDuration){phaseTime=0;setPhase(!isNight)}
-  document.querySelector('#clock').textContent=(isNight?'NIGHT ':'DAY ')+Math.ceil((phaseDuration-phaseTime)/60)+'m';
-  const p=controls.getObject().position;updateChunks();
-  const v=new THREE.Vector3();
-  if(keys.KeyW)v.z-=1;if(keys.KeyS)v.z+=1;if(keys.KeyA)v.x-=1;if(keys.KeyD)v.x+=1;
-  if(v.lengthSq()){
-   v.normalize();const f=new THREE.Vector3();camera.getWorldDirection(f);f.y=0;f.normalize();
-   const right=new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0),f);
-   const delta=f.multiplyScalar(-v.z).add(right.multiplyScalar(v.x)).multiplyScalar((keys.ShiftLeft?8:5)*dt);
-   const nx=p.x+delta.x,nz=p.z+delta.z;
-   // Player movement also respects obstacle bridges; no direct clipping through trees/rocks.
-   if(!blocked(nx,nz)){p.x=nx;p.z=nz}
-   noise(keys.ShiftLeft?2:1);
-  }
-  updateSurvivors(dt);moveEnemy(dt);setHuntMusic(rakeSeesPlayerInFov());
-  if(headBone&&headBone.userData.trackApplied){headBone.quaternion.multiply(headBone.userData.trackApplied.clone().invert());headBone.userData.trackApplied=null}if(mixer)mixer.update(dt);updateRakeHeadLook(dt);
-  document.querySelector('#stats').textContent='HP '+player.hp+' · Freeplay · '+Math.floor(elapsed)+'s';
-  document.querySelector('#bar').style.width=player.hp+'%';
-  document.querySelector('#bar').style.background=player.hp<35?'#e34c4c':'#64d68a';
- }
- renderer.render(scene,camera);
-}
-tick();
-renderer.domElement.addEventListener('click',()=>{if(started&&!gameover&&!controls.isLocked)controls.lock()});
-document.querySelector('#start').onclick=()=>{started=true;document.querySelector('#overlay').style.display='none';controls.lock();setPhase(true);playMusic();noise(1)};document.querySelector('#overlay').addEventListener('click',e=>{if(started&&e.target.id==='overlay')controls.lock()});loadModel();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};steer(a,away,4.1,dt,.65);a.group.rotation.y=Math.atan2(a.pos.x-rake.position.x,a.pos.z-rake.position.z)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;steer(a,a.goal,2.2,dt,.65)}else steer(a,a.goal,2.2,dt,.65);const moving=a.heading?1:0;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
+function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;if(obstacleClear(nx,nz,.45)){p.x=nx;p.z=nz}}
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
