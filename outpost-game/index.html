@@ -111,18 +111,30 @@ function scoreRakeDirection(actor,goal,dt,speed){
   // A clear target LOS immediately releases the bypass direction.
   ud.rakeBypassTimer=0;ud.rakeBypassHeading=null;
  }
- const locked=losBlocked&&ud.rakeBypassTimer>0&&Number.isFinite(ud.rakeBypassHeading);
+ let locked=losBlocked&&ud.rakeBypassTimer>0&&Number.isFinite(ud.rakeBypassHeading);
  const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
- const candidates=locked?1:49;
+ const step=Math.min(speed*frameDt,goalDistance);
+ // A saved heading is only valid while its very next movement step is clear.
+ // If it points into a bound, release it and choose another safe heading.
+ if(locked){
+  const lx=actor.pos.x+Math.sin(ud.rakeBypassHeading)*step;
+  const lz=actor.pos.z+Math.cos(ud.rakeBypassHeading)*step;
+  if(!obstacleClear(lx,lz,.92)){locked=false;ud.rakeBypassHeading=null;ud.rakeBypassTimer=8;}
+ }
  let best=null,bestScore=-Infinity;
- for(let i=0;i<candidates;i++){
-  const angle=locked?ud.rakeBypassHeading:current+((i/(candidates-1))-.5)*Math.PI*2;
-  if(!locked&&losBlocked&&fovObstacle){
-   const rel=Math.atan2(Math.sin(angle-current),Math.cos(angle-current));
-   if(Math.abs(rel)>halfFov)continue;
-  }
-  const vx=Math.sin(angle),vz=Math.cos(angle);
-  const endX=actor.pos.x+vx*lookAhead,endZ=actor.pos.z+vz*lookAhead;
+ const choose=(restrictFov)=>{
+  best=null;bestScore=-Infinity;
+  const count=locked?1:49;
+  for(let i=0;i<count;i++){
+   const angle=locked?ud.rakeBypassHeading:current+((i/(count-1))-.5)*Math.PI*2;
+   if(!locked&&restrictFov){
+    const rel=Math.atan2(Math.sin(angle-current),Math.cos(angle-current));
+    if(Math.abs(rel)>halfFov)continue;
+   }
+   const vx=Math.sin(angle),vz=Math.cos(angle);
+   const immediateX=actor.pos.x+vx*step,immediateZ=actor.pos.z+vz*step;
+   if(!obstacleClear(immediateX,immediateZ,.92))continue;
+   const endX=actor.pos.x+vx*lookAhead,endZ=actor.pos.z+vz*lookAhead;
   const futureDistance=Math.hypot(goal.x-endX,goal.z-endZ);
   const progress=goalDistance-futureDistance;
   const alignment=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
@@ -146,22 +158,27 @@ function scoreRakeDirection(actor,goal,dt,speed){
    clearanceBonus+=Math.min(1.5,Math.max(0,minDistance-required))*.025;
   }
   const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus;
-  if(score>bestScore){bestScore=score;best={angle,vx,vz}}
- }
- if(!best)return false;
+   if(score>bestScore){bestScore=score;best={angle,vx,vz}}
+  }
+ };
+ choose(locked?false:(losBlocked&&fovObstacle));
+ // If the 90-degree search corridor has no immediately safe step, widen the
+ // search rather than leaving the Rake frozen against an obstacle.
+ if(!best&&!locked&&losBlocked&&fovObstacle)choose(false);
+ if(!best){ud.rakeBypassHeading=null;return false;}
  if(losBlocked&&fovObstacle&&!locked)ud.rakeBypassHeading=best.angle;
  const turnDelta=Math.atan2(Math.sin(best.angle-current),Math.cos(best.angle-current));
  actor.heading=current+THREE.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
  actor.group.rotation.y=actor.heading;
  const vx=Math.sin(actor.heading),vz=Math.cos(actor.heading);
- const step=Math.min(speed*frameDt,goalDistance);
  const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
  if(!obstacleClear(nx,nz,.92)){
-  if(locked)return false;
+  // The body is still turning toward the chosen corridor; use the safe
+  // candidate heading immediately so collision checks cannot deadlock it.
   actor.heading=best.angle;actor.group.rotation.y=actor.heading;
-  const sx=actor.pos.x+Math.sin(actor.heading)*step*.55;
-  const sz=actor.pos.z+Math.cos(actor.heading)*step*.55;
-  if(!obstacleClear(sx,sz,.92))return false;
+  const sx=actor.pos.x+Math.sin(actor.heading)*step;
+  const sz=actor.pos.z+Math.cos(actor.heading)*step;
+  if(!obstacleClear(sx,sz,.92)){ud.rakeBypassHeading=null;return false;}
   actor.pos.x=sx;actor.pos.z=sz;
  }else{actor.pos.x=nx;actor.pos.z=nz}
  actor.group.position.set(actor.pos.x,actor.group.position.y,actor.pos.z);
@@ -258,7 +275,7 @@ function updateRake(dt){
  if(target&&target.alive&&targets.includes(target)){
   const d=dist(rake.position,target.pos);
   if(d<=3.4){
-   const attackDx=target.pos.x-rake.position.x,attackDz=target.pos.z-rake.position.z;const attackActor={group:rake,heading:Number.isFinite(rake.userData.motionHeading)?rake.userData.motionHeading:rake.rotation.y};const attackHeading=turnRakeToward(attackActor,attackDx,attackDz,dt,2.15);rake.userData.motionHeading=Math.atan2(attackHeading.x,attackHeading.z);
+   const attackDx=target.pos.x-rake.position.x,attackDz=target.pos.z-rake.position.z;const attackActor={group:rake,heading:Number.isFinite(rake.userData.motionHeading)?rake.userData.motionHeading:rake.rotation.y};const attackHeading=turnRakeToward(attackActor,attackDx,attackDz,dt,2.15);rake.userData.motionHeading=Math.atan2(attackHeading.x,attackHeading.z);actor.heading=attackActor.heading;
    if(rakeAttack<=0){playRake('attack',true);damage(target,target===player?28:24);rakeAttack=2.2}
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
