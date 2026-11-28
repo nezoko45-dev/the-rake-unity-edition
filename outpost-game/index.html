@@ -375,65 +375,85 @@ function updateRakeHeadLook(dt){
  }
  return Math.hypot(actor.x-beforeX,actor.z-beforeZ)/Math.max(dt,.001);
 }
-function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamageCd=Math.max(0,rakeDamageCd-dt);const p=controls.getObject().position,dx=p.x-monster.position.x,dz=p.z-monster.position.z,d=Math.hypot(dx,dz);let goal,oldX=monster.position.x,oldZ=monster.position.z;
- {
-  const living=survivors.filter(a=>a.hp>0&&a.mesh.visible),entities=[{entity:p,x:p.x,z:p.z,isPlayer:true},...living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false}))];
-  // Accumulate actual travel every frame, but only make target decisions on
-  // the 11-second scan. This catches targets that move in bursts or return near
-  // their starting point between scans, without making the Rake retarget each frame.
-  for(const e of entities){
-   const prev=aiPositions.get(e.entity);
-   if(prev){prev.distance=(prev.distance||0)+Math.hypot(e.x-prev.x,e.z-prev.z);prev.x=e.x;prev.z=e.z}
-   else aiPositions.set(e.entity,{x:e.x,z:e.z,distance:0});
-  }
-  if(elapsed>=aiCheckAt){
-   const moved=entities.map(e=>{const sample=aiPositions.get(e.entity),movement=sample?.distance||0;if(sample)sample.distance=0;return {...e,movement}}).filter(e=>e.movement>.15);
-   aiCheckAt=elapsed+11;
-   if(chaseTarget&&!entities.some(e=>e.entity===chaseTarget))chaseTarget=null;
-   const inRange=e=>Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=110;
-   const current=entities.find(e=>e.entity===chaseTarget);
-   if(current&&inRange(current))monster.chaseMemoryUntil=elapsed+30;
-   else if(current&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
-   const nearbyMoved=moved.filter(e=>!e.isPlayer&&inRange(e));
-   if(!playerInRange&&chaseTarget!==p){
-    if(!chaseTarget&&nearbyMoved.length){nearbyMoved.sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z));chaseTarget=nearbyMoved[0].entity}
-    else if(chaseTarget&&nearbyMoved.some(e=>e.entity!==chaseTarget)){const alternatives=nearbyMoved.filter(e=>e.entity!==chaseTarget);alternatives.sort((a,b)=>b.movement-a.movement);chaseTarget=alternatives[0].entity}
-   }
-   if(moved.length){moved.sort((a,b)=>b.movement-a.movement);patrolTarget=moved[0].entity;patrolPickAt=elapsed+11}
-  }
-  if(!isNight){
-   // Keep the Rake locked at its spawn throughout the day. It does not walk
-   // back or patrol; night releases it into the normal hunting AI below.
-   monster.position.x=rakeSpawn.x;monster.position.z=rakeSpawn.z;
-   enemyState='dormant';goal=null;enemySpeed=0;
-   patrolTarget=null;chaseTarget=null;monster.chaseMemoryUntil=0;
-   monster.patrolGoal=null;monster.patrolTargetRef=null;
-   aiCheckAt=elapsed+11;
-  }else{
-  // Check player acquisition every frame so the 11-second survivor scan cannot
-  // leave the Rake chasing a secondary target after the player enters range.
+function moveEnemy(dt){
+ if(!monster||gameover)return;
+ if(rakeDamageCd>0)rakeDamageCd=Math.max(0,rakeDamageCd-dt);
+ const p=controls.getObject().position,dx=p.x-monster.position.x,dz=p.z-monster.position.z,d=Math.hypot(dx,dz);
+ let goal=null,enemySpeed=0;
+ const living=survivors.filter(a=>a.hp>0&&a.mesh.visible);
+ const entities=[{entity:p,x:p.x,z:p.z,isPlayer:true},...living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false}))];
+ if(!isNight){
+  // The Rake is dormant and fixed at its spawn until night begins.
+  monster.position.x=rakeSpawn.x;monster.position.z=rakeSpawn.z;
+  enemyState='dormant';chaseTarget=null;monster.chaseMemoryUntil=0;
+  monster.patrolGoal=null;monster.patrolTargetRef=null;aiCheckAt=elapsed+11;
+ }else{
+  // Player detection is continuous and has priority; it does not depend on
+  // movement samples, line of sight, or the survivor scan timer.
   const playerInRange=Math.hypot(p.x-monster.position.x,p.z-monster.position.z)<=110;
   if(playerInRange){chaseTarget=p;monster.chaseMemoryUntil=elapsed+30}
   else if(chaseTarget===p&&elapsed>(monster.chaseMemoryUntil||0))chaseTarget=null;
-  // Retain the last acquired target through temporary loss of sight/range.
-  // The target is released only after its memory expires or the entity disappears.
-  const target=entities.find(e=>e.entity===chaseTarget&&
-   (Math.hypot(e.x-monster.position.x,e.z-monster.position.z)<=110||elapsed<=(monster.chaseMemoryUntil||0)))||null;
-  if(target){const td=Math.hypot(target.x-monster.position.x,target.z-monster.position.z);if(td<2.2){enemyState='attack';goal={x:target.x,z:target.z};enemySpeed=0}else{enemyState=target.isPlayer?'hunt-player':'hunt-survivor';goal={x:target.x,z:target.z};enemySpeed=td<4?6.8:5.8}}
-  else{
-   chaseTarget=null;
-   if(elapsed-lastNoise<12&&Math.hypot(noisePos.x-monster.position.x,noisePos.z-monster.position.z)<35){enemyState='investigate';goal={x:noisePos.x,z:noisePos.z};enemySpeed=4.8}
-   else{enemyState='patrol-movement-cells';enemySpeed=3.7;const patrol=entities.find(e=>e.entity===patrolTarget)||entities.slice().sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z))[0];if(!monster.patrolGoal||monster.patrolTargetRef!==patrol.entity||elapsed>=(monster.patrolGoalAt||0)||Math.hypot(monster.patrolGoal.x-monster.position.x,monster.patrolGoal.z-monster.position.z)<3){monster.patrolTargetRef=patrol.entity;monster.patrolGoal={x:patrol.x,z:patrol.z};monster.patrolGoalAt=elapsed+5}goal=monster.patrolGoal}
+
+  // Keep a selected target briefly through occlusion, then choose the nearest
+  // living survivor on the 11-second scan. Stationary survivors are valid too.
+  if(elapsed>=aiCheckAt){
+   aiCheckAt=elapsed+11;
+   if(chaseTarget!==p){
+    const current=survivors.find(a=>a===chaseTarget&&a.hp>0&&a.mesh.visible);
+    if(current&&Math.hypot(current.x-monster.position.x,current.z-monster.position.z)<=110){
+     monster.chaseMemoryUntil=elapsed+30;
+    }else if(!current||elapsed>(monster.chaseMemoryUntil||0)){
+     const candidates=living.map(a=>({entity:a,distance:Math.hypot(a.x-monster.position.x,a.z-monster.position.z)}))
+      .filter(a=>a.distance<=110).sort((a,b)=>a.distance-b.distance);
+     chaseTarget=candidates[0]?.entity||null;
+     monster.chaseMemoryUntil=chaseTarget?elapsed+30:0;
+    }
+   }
   }
+  let target=entities.find(e=>e.entity===chaseTarget)||null;
+  if(target&&target.isPlayer&&elapsed>(monster.chaseMemoryUntil||0)&&!playerInRange){chaseTarget=null;target=null}
+  if(target&&!target.isPlayer&&target.entity.hp<=0){chaseTarget=null;target=null}
+  if(!target&&chaseTarget!==p){
+   const nearest=living.map(a=>({entity:a,x:a.x,z:a.z,isPlayer:false,distance:Math.hypot(a.x-monster.position.x,a.z-monster.position.z)}))
+    .filter(a=>a.distance<=110).sort((a,b)=>a.distance-b.distance)[0];
+   if(nearest){chaseTarget=nearest.entity;monster.chaseMemoryUntil=elapsed+30;target=nearest}
+  }
+  if(target){
+   const td=Math.hypot(target.x-monster.position.x,target.z-monster.position.z);
+   if(td<2.2){enemyState='attack';goal={x:target.x,z:target.z};enemySpeed=0}
+   else{enemyState=target.isPlayer?'hunt-player':'hunt-survivor';goal={x:target.x,z:target.z};enemySpeed=td<4?6.8:5.8}
+  }else{
+   chaseTarget=null;
+   if(elapsed-lastNoise<12&&Math.hypot(noisePos.x-monster.position.x,noisePos.z-monster.position.z)<35){
+    enemyState='investigate';goal={x:noisePos.x,z:noisePos.z};enemySpeed=4.8;
+   }else{
+    const patrol=entities.slice().sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z))[0];
+    enemyState='patrol-movement-cells';enemySpeed=3.7;
+    if(!monster.patrolGoal||monster.patrolTargetRef!==patrol.entity||elapsed>=(monster.patrolGoalAt||0)||Math.hypot(monster.patrolGoal.x-monster.position.x,monster.patrolGoal.z-monster.position.z)<3){
+     monster.patrolTargetRef=patrol.entity;monster.patrolGoal={x:patrol.x,z:patrol.z};monster.patrolGoalAt=elapsed+5;
+    }
+    goal=monster.patrolGoal;
+   }
   }
  }
  if(elapsed<rakeSlowUntil)enemySpeed*=.48;
- const actualSpeed=rakeZumbaMove(goal,dt,enemySpeed);monster.position.y=monsterGroundOffset;
+ const actualSpeed=isNight?rakeZumbaMove(goal,dt,enemySpeed):0;
+ monster.position.y=monsterGroundOffset;
  const moving=actualSpeed>.08;rakeAnimationForState(enemyState,moving,actualSpeed);
- attackCd-=dt;if(chaseTarget===p&&d<2.2&&attackCd<=0){player.hp=Math.max(0,player.hp-24);attackCd=1.05;notice('THE HUNTER HIT YOU!');attackAnimUntil=elapsed+1.0;anim(/attack|hit|bite|kill/i);if(player.hp<=0){player.hp=100;controls.getObject().position.set(0,2,14);noise(1);notice('You respawned!')}}
- for(const a of survivors){if(a.hp>0&&chaseTarget===a&&Math.hypot(monster.position.x-a.x,monster.position.z-a.z)<2.2&&elapsed>=a.nextHitAt){a.hp=Math.max(0,a.hp-35);a.nextHitAt=elapsed+1.05;attackAnimUntil=elapsed+1.0;anim(/attack|hit|bite|kill/i);if(a.hp<=0){a.respawnAt=elapsed+8;a.mesh.visible=false;notice('Survivor '+(a.id+1)+' down! Respawning in 8s')}}}
+ attackCd-=dt;
+ if(chaseTarget===p&&d<2.2&&attackCd<=0){
+  player.hp=Math.max(0,player.hp-24);attackCd=1.05;notice('THE HUNTER HIT YOU!');attackAnimUntil=elapsed+1.0;anim(/attack|hit|bite|kill/i);
+  if(player.hp<=0){player.hp=100;controls.getObject().position.set(0,2,14);noise(1);notice('You respawned!')}
+ }
+ for(const a of survivors){
+  if(a.hp>0&&chaseTarget===a&&Math.hypot(monster.position.x-a.x,monster.position.z-a.z)<2.2&&elapsed>=a.nextHitAt){
+   a.hp=Math.max(0,a.hp-35);a.nextHitAt=elapsed+1.05;attackAnimUntil=elapsed+1.0;anim(/attack|hit|bite|kill/i);
+   if(a.hp<=0){a.respawnAt=elapsed+8;a.mesh.visible=false;notice('Survivor '+(a.id+1)+' down! Respawning in 8s')}
+  }
+ }
  document.querySelector('#survivor-hud').innerHTML='<b>SURVIVORS</b><br>'+survivors.map(a=>'S'+(a.id+1)+' '+(a.hp>0?a.hp+' HP':'DOWN')).join(' · ');
- document.querySelector('#status').textContent='HUNTER: '+enemyState.toUpperCase(); }
+ document.querySelector('#status').textContent='HUNTER: '+enemyState.toUpperCase();
+}
 const clock=new THREE.Clock();function tick(){
  requestAnimationFrame(tick);
  const dt=Math.min(clock.getDelta(),.05);
