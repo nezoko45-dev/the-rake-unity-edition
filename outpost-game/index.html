@@ -164,70 +164,103 @@ function steer(actor,target,speed,dt,radius=.8){const dx=target.x-actor.pos.x,dz
 function damage(target,amount){if(!target.alive)return;target.hp-=amount;if(target.hp<=0){target.hp=0;target.alive=false;if(target.group)target.group.visible=false;if(target===player){notice('You were caught by the Rake.');player.hp=100;setTimeout(()=>{player.alive=true;controls.getObject().position.set(0,2,14);},3000)}}}
 let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
+function chooseRakePatrolCell(actor){
+ const visited=rake.userData.patrolVisits||(rake.userData.patrolVisits=new Map());
+ let best=null,bestScore=Infinity;
+ for(const ch of chunkMap.values()){
+  const key=ch.cx+','+ch.cz,centerX=ch.cx*CHUNK,centerZ=ch.cz*CHUNK;
+  const point=rakeClosestNavPoint(centerX,centerZ,22);if(!point)continue;
+  if(dist(rake.position,point)<5)continue;
+  const route=rakePortalPath(rake.position.x,rake.position.z,point.x,point.z);if(!route||route.length<2)continue;
+  const age=visited.get(key)??-1000;
+  const travel=dist(rake.position,point);
+  const score=travel+(age<elapsed-1?0:95);
+  if(score<bestScore){bestScore=score;best={key,point,route}}
+ }
+ if(!best){
+  visited.clear();
+  for(const ch of chunkMap.values()){
+   const key=ch.cx+','+ch.cz,point=rakeClosestNavPoint(ch.cx*CHUNK,ch.cz*CHUNK,22);if(!point)continue;
+   const route=rakePortalPath(rake.position.x,rake.position.z,point.x,point.z);if(!route||route.length<2)continue;
+   const score=dist(rake.position,point);if(score<bestScore){bestScore=score;best={key,point,route}}
+  }
+ }
+ if(best){visited.set(best.key,elapsed);return best}
+ return null;
+}
 function updateRake(dt){
  if(!rake)return;
  rakeAttack=Math.max(0,rakeAttack-dt);
  const aiLabel=document.getElementById('rakeAI');
  if(!nightPhase){
-  target=null;setHuntMusic(false);const dx=RAKE_SPAWN.x-rake.position.x,dz=RAKE_SPAWN.z-rake.position.z,d=Math.hypot(dx,dz);
+  target=null;setHuntMusic(false);rake.userData.patrolGoal=null;
+  const dx=RAKE_SPAWN.x-rake.position.x,dz=RAKE_SPAWN.z-rake.position.z,d=Math.hypot(dx,dz);
   if(d>1){const n=Math.hypot(dx,dz)||1;rake.position.x+=dx/n*Math.min(7*dt,d);rake.position.z+=dz/n*Math.min(7*dt,d);rake.rotation.y=Math.atan2(dx,dz);playRake('retreat')}
   else playRake('idle');
   if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';return;
  }
  const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];
- if(!targets.length){target=null;rake.userData.huntGoal=null;playRake('idle');setHuntMusic(false);if(aiLabel)aiLabel.textContent='RAKE AI · NO TARGETS';return}
  const actor=rake.userData.portalActor||(rake.userData.portalActor={pos:rake.position,group:rake});actor.pos=rake.position;
  thinkTimer-=dt;
- const currentValid=target&&target.alive&&targets.includes(target);
- if(!currentValid||thinkTimer<=0||!rake.userData.huntGoal){
-  let best=null,bestScore=Infinity;
-  const startPoint=rakeClosestNavPoint(rake.position.x,rake.position.z,8);
-  if(startPoint&&dist(rake.position,startPoint)>.12){
-   const n=Math.hypot(startPoint.x-rake.position.x,startPoint.z-rake.position.z)||1;
-   const step=Math.min(2.2,7*dt,n);rake.position.x+=(startPoint.x-rake.position.x)/n*step;rake.position.z+=(startPoint.z-rake.position.z)/n*step;
-  }
+ // 45-unit perception radius, with a small lock hysteresis so a moving target
+ // does not flicker in and out of the sensor at the boundary.
+ const currentValid=target&&target.alive&&targets.includes(target)&&dist(rake.position,target.pos)<=50;
+ let best=null,bestScore=Infinity;
+ if(!currentValid||thinkTimer<=0){
   for(const candidate of targets){
-   const navPoint=rakeClosestNavPoint(candidate.pos.x,candidate.pos.z,8);if(!navPoint)continue;
+   const range=dist(rake.position,candidate.pos);if(range>45)continue;
+   const navPoint=rakeClosestNavPoint(candidate.pos.x,candidate.pos.z,12);if(!navPoint)continue;
    const route=rakePortalPath(rake.position.x,rake.position.z,navPoint.x,navPoint.z);if(!route||route.length<2)continue;
-   const score=dist(rake.position,candidate.pos)+dist(candidate.pos,navPoint)*2.5;
+   const score=range+dist(candidate.pos,navPoint)*2.2;
    if(score<bestScore){bestScore=score;best={candidate,navPoint,route}}
   }
   if(best){
-   const switched=target!==best.candidate;target=best.candidate;rake.userData.huntGoal={x:best.navPoint.x,z:best.navPoint.z};
+   target=best.candidate;rake.userData.huntGoal={x:best.navPoint.x,z:best.navPoint.z};rake.userData.patrolGoal=null;
    actor.funnelRoute=best.route;actor.funnelGoalX=best.navPoint.x;actor.funnelGoalZ=best.navPoint.z;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelIndex=1;
-   thinkTimer=switched?1.4:.8;rake.userData.noProgress=0;
-  }else{
-   target=null;rake.userData.huntGoal=null;actor.funnelRoute=null;thinkTimer=.35;playRake('idle');setHuntMusic(false);
-   if(aiLabel)aiLabel.textContent='RAKE AI · SEARCHING FOR ROUTE';return;
-  }
+   thinkTimer=.35;rake.userData.noProgress=0;
+  }else if(!currentValid){
+   target=null;rake.userData.huntGoal=null;actor.funnelRoute=null;
+  }else thinkTimer=.35;
  }
- const projected=rakeClosestNavPoint(target.pos.x,target.pos.z,8);
- if(projected){
-  const goal=rake.userData.huntGoal;
-  if(!goal||Math.hypot(projected.x-goal.x,projected.z-goal.z)>.45){
-   rake.userData.huntGoal={x:projected.x,z:projected.z};actor.funnelRoute=null;actor.funnelAt=0;
+ if(target&&target.alive&&dist(rake.position,target.pos)<=50){
+  const projected=rakeClosestNavPoint(target.pos.x,target.pos.z,12);
+  if(projected){
+   const goal=rake.userData.huntGoal;
+   if(!goal||Math.hypot(projected.x-goal.x,projected.z-goal.z)>.55){
+    rake.userData.huntGoal={x:projected.x,z:projected.z};actor.funnelRoute=null;actor.funnelAt=0;
+   }
   }
+  const d=dist(rake.position,target.pos),goal=rake.userData.huntGoal||target.pos,goalDistance=dist(rake.position,goal);
+  if(d<=3.4){
+   rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);playRake('attack');
+   if(rakeAttack<=0){damage(target,target===player?28:24);rakeAttack=2.2}
+   if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
+  }else if(goalDistance>.28){
+   const moved=moveRakeThroughPortals(actor,goal,dt,d<13?10:8.2);
+   if(moved){rake.userData.noProgress=0;playRake(d<18?'run':'walk')}
+   else{
+    rake.userData.noProgress=(rake.userData.noProgress||0)+dt;actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;playRake('walk');
+    if(rake.userData.noProgress>1.25){thinkTimer=0;rake.userData.noProgress=0}
+   }
+   if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
+  }else{actor.funnelRoute=null;thinkTimer=0;playRake('walk');if(aiLabel)aiLabel.textContent='RAKE AI · REACQUIRING TARGET'}
+  const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
+  const forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));setHuntMusic(d<60&&forward.dot(toTarget)>.65);
+  return;
  }
- const d=dist(rake.position,target.pos),goal=rake.userData.huntGoal||target.pos,goalDistance=dist(rake.position,goal);
- if(d<=3.4){
-  rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);playRake('attack');
-  if(rakeAttack<=0){damage(target,target===player?28:24);rakeAttack=2.2}
-  if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
- }else if(goalDistance>.28){
-  const moved=moveRakeThroughPortals(actor,goal,dt,d<13?10:8.2);
-  if(moved){rake.userData.noProgress=0;playRake(d<18?'run':'walk')}
-  else{
-   rake.userData.noProgress=(rake.userData.noProgress||0)+dt;actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;playRake('walk');
-   if(rake.userData.noProgress>1.25){thinkTimer=0;rake.userData.noProgress=0}
-  }
-  if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
- }else{
-  actor.funnelRoute=null;thinkTimer=0;playRake('walk');
-  if(aiLabel)aiLabel.textContent='RAKE AI · REACQUIRING TARGET';
+ // No target in sensor range: patrol every loaded forest cell via the same portal mesh.
+ target=null;rake.userData.huntGoal=null;setHuntMusic(false);
+ let patrol=rake.userData.patrolGoal;
+ if(!patrol||!actor.funnelRoute||dist(rake.position,patrol.point)<1.1||actor.funnelRevision!==rakeClippedNavRevision){
+  patrol=chooseRakePatrolCell(actor);rake.userData.patrolGoal=patrol;
+  if(patrol){actor.funnelRoute=patrol.route;actor.funnelGoalX=patrol.point.x;actor.funnelGoalZ=patrol.point.z;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelIndex=1}
  }
- const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
- const forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));
- setHuntMusic(d<60&&forward.dot(toTarget)>.65);
+ if(patrol){
+  const reached=dist(rake.position,patrol.point)<1.1;
+  if(!reached&&moveRakeThroughPortals(actor,patrol.point,dt,5.4)){playRake('walk');if(aiLabel)aiLabel.textContent='RAKE AI · PATROLLING CELL '+patrol.key}
+  else if(reached){actor.funnelRoute=null;rake.userData.patrolGoal=null;playRake('idle');if(aiLabel)aiLabel.textContent='RAKE AI · SCANNING CELL '+patrol.key}
+  else{actor.funnelRoute=null;rake.userData.patrolGoal=null;playRake('walk');if(aiLabel)aiLabel.textContent='RAKE AI · REPLANNING PATROL'}
+ }else{playRake('idle');if(aiLabel)aiLabel.textContent='RAKE AI · WAITING FOR NAVMESH'}
 }
 
 function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};steer(a,away,4.1,dt,.65);a.group.rotation.y=Math.atan2(a.pos.x-rake.position.x,a.pos.z-rake.position.z)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;steer(a,a.goal,2.2,dt,.65)}else steer(a,a.goal,2.2,dt,.65);const moving=a.heading?1:0;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
