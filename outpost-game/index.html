@@ -226,6 +226,14 @@ function chooseRakePatrolCell(actor){
  return null;
 }
 const rakeAvoidRaycaster=new THREE.Raycaster();
+function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
+ const desired=Math.atan2(dx,dz);
+ if(!Number.isFinite(actor.heading))actor.heading=actor.group.rotation.y;
+ const delta=Math.atan2(Math.sin(desired-actor.heading),Math.cos(desired-actor.heading));
+ actor.heading+=THREE.MathUtils.clamp(delta,-turnRate*dt,turnRate*dt);
+ actor.group.rotation.y=actor.heading;
+ return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
+}
 function moveRakeWithRayAvoidance(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
  // A low horizontal ray spins around the Rake. Every hit is remembered for 12s.
@@ -250,22 +258,20 @@ function moveRakeWithRayAvoidance(actor,goal,dt,speed){
   if(range<limit&&ahead>.2){const strength=(limit-range)/limit*ahead;avoidX+=ox/(range||1)*strength;avoidZ+=oz/(range||1)*strength}
  }
  const avoidLength=Math.hypot(avoidX,avoidZ);
- let vx=desiredX,vz=desiredZ;
+ let steerX=desiredX,steerZ=desiredZ;
  if(avoidLength>.015){
-  vx+=avoidX/avoidLength*1.35;vz+=avoidZ/avoidLength*1.35;
-  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
+  steerX+=avoidX/avoidLength*1.35;steerZ+=avoidZ/avoidLength*1.35;
+  const length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
  }
- const step=Math.min(speed*frameDt,.18,d);
+ // Rotate at a bounded, frame-rate-independent rate instead of snapping to each new vector.
+ const heading=turnRakeToward(actor,steerX,steerZ,frameDt,2.15);
+ const vx=heading.x,vz=heading.z;
+ // Movement is true speed × delta-time; no arbitrary per-frame distance cap.
+ const step=Math.min(speed*frameDt,d);
  let nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
- // With no detected obstacle influence, keep the direct chase vector.
- if(!obstacleClear(nx,nz,.92)&&avoidLength>.015){
-  const side=Math.sign(desiredX*avoidZ-desiredZ*avoidX)||1;
-  const angle=Math.atan2(vx,vz)+side*.72;
-  vx=Math.sin(angle);vz=Math.cos(angle);nx=actor.pos.x+vx*step;nz=actor.pos.z+vz*step;
- }
  if(!obstacleClear(nx,nz,.92))return false;
  actor.pos.x=nx;actor.pos.z=nz;
- if(actor.group){actor.group.position.set(nx,actor.group.position.y,nz);actor.group.rotation.y=Math.atan2(vx,vz)}
+ actor.group.position.set(nx,actor.group.position.y,nz);
  return true;
 }
 function updateRake(dt){
@@ -275,7 +281,7 @@ function updateRake(dt){
  if(!nightPhase){
   target=null;setHuntMusic(false);rake.userData.patrolGoal=null;
   const dx=RAKE_SPAWN.x-rake.position.x,dz=RAKE_SPAWN.z-rake.position.z,d=Math.hypot(dx,dz);
-  if(d>1){const n=Math.hypot(dx,dz)||1;rake.position.x+=dx/n*Math.min(7*dt,d);rake.position.z+=dz/n*Math.min(7*dt,d);rake.rotation.y=Math.atan2(dx,dz);playRake('retreat')}
+  if(d>1){const n=Math.hypot(dx,dz)||1;const heading=turnRakeToward({group:rake,heading:rake.userData.motionHeading},dx/n,dz/n,dt,2.15);rake.userData.motionHeading=Math.atan2(heading.x,heading.z);const step=Math.min(7*dt,d);rake.position.x+=heading.x*step;rake.position.z+=heading.z*step;playRake('retreat')}
   else playRake('idle');
   if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';return;
  }
@@ -303,7 +309,7 @@ function updateRake(dt){
  if(target&&target.alive&&targets.includes(target)){
   const d=dist(rake.position,target.pos);
   if(d<=3.4){
-   rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);
+   const attackDx=target.pos.x-rake.position.x,attackDz=target.pos.z-rake.position.z;const attackActor={group:rake,heading:Number.isFinite(rake.userData.motionHeading)?rake.userData.motionHeading:rake.rotation.y};const attackHeading=turnRakeToward(attackActor,attackDx,attackDz,dt,2.15);rake.userData.motionHeading=Math.atan2(attackHeading.x,attackHeading.z);
    if(rakeAttack<=0){playRake('attack',true);damage(target,target===player?28:24);rakeAttack=2.2}
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
