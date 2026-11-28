@@ -95,9 +95,9 @@ function buildRakeNavmesh(){
  const floorPolys=[...chunkMap.values()].map(ch=>{const x=ch.cx*CHUNK,z=ch.cz*CHUNK,h=CHUNK/2;return [[[x-h,z-h],[x+h,z-h],[x+h,z+h],[x-h,z+h],[x-h,z-h]]]});
  if(!floorPolys.length)return;
  const floorUnion=polygonClipping.union(...floorPolys);
- const clips=obstacles.map(o=>{const ring=[];const radius=o.r+1.08;for(let i=0;i<16;i++){const a=i*Math.PI*2/16;ring.push([o.x+Math.cos(a)*radius,o.z+Math.sin(a)*radius])}ring.push(ring[0]);return [ring]});
- const merged=clips.length?polygonClipping.union(...clips):[];
- const regions=clips.length?polygonClipping.difference(floorUnion,merged):floorUnion;
+ // The floor polygons themselves are the navmesh. Obstacles are NOT
+ // subtracted from the mesh; the Rake handles them with its ray avoidance.
+ const regions=floorUnion;
  rakeClippedNavRegions=regions;rakeBuildPortalGraph(regions);
  if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
  const positions=[],indices=[];
@@ -105,7 +105,7 @@ function buildRakeNavmesh(){
   for(const tri of tris){const n=positions.length/3;for(const idx of tri){const p=flat[idx];positions.push(p.x,.035,p.y)}indices.push(n,n+1,n+2)}
  }
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- const group=new THREE.Group();group.name='Rake polygon clipped navigation mesh';const fill=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x36d99a,side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));fill.renderOrder=19;group.add(fill);
+ const group=new THREE.Group();group.name='Rake floor-polygon navigation mesh';const fill=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x36d99a,side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));fill.renderOrder=19;group.add(fill);
  const wire=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x8affc5,side:THREE.DoubleSide,transparent:true,opacity:.75,wireframe:true,depthTest:false}));wire.renderOrder=22;group.add(wire);
  group.visible=rakeNavVisible;rakeClippedNavMesh=group;scene.add(group);
 }
@@ -127,19 +127,37 @@ function moveRakeThroughPortals(actor,goal,dt,speed){
  const waypoint=route[i],dx=waypoint.x-actor.pos.x,dz=waypoint.z-actor.pos.z,d=Math.hypot(dx,dz);
  if(d<.035){if(i<route.length-1){actor.funnelIndex=i+1;return true}return false}
  const desiredX=dx/d,desiredZ=dz/d;
- if(!Number.isFinite(actor.steerX)||!Number.isFinite(actor.steerZ)){actor.steerX=desiredX;actor.steerZ=desiredZ}
- const blend=1-Math.exp(-frameDt*8);
- let sx=actor.steerX+(desiredX-actor.steerX)*blend,sz=actor.steerZ+(desiredZ-actor.steerZ)*blend,sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
- const stepBase=Math.min(speed*frameDt,.16,d);
- const attempts=[[sx,sz,stepBase],[desiredX,desiredZ,stepBase*.8],[desiredX,desiredZ,stepBase*.4]];
- let moved=false;
- for(const [vx,vz,step] of attempts){
-  const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
-  if(!rakeNavSegmentClear(actor.pos.x,actor.pos.z,nx,nz))continue;
-  actor.pos.x=nx;actor.pos.z=nz;actor.steerX=vx;actor.steerZ=vz;moved=true;break;
+ // Keep the spinning ray as a lightweight obstacle sensor, separate from the
+ // polygon navmesh. A detected object temporarily bends the funnel heading.
+ actor.rayAngle=(actor.rayAngle||0)+frameDt*2.8;
+ const rayDirection=new THREE.Vector3(Math.sin(actor.rayAngle),0,Math.cos(actor.rayAngle));
+ rakeAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),rayDirection);
+ rakeAvoidRaycaster.far=5.8;
+ const hit=rakeAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
+ updateRayGizmo(actor.rayGizmo,{x:actor.pos.x,y:.62,z:actor.pos.z},rayDirection,rakeAvoidRaycaster.far);
+ if(hit&&hit.object.userData.rakeObstacle)hit.object.userData.rakeObstacle.rakeAvoidUntil=elapsed+12;
+ let avoidX=0,avoidZ=0;
+ for(const obstacle of obstacles){
+  if((obstacle.rakeAvoidUntil||0)<=elapsed)continue;
+  const ox=actor.pos.x-obstacle.x,oz=actor.pos.z-obstacle.z,range=Math.hypot(ox,oz);
+  const towardX=-ox/(range||1),towardZ=-oz/(range||1),ahead=towardX*desiredX+towardZ*desiredZ,limit=obstacle.r+3.2;
+  if(range<limit&&ahead>.2){const strength=(limit-range)/limit*ahead;avoidX+=ox/(range||1)*strength;avoidZ+=oz/(range||1)*strength}
  }
- if(!moved){actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;return false}
- actor.group.rotation.y=Math.atan2(actor.steerX,actor.steerZ);return true;
+ const avoidLength=Math.hypot(avoidX,avoidZ);
+ let steerX=desiredX,steerZ=desiredZ;
+ if(avoidLength>.015){steerX+=avoidX/avoidLength*1.35;steerZ+=avoidZ/avoidLength*1.35;const n=Math.hypot(steerX,steerZ)||1;steerX/=n;steerZ/=n}
+ const desiredHeading=Math.atan2(steerX,steerZ);
+ if(!Number.isFinite(actor.heading))actor.heading=actor.group.rotation.y;
+ const turnDelta=Math.atan2(Math.sin(desiredHeading-actor.heading),Math.cos(desiredHeading-actor.heading));
+ actor.heading+=THREE.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
+ const vx=Math.sin(actor.heading),vz=Math.cos(actor.heading);
+ // Exact speed × delta-time movement; funnel waypoints control the heading.
+ const step=Math.min(speed*frameDt,d),nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+ if(!rakeNavSegmentClear(actor.pos.x,actor.pos.z,nx,nz)||!obstacleClear(nx,nz,.92)){
+  actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;return false;
+ }
+ actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
+ actor.steerX=vx;actor.steerZ=vz;return true;
 }
 
 
@@ -314,7 +332,7 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   if(moveRakeWithRayAvoidance(actor,target.pos,dt,d<13?10:8.2))playRake(d<=45?'run':'walk');
+   if(moveRakeThroughPortals(actor,target.pos,dt,d<13?10:8.2))playRake(d<=45?'run':'walk');
    else playRake(d<=45?'run':'walk');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }
@@ -329,12 +347,12 @@ function updateRake(dt){
   const a=Math.random()*Math.PI*2,r=12+Math.random()*16;
   patrol=rake.userData.raycastPatrol={x:rake.position.x+Math.sin(a)*r,z:rake.position.z+Math.cos(a)*r,until:elapsed+4+Math.random()*3};
  }
- if(moveRakeWithRayAvoidance(actor,patrol,dt,5.4))playRake('walk');
+ if(moveRakeThroughPortals(actor,patrol,dt,5.4))playRake('walk');
  else {rake.userData.raycastPatrol=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
 function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithRayAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
 function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;if(obstacleClear(nx,nz,.45)){p.x=nx;p.z=nz}}
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();if(rakeNavNeedsBuild){buildRakeNavmesh();rakeNavNeedsBuild=false}updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
