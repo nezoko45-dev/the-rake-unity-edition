@@ -131,6 +131,8 @@ function moveRakeThroughPortals(actor,goal,dt,speed){
  if(!Number.isFinite(actor.heading))actor.heading=actor.group.rotation.y;
  const turnDelta=Math.atan2(Math.sin(desiredHeading-actor.heading),Math.cos(desiredHeading-actor.heading));
  actor.heading+=THREE.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
+ // Keep the model's forward axis aligned with its actual smoothed travel heading.
+ actor.group.rotation.y=actor.heading;
  const vx=Math.sin(actor.heading),vz=Math.cos(actor.heading);
  // Exact speed × delta-time movement; funnel waypoints control the heading.
  const step=Math.min(speed*frameDt,d),nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
@@ -259,8 +261,9 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   if(moveRakeThroughPortals(actor,target.pos,dt,d<13?10:8.2))playRake(d<=45?'run':'walk');
-   else playRake(d<=45?'run':'walk');
+   const chasingMoved=moveRakeThroughPortals(actor,target.pos,dt,d<13?10:8.2);
+   if(chasingMoved)playRake(d<13?'run':'walk');
+   else playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }
   const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
