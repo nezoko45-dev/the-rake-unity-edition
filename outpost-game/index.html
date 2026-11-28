@@ -39,12 +39,92 @@ function rakeClippedNavFootprint(mesh){
  }
  const hull=rakeClippedNavHull(pts);return hull.length>=3?[[...hull,hull[0]]]:null;
 }
+function rakeBuildClippedPortalGraph(regions){
+ const triangles=[],edgeMap=new Map(),pointKey=p=>Math.round(p.x*1000)+','+Math.round(p.y*1000);
+ for(let ri=0;ri<regions.length;ri++){
+  const poly=regions[ri],rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));
+  if(!rings.length||rings[0].length<3)continue;
+  const flat=[...rings[0],...rings.slice(1).flat()],faces=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
+  for(const face of faces){
+   if(face.length!==3)continue;
+   const pts=face.map(i=>({x:flat[i].x,z:flat[i].y}));
+   const area=Math.abs((pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x));
+   if(area<1e-5)continue;
+   const node={id:triangles.length,region:ri,points:pts,x:(pts[0].x+pts[1].x+pts[2].x)/3,z:(pts[0].z+pts[1].z+pts[2].z)/3,links:[]};
+   triangles.push(node);
+   for(let e=0;e<3;e++){
+    const a=pts[e],b=pts[(e+1)%3],ka=pointKey({x:a.x,y:a.z}),kb=pointKey({x:b.x,y:b.z}),key=ka<kb?ka+'|'+kb:kb+'|'+ka;
+    let list=edgeMap.get(key);if(!list)edgeMap.set(key,list=[]);list.push({node,a,b});
+   }
+  }
+ }
+ for(const list of edgeMap.values())if(list.length===2){
+  const a=list[0],b=list[1],mid={x:(a.a.x+a.b.x)*.5,z:(a.a.z+a.b.z)*.5};
+  a.node.links.push({to:b.node.id,a:a.a,b:a.b,mid});
+  b.node.links.push({to:a.node.id,a:a.a,b:a.b,mid});
+ }
+ rakeClippedNavTriangles=triangles;rakeClippedNavRevision++;
+}
+let rakeClippedNavTriangles=[],rakeClippedNavRevision=0;
+function rakePointInTriangle(x,z,t){
+ const [a,b,c]=t.points,v0x=c.x-a.x,v0z=c.z-a.z,v1x=b.x-a.x,v1z=b.z-a.z,v2x=x-a.x,v2z=z-a.z;
+ const d00=v0x*v0x+v0z*v0z,d01=v0x*v1x+v0z*v1z,d02=v0x*v2x+v0z*v2z,d11=v1x*v1x+v1z*v1z,d12=v1x*v2x+v1z*v2z,den=d00*d11-d01*d01;
+ if(Math.abs(den)<1e-10)return false;const u=(d11*d02-d01*d12)/den,v=(d00*d12-d01*d02)/den;return u>=-1e-4&&v>=-1e-4&&u+v<=1.0001;
+}
+function rakeFindClippedTriangle(x,z){
+ for(const t of rakeClippedNavTriangles)if(rakePointInTriangle(x,z,t))return t;
+ return null;
+}
+function rakeFunnelPath(start,goal,portals){
+ const sequence=[{left:start,right:start},...portals,{left:goal,right:goal}],out=[{x:start.x,z:start.z}];
+ let apex={x:start.x,z:start.z},left={...apex},right={...apex},apexI=0,leftI=0,rightI=0;
+ const area=(a,b,c)=>(b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
+ for(let i=1;i<sequence.length;i++){
+  const nl=sequence[i].left,nr=sequence[i].right;
+  if(area(apex,right,nr)<=1e-8){
+   if(Math.hypot(apex.x-right.x,apex.z-right.z)<1e-8||area(apex,left,nr)>1e-8){right=nr;rightI=i}
+   else{out.push({x:left.x,z:left.z});apex={x:left.x,z:left.z};apexI=leftI;left={...apex};right={...apex};leftI=rightI=apexI;i=apexI;continue}
+  }
+  if(area(apex,left,nl)>=-1e-8){
+   if(Math.hypot(apex.x-left.x,apex.z-left.z)<1e-8||area(apex,right,nl)<-1e-8){left=nl;leftI=i}
+   else{out.push({x:right.x,z:right.z});apex={x:right.x,z:right.z};apexI=rightI;left={...apex};right={...apex};leftI=rightI=apexI;i=apexI;continue}
+  }
+ }
+ if(Math.hypot(out[out.length-1].x-goal.x,out[out.length-1].z-goal.z)>1e-4)out.push({x:goal.x,z:goal.z});
+ return out;
+}
+function rakeClippedPortalPath(sx,sz,gx,gz){
+ if(!rakeClippedNavTriangles.length||!rakeClippedNavInside(sx,sz)||!rakeClippedNavInside(gx,gz))return null;
+ if(rakeClippedNavSegmentClear(sx,sz,gx,gz,.2))return[{x:sx,z:sz},{x:gx,z:gz}];
+ const start=rakeFindClippedTriangle(sx,sz),goal=rakeFindClippedTriangle(gx,gz);if(!start||!goal)return null;
+ const open=[],costs=new Map([[start.id,0]]),parents=new Map(),via=new Map(),closed=new Set();
+ const push=(node,f)=>{const q={node,f};open.push(q);let i=open.length-1;while(i>0){const p=(i-1)>>1;if(open[p].f<=f)break;open[i]=open[p];i=p}open[i]=q};
+ const pop=()=>{const first=open[0],last=open.pop();if(open.length){let i=0;while(true){let c=i*2+1;if(c>=open.length)break;if(c+1<open.length&&open[c+1].f<open[c].f)c++;if(open[c].f>=last.f)break;open[i]=open[c];i=c}open[i]=last}return first};
+ const heuristic=n=>Math.hypot(n.x-gx,n.z-gz);push(start,heuristic(start));
+ while(open.length){
+  const cur=pop().node;if(closed.has(cur.id))continue;closed.add(cur.id);
+  if(cur.id===goal.id){
+   const links=[];let id=goal.id;while(id!==start.id){const link=via.get(id);if(!link)return null;links.push(link);id=parents.get(id);if(id===undefined)return null}links.reverse();
+   const portals=links.map(link=>{
+    const next=rakeClippedNavTriangles[link.to],dx=next.x-link.node.x,dz=next.z-link.node.z,mx=(link.a.x+link.b.x)*.5,mz=(link.a.z+link.b.z)*.5;
+    const cross=dx*(link.a.z-mz)-dz*(link.a.x-mx);
+    return cross>0?{left:link.a,right:link.b}:{left:link.b,right:link.a};
+   });
+   const route=rakeFunnelPath({x:sx,z:sz},{x:gx,z:gz},portals);
+   for(let i=0;i<route.length-1;i++)if(!rakeClippedNavSegmentClear(route[i].x,route[i].z,route[i+1].x,route[i+1].z,.16))return null;
+   return route;
+  }
+  for(const link of cur.links){const next=rakeClippedNavTriangles[link.to];if(!next||closed.has(next.id))continue;const nextCost=(costs.get(cur.id)||0)+Math.hypot(next.x-cur.x,next.z-cur.z);if(nextCost>=(costs.get(next.id)??Infinity))continue;costs.set(next.id,nextCost);parents.set(next.id,cur.id);via.set(next.id,{...link,node:cur});push(next,nextCost+heuristic(next))}
+ }
+ return null;
+}
 function rakeClippedNavBuild(){
  const clips=[];
  for(const source of obstacles){const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh)continue;const p=rakeClippedNavFootprint(m);if(p)clips.push(p)}}
  const floor=(()=>{let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;for(const ch of chunkMap.values()){a=Math.min(a,ch.cx*CHUNK-CHUNK/2);b=Math.max(b,ch.cx*CHUNK+CHUNK/2);c=Math.min(c,ch.cz*CHUNK-CHUNK/2);d=Math.max(d,ch.cz*CHUNK+CHUNK/2)}return{minX:Number.isFinite(a)?a:-64,maxX:Number.isFinite(b)?b:64,minZ:Number.isFinite(c)?c:-64,maxZ:Number.isFinite(d)?d:64}})();let regions=[[[[floor.minX,floor.minZ],[floor.maxX,floor.minZ],[floor.maxX,floor.maxZ],[floor.minX,floor.maxZ],[floor.minX,floor.minZ]]]];
  if(clips.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
  rakeClippedNavRegions=regions;
+ rakeBuildClippedPortalGraph(regions);
  if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.geometry.dispose()}
  const positions=[],indices=[];let base=0;
  for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
@@ -348,13 +428,27 @@ function triangleRoute(start,goal){
  }
  return null;
 }
-function triangleNavMove(actor,goal,dt,speed,portalOnly=false){
- // No triangle routes, portals, centroids, or waypoint hopping.
- // Actors move directly toward the target and bend only when the clipped
- // navigation polygon reports a hole in the look-ahead corridor.
- if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||speed<=0)return;
+function triangleNavMove(actor,goal,dt,speed){
+ if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||speed<=0)return false;
  if(rakeGlobalObstacleMap.dirty)rebuildRakeGlobalObstacleMap();
- rakeMeshSteerFallback(actor,goal,dt,speed);
+ const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
+ let route=actor.funnelRoute;
+ const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>1.0;
+ if(!route||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.45){
+  route=rakeClippedPortalPath(actor.x,actor.z,goal.x,goal.z);
+  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
+ }
+ if(!route||route.length<2)return false;
+ let i=actor.funnelIndex||1;
+ while(i<route.length-1&&Math.hypot(route[i].x-actor.x,route[i].z-actor.z)<.22)i++;
+ actor.funnelIndex=i;
+ const waypoint=route[i],dx=waypoint.x-actor.x,dz=waypoint.z-actor.z,d=Math.hypot(dx,dz);
+ if(d<.025)return false;
+ const step=Math.min(d,speed*frameDt),nx=actor.x+dx/d*step,nz=actor.z+dz/d*step;
+ if(!rakeClippedNavSegmentClear(actor.x,actor.z,nx,nz,.16)||!rakeClippedNavInside(nx,nz)){
+  actor.funnelRoute=null;actor.funnelAt=0;return false;
+ }
+ actor.x=nx;actor.z=nz;actor.yaw=Math.atan2(dx,dz);return step>.0001;
 }
 updateChunks();
 const survivors=[];const survivorMat=mat(0x8aa4bd),skinMat=mat(0xc4a18a),gearMat=mat(0x354454);
