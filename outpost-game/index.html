@@ -408,6 +408,10 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
    }
    if(moved.length){moved.sort((a,b)=>b.movement-a.movement);patrolTarget=moved[0].entity;patrolPickAt=elapsed+11}
   }
+  if(!isNight){
+   // Daytime behavior: retreat to the Rake's spawn point instead of hunting.
+   enemyState='retreat';goal=rakeSpawn;enemySpeed=6.2;patrolTarget=null;chaseTarget=null;aiCheckAt=elapsed+11;
+  }else{
   // Retain the last acquired target through temporary loss of sight/range.
   // The target is released only after its memory expires or the entity disappears.
   const target=entities.find(e=>e.entity===chaseTarget&&
@@ -417,6 +421,7 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
    chaseTarget=null;
    if(elapsed-lastNoise<12&&Math.hypot(noisePos.x-monster.position.x,noisePos.z-monster.position.z)<35){enemyState='investigate';goal={x:noisePos.x,z:noisePos.z};enemySpeed=4.8}
    else{enemyState='patrol-movement-cells';enemySpeed=3.7;const patrol=entities.find(e=>e.entity===patrolTarget)||entities.slice().sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z))[0];if(!monster.patrolGoal||monster.patrolTargetRef!==patrol.entity||elapsed>=(monster.patrolGoalAt||0)||Math.hypot(monster.patrolGoal.x-monster.position.x,monster.patrolGoal.z-monster.position.z)<3){monster.patrolTargetRef=patrol.entity;monster.patrolGoal={x:patrol.x,z:patrol.z};monster.patrolGoalAt=elapsed+5}goal=monster.patrolGoal}
+  }
   }
  }
  if(elapsed<rakeSlowUntil)enemySpeed*=.48;
