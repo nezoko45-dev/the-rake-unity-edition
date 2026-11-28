@@ -272,10 +272,10 @@ function updateRake(dt){
  let patrol=rake.userData.Patrol;
  if(!patrol||patrol.until<=elapsed||Math.hypot(patrol.x-rake.position.x,patrol.z-rake.position.z)<2){
   const a=Math.random()*Math.PI*2,r=12+Math.random()*16;
-  patrol=rake.userData.raycastPatrol={x:rake.position.x+Math.sin(a)*r,z:rake.position.z+Math.cos(a)*r,until:elapsed+4+Math.random()*3};
+  patrol=rake.userData.patrolGoal={x:rake.position.x+Math.sin(a)*r,z:rake.position.z+Math.cos(a)*r,until:elapsed+4+Math.random()*3};
  }
  if(moveRakeThroughPortals(actor,patrol,dt,5.4))playRake('walk');
- else {rake.userData.raycastPatrol=null;playRake('idle')}
+ else {rake.userData.patrolGoal=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
 function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithRayAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
