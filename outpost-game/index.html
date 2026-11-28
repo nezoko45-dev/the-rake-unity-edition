@@ -201,12 +201,13 @@ function updateRake(dt){
  }
  const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];
  const actor=rake.userData.portalActor||(rake.userData.portalActor={pos:rake.position,group:rake});actor.pos=rake.position;
- thinkTimer-=dt;
+ thinkTimer-=dt;rake.userData.senseTimer=Math.max(0,(rake.userData.senseTimer||0)-dt);
  // 45-unit perception radius, with a small lock hysteresis so a moving target
  // does not flicker in and out of the sensor at the boundary.
  const currentValid=target&&target.alive&&targets.includes(target)&&dist(rake.position,target.pos)<=50;
  let best=null,bestScore=Infinity;
- if(!currentValid||thinkTimer<=0){
+ if((!currentValid&&rake.userData.senseTimer<=0)||(currentValid&&thinkTimer<=0)){
+  rake.userData.senseTimer=.45;
   for(const candidate of targets){
    const range=dist(rake.position,candidate.pos);if(range>45)continue;
    const navPoint=rakeClosestNavPoint(candidate.pos.x,candidate.pos.z,12);if(!navPoint)continue;
@@ -217,7 +218,7 @@ function updateRake(dt){
   if(best){
    target=best.candidate;rake.userData.huntGoal={x:best.navPoint.x,z:best.navPoint.z};rake.userData.patrolGoal=null;
    actor.funnelRoute=best.route;actor.funnelGoalX=best.navPoint.x;actor.funnelGoalZ=best.navPoint.z;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelIndex=1;
-   thinkTimer=.35;rake.userData.noProgress=0;
+   thinkTimer=.7;rake.userData.noProgress=0;
   }else if(!currentValid){
    target=null;rake.userData.huntGoal=null;actor.funnelRoute=null;
   }else thinkTimer=.35;
