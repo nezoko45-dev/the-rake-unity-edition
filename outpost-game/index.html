@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · G toggle polygon navmesh<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · G toggle polygon navmesh · R toggle ray gizmos<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -148,6 +148,10 @@ const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashligh
 const player={pos:controls.getObject().position,hp:100,alive:true};
 function makeSurvivor(x,z,i){const root=new THREE.Group();const torso=new THREE.Mesh(new THREE.BoxGeometry(.52,.72,.28),survivorMat);torso.position.y=1.25;root.add(torso);const chest=new THREE.Mesh(new THREE.BoxGeometry(.58,.24,.31),gearMat);chest.position.y=1.48;root.add(chest);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),skinMat);head.position.y=1.82;root.add(head);const arms=[],legs=[];function limb(len,r,m){const p=new THREE.Group(),mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.72,r,len,8),m);mesh.position.y=-len/2;p.add(mesh);root.add(p);return p}arms.push(limb(.48,.105,survivorMat),limb(.48,.105,survivorMat));legs.push(limb(.58,.13,gearMat),limb(.58,.13,gearMat));arms[0].position.set(-.36,1.48,0);arms[1].position.set(.36,1.48,0);legs[0].position.set(-.16,.9,0);legs[1].position.set(.16,.9,0);root.position.set(x,0,z);scene.add(root);return {group:root,pos:root.position,alive:true,hp:65,phase:rand()*6.28,arms,legs,id:i,think:rand()*3}}
 const allies=[];for(let i=0;i<6;i++){const a=rand()*Math.PI*2,r=24+rand()*35;allies.push(makeSurvivor(Math.cos(a)*r,Math.sin(a)*r,i))}
+const rayGizmos=[];let rayGizmosVisible=false;
+function makeRayGizmo(color){const positions=new Float32Array(6);const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));const line=new THREE.Line(geometry,new THREE.LineBasicMaterial({color,transparent:true,opacity:.95,depthTest:false}));line.frustumCulled=false;line.renderOrder=30;line.visible=rayGizmosVisible;scene.add(line);const endpoint=new THREE.Mesh(new THREE.SphereGeometry(.075,6,5),new THREE.MeshBasicMaterial({color,depthTest:false}));endpoint.renderOrder=31;endpoint.visible=rayGizmosVisible;scene.add(endpoint);const gizmo={line,endpoint,positions};rayGizmos.push(gizmo);return gizmo}
+function updateRayGizmo(gizmo,origin,direction,length){if(!gizmo)return;const endX=origin.x+direction.x*length,endZ=origin.z+direction.z*length;gizmo.positions[0]=origin.x;gizmo.positions[1]=origin.y;gizmo.positions[2]=origin.z;gizmo.positions[3]=endX;gizmo.positions[4]=origin.y;gizmo.positions[5]=endZ;gizmo.line.geometry.attributes.position.needsUpdate=true;gizmo.endpoint.position.set(endX,origin.y,endZ)}
+function setRayGizmosVisible(visible){rayGizmosVisible=visible;for(const gizmo of rayGizmos){gizmo.line.visible=visible;gizmo.endpoint.visible=visible}}
 const loader=new GLTFLoader();let rake=null,rakeMixer=null,rakeActions={},rakeCurrent=null;const RAKE_SPAWN=new THREE.Vector3(0,0,-6);
 function chooseClip(names,patterns){return names.find(n=>patterns.some(p=>p.test(n)))}
 loader.load('../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.setScalar(.85);model.position.copy(RAKE_SPAWN);model.updateMatrixWorld(true);const rakeBounds=new THREE.Box3().setFromObject(model);model.position.y+=Math.max(.08,-rakeBounds.min.y+.08);model.updateMatrixWorld(true);scene.add(model);rake=model;rakeMixer=new THREE.AnimationMixer(model);const names=g.animations.map(c=>c.name);const specs={idle:[/idle/i,/stand/i],walk:[/walk/i],run:[/run/i],attack:[/attack|hit|bite|strike|swipe|kill/i],retreat:[/retreat/i,/scream/i]};for(const [key,patterns] of Object.entries(specs)){const clip=g.animations.find(c=>patterns.some(p=>p.test(c.name)));if(clip){const action=rakeMixer.clipAction(clip);action.setLoop(key==='attack'||key==='retreat'?THREE.LoopOnce:THREE.LoopRepeat);if(key==='attack'||key==='retreat')action.clampWhenFinished=true;rakeActions[key]=action}}playRake('idle');},undefined,e=>{console.error(e);notice('Rake model failed to load. Check Assets/the raker.glb')});
@@ -156,11 +160,12 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'){rakeNavVisible=!rakeNavVisible;if(rakeClippedNavMesh)rakeClippedNavMesh.visible=rakeNavVisible;notice(rakeNavVisible?'Polygon navigation mesh ON':'Polygon navigation mesh OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'){rakeNavVisible=!rakeNavVisible;if(rakeClippedNavMesh)rakeClippedNavMesh.visible=rakeNavVisible;notice(rakeNavVisible?'Polygon navigation mesh ON':'Polygon navigation mesh OFF')}if(e.code==='KeyR'&&!e.repeat){setRayGizmosVisible(!rayGizmosVisible);notice(rayGizmosVisible?'Ray gizmos ON':'Ray gizmos OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=r+o.r;if(dx*dx+dz*dz<min*min)return false}return true}
 const survivorAvoidRaycaster=new THREE.Raycaster();
+for(const a of allies)a.rayGizmo=makeRayGizmo(0xffd166);
 function moveSurvivorWithRayAvoidance(actor,goal,dt,speed,radius=.65){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
  actor.avoidRayAngle=(actor.avoidRayAngle||0)+frameDt*2.8;
@@ -168,6 +173,7 @@ function moveSurvivorWithRayAvoidance(actor,goal,dt,speed,radius=.65){
  survivorAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),direction);
  survivorAvoidRaycaster.far=5.8;
  const hit=survivorAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
+ updateRayGizmo(actor.rayGizmo,{x:actor.pos.x,y:.62,z:actor.pos.z},direction,hit?hit.distance:survivorAvoidRaycaster.far);
  if(hit&&hit.object.userData.rakeObstacle){
   if(!actor.obstacleMemory)actor.obstacleMemory=new Map();
   actor.obstacleMemory.set(hit.object.userData.rakeObstacle,elapsed+12);
@@ -228,6 +234,7 @@ function moveRakeWithRayAvoidance(actor,goal,dt,speed){
  rakeAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),direction);
  rakeAvoidRaycaster.far=5.8;
  const hit=rakeAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
+ updateRayGizmo(actor.rayGizmo,{x:actor.pos.x,y:.62,z:actor.pos.z},direction,hit?hit.distance:rakeAvoidRaycaster.far);
  if(hit&&hit.object.userData.rakeObstacle)hit.object.userData.rakeObstacle.rakeAvoidUntil=elapsed+12;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
  const desiredX=dx/d,desiredZ=dz/d;
@@ -279,7 +286,7 @@ function updateRake(dt){
   candidate._rakeMoving=dt>0&&moved/dt>.25;
   candidate._rakeMotionSample={x:candidate.pos.x,z:candidate.pos.z};
  }
- const actor=rake.userData.raycastActor||(rake.userData.raycastActor={pos:rake.position,group:rake,rayAngle:0});actor.pos=rake.position;
+ const actor=rake.userData.raycastActor||(rake.userData.raycastActor={pos:rake.position,group:rake,rayAngle:0,rayGizmo:makeRayGizmo(0xff5555)});actor.pos=rake.position;
  rake.userData.targetSwitchTimer=Math.max(0,(rake.userData.targetSwitchTimer??0)-dt);
  const currentValid=target&&target.alive&&targets.includes(target);
  if(!currentValid||rake.userData.targetSwitchTimer<=0){
