@@ -51,6 +51,19 @@ function rakePointInTriangle(x,z,t){
  if(Math.abs(den)<1e-10)return false;const u=(d11*d02-d01*d12)/den,v=(d00*d12-d01*d02)/den;return u>=-1e-4&&v>=-1e-4&&u+v<=1.0001;
 }
 function rakeFindTriangle(x,z){for(const t of rakeClippedNavTriangles)if(rakePointInTriangle(x,z,t))return t;return null}
+function rakeClosestNavPoint(x,z,maxDistance=7){
+ if(!rakeClippedNavTriangles.length)return null;
+ let best=null,bestD=maxDistance*maxDistance;
+ const nearestOnSegment=(px,pz,a,b)=>{const dx=b.x-a.x,dz=b.z-a.z,l=dx*dx+dz*dz,t=l?THREE.MathUtils.clamp(((px-a.x)*dx+(pz-a.z)*dz)/l,0,1):0;return{x:a.x+dx*t,z:a.z+dz*t}};
+ for(const tri of rakeClippedNavTriangles){
+  let p;if(rakePointInTriangle(x,z,tri))p={x,z};else{
+   const a=nearestOnSegment(x,z,tri.points[0],tri.points[1]),b=nearestOnSegment(x,z,tri.points[1],tri.points[2]),c=nearestOnSegment(x,z,tri.points[2],tri.points[0]);
+   p=[a,b,c].sort((u,v)=>((u.x-x)**2+(u.z-z)**2)-((v.x-x)**2+(v.z-z)**2))[0];
+  }
+  const d=(p.x-x)**2+(p.z-z)**2;if(d<bestD){bestD=d;best={x:p.x,z:p.z,triangle:tri}}
+ }
+ return best;
+}
 function rakeNavInside(x,z){
  for(const poly of rakeClippedNavRegions){let inside=false;const ring=poly[0];for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))inside=!inside}if(inside){let hole=false;for(let h=1;h<poly.length;h++){const r=poly[h];let hit=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i],b=r[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))hit=!hit}if(hit){hole=true;break}}if(!hole)return true}}
  return false;
@@ -134,8 +147,30 @@ function damage(target,amount){if(!target.alive)return;target.hp-=amount;if(targ
 let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
 function updateRake(dt){if(!rake)return;rakeAttack=Math.max(0,rakeAttack-dt);if(!nightPhase){target=null;setHuntMusic(false);const dx=RAKE_SPAWN.x-rake.position.x,dz=RAKE_SPAWN.z-rake.position.z,d=Math.hypot(dx,dz);if(d>1){const n=Math.hypot(dx,dz)||1;rake.position.x+=dx/n*Math.min(7*dt,d);rake.position.z+=dz/n*Math.min(7*dt,d);rake.rotation.y=Math.atan2(dx,dz);playRake('retreat')}else playRake('idle');return}
-const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];if(!targets.length){playRake('idle');setHuntMusic(false);return}if(!target||!target.alive||thinkTimer<=0){target=targets.reduce((a,b)=>dist(rake.position,a.pos)<dist(rake.position,b.pos)?a:b);thinkTimer=11}else thinkTimer=Math.max(0,thinkTimer-dt);
-const d=dist(rake.position,target.pos);const speed=d<8?10:7.2;if(d>2.3){const actor=rake.userData.portalActor||(rake.userData.portalActor={pos:rake.position,group:rake});actor.pos=rake.position;if(moveRakeThroughPortals(actor,target.pos,dt,speed)){playRake(d<16?'run':'walk')}else{playRake('idle')}}else{rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);playRake('attack');if(rakeAttack<=0){damage(target,target===player?28:24);rakeAttack=2.2}}
+const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];
+ if(!targets.length){target=null;rake.userData.huntGoal=null;playRake('idle');setHuntMusic(false);return}
+ const actor=rake.userData.portalActor||(rake.userData.portalActor={pos:rake.position,group:rake});actor.pos=rake.position;
+ // A target may stand just outside a clipped polygon (for example, beside a tree).
+ // Resolve it to the closest walkable point, and only lock targets with a connected portal corridor.
+ const targetInvalid=!target||!target.alive||!targets.includes(target);
+ if(targetInvalid||thinkTimer<=0||!rake.userData.huntGoal){
+  let best=null,bestScore=Infinity;
+  for(const candidate of targets){
+   const navPoint=rakeClosestNavPoint(candidate.pos.x,candidate.pos.z,8);if(!navPoint)continue;
+   const route=rakePortalPath(rake.position.x,rake.position.z,navPoint.x,navPoint.z);if(!route)continue;
+   const score=dist(rake.position,candidate.pos)+dist(candidate.pos,navPoint)*1.8;
+   if(score<bestScore){bestScore=score;best={candidate,navPoint,route}}
+  }
+  if(best){target=best.candidate;rake.userData.huntGoal={x:best.navPoint.x,z:best.navPoint.z};actor.funnelRoute=best.route;actor.funnelGoalX=best.navPoint.x;actor.funnelGoalZ=best.navPoint.z;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelIndex=1;thinkTimer=11}
+  else{target=null;rake.userData.huntGoal=null;thinkTimer=1;playRake('idle');setHuntMusic(false);return}
+ }else thinkTimer=Math.max(0,thinkTimer-dt);
+ // Keep the selected target locked, but continuously project its moving position back onto walkable space.
+ const projected=rakeClosestNavPoint(target.pos.x,target.pos.z,8);
+ if(projected){const goal=rake.userData.huntGoal;if(!goal||Math.hypot(projected.x-goal.x,projected.z-goal.z)>.65){rake.userData.huntGoal={x:projected.x,z:projected.z};actor.funnelRoute=null;actor.funnelAt=0}}
+ const huntGoal=rake.userData.huntGoal||target.pos,d=dist(rake.position,target.pos),goalDistance=dist(rake.position,huntGoal),speed=d<8?10:7.2;
+ if(d>2.8&&goalDistance>.3){if(moveRakeThroughPortals(actor,huntGoal,dt,speed)){playRake(d<16?'run':'walk')}else{rake.userData.huntGoal=null;actor.funnelRoute=null;thinkTimer=0;playRake('idle')}}
+ else if(d<=3.4){rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);playRake('attack');if(rakeAttack<=0){damage(target,target===player?28:24);rakeAttack=2.2}}
+ else{actor.funnelRoute=null;thinkTimer=0;playRake('idle')}
 const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize(),forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));setHuntMusic(d<60&&forward.dot(toTarget)>.65);
 }
 function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};steer(a,away,4.1,dt,.65);a.group.rotation.y=Math.atan2(a.pos.x-rake.position.x,a.pos.z-rake.position.z)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;steer(a,a.goal,2.2,dt,.65)}else steer(a,a.goal,2.2,dt,.65);const moving=a.heading?1:0;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
