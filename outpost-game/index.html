@@ -223,7 +223,7 @@ function updateRake(dt){
    target=null;rake.userData.huntGoal=null;actor.funnelRoute=null;
   }else thinkTimer=.35;
  }
- if(target&&target.alive&&dist(rake.position,target.pos)<=50){
+ if(target&&target.alive&&targets.includes(target)){
   const projected=rakeClosestNavPoint(target.pos.x,target.pos.z,12);
   if(projected){
    const goal=rake.userData.huntGoal;
