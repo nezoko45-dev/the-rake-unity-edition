@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · Scored obstacle avoidance<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · G ray gizmos · Two-ray wall steering<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -32,179 +32,84 @@ function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.f
    Each tree/rock contributes an expanded circular forbidden footprint.
    Candidate travel directions are scored analytically against those
    footprints; no navmesh, raycasts, triangle graph, or portal routing. */
+// Two-ray steering: a target ray checks the direct chase line, while a
+// wall ray finds the nearest obstacle and guides the Rake along its edge.
+const rakeRaycaster=new THREE.Raycaster();
+const rakeTargetRay=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x42e8ff}));
+const rakeWallRay=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffc45c}));
+rakeTargetRay.frustumCulled=false;rakeWallRay.frustumCulled=false;
+scene.add(rakeTargetRay,rakeWallRay);
+let rakeRayGizmos=false;
+function setRakeRayLine(line,a,b,visible){
+ line.geometry.dispose();
+ line.geometry=new THREE.BufferGeometry().setFromPoints([a,b]);
+ line.visible=rakeRayGizmos&&visible;
+}
 function scoreRakeDirection(actor,goal,dt,speed){
- const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt||!goal)return false;
- const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,goalDistance=Math.hypot(dx,dz);
- if(goalDistance<.12)return false;
- const desired=Math.atan2(dx,dz);
+ const frameDt=Math.max(0,Math.min(dt,.05));
+ if(!frameDt||!goal)return false;
+ const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z;
+ const distance=Math.hypot(dx,dz);
+ if(distance<.12)return false;
+ const origin=new THREE.Vector3(actor.pos.x,1.15,actor.pos.z);
+ const targetDirection=new THREE.Vector3(dx,0,dz).normalize();
+ // Ray 1: direct line from the Rake toward its current target.
+ rakeRaycaster.set(origin,targetDirection);
+ rakeRaycaster.far=Math.max(0,distance);
+ const targetHits=rakeRaycaster.intersectObjects(obstacleMeshes,false);
+ const targetHit=targetHits.find(hit=>hit.object.visible!==false);
+ setRakeRayLine(rakeTargetRay,origin,origin.clone().addScaledVector(targetDirection,Math.min(distance,24)),true);
+ // Ray 2: point toward the nearest obstacle, then use its tangent as a wall-follow direction.
+ let nearest=null,nearestDistance=Infinity;
+ for(const obstacle of obstacles){
+  const d=Math.hypot(obstacle.x-actor.pos.x,obstacle.z-actor.pos.z);
+  if(d<nearestDistance){nearestDistance=d;nearest=obstacle}
+ }
+ let wallDirection=null,wallEnd=origin.clone();
+ if(nearest){
+  const ox=nearest.x-actor.pos.x,oz=nearest.z-actor.pos.z;
+  const od=Math.hypot(ox,oz)||1;
+  wallDirection=new THREE.Vector3(ox/od,0,oz/od);
+  rakeRaycaster.set(origin,wallDirection);
+  rakeRaycaster.far=od+(nearest.r||.7)+1.5;
+  const wallHits=rakeRaycaster.intersectObjects(obstacleMeshes,false);
+  const wallHit=wallHits.find(hit=>hit.object.visible!==false);
+  if(wallHit)wallEnd.copy(wallHit.point);
+  else wallEnd.set(nearest.x,1.15,nearest.z);
+ }
+ setRakeRayLine(rakeWallRay,origin,wallEnd,!!nearest);
+ const blocked=!!targetHit;
+ let moveDirection=targetDirection.clone();
+ if(blocked&&nearest&&wallDirection){
+  const tangentA=new THREE.Vector3(-wallDirection.z,0,wallDirection.x);
+  const tangentB=tangentA.clone().negate();
+  const scoreA=tangentA.dot(targetDirection),scoreB=tangentB.dot(targetDirection);
+  moveDirection=scoreA>=scoreB?tangentA:tangentB;
+  // If the selected tangent points away from the goal, favor the side that
+  // still makes the most progress rather than stopping or reversing.
+ }
  const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
- const ud=rake.userData;
- // Detect a genuine stall from per-frame position progress.
- const lastX=ud.rakeProgressX,lastZ=ud.rakeProgressZ;
- if(Number.isFinite(lastX)&&Number.isFinite(lastZ)&&Math.hypot(actor.pos.x-lastX,actor.pos.z-lastZ)<.012){
-  ud.rakeStuckTime=(ud.rakeStuckTime||0)+frameDt;
- }else ud.rakeStuckTime=0;
- ud.rakeProgressX=actor.pos.x;ud.rakeProgressZ=actor.pos.z;
- // On a two-second stall, face the closest obstacle and reverse away from it.
- if(!ud.rakeRecoveryTime&&ud.rakeStuckTime>=2){
-  let nearest=null,nearestDistance=Infinity;
-  for(const o of obstacles){
-   const d=Math.hypot(o.x-actor.pos.x,o.z-actor.pos.z);
-   if(d<nearestDistance){nearestDistance=d;nearest=o}
-  }
-  if(nearest&&nearestDistance<(nearest.r||.7)+.92+2.8){
-   ud.rakeRecoveryObstacle=nearest;ud.rakeRecoveryTime=.85;
-   ud.rakeStuckTime=0;ud.rakeBypassTimer=0;ud.rakeBypassHeading=null;
-  }else ud.rakeStuckTime=0;
- }
- if(ud.rakeRecoveryTime>0){
-  const o=ud.rakeRecoveryObstacle;
-  ud.rakeRecoveryTime=Math.max(0,ud.rakeRecoveryTime-frameDt);
-  if(o){
-   const faceX=o.x-actor.pos.x,faceZ=o.z-actor.pos.z;
-   const faceAngle=Math.atan2(faceX,faceZ);
-   actor.heading=faceAngle;actor.group.rotation.y=faceAngle;
-   const backX=-Math.sin(faceAngle),backZ=-Math.cos(faceAngle);
-   const step=Math.min(7*frameDt,Math.hypot(faceX,faceZ));
-   const nx=actor.pos.x+backX*step,nz=actor.pos.z+backZ*step;
-   // Permit exiting an overlapping bound, but never enter or move deeper
-   // into another obstacle footprint while backing away.
-   let safe=true;
-   for(const other of obstacles){
-    const required=(other.r||.7)+.92;
-    const before=Math.hypot(actor.pos.x-other.x,actor.pos.z-other.z);
-    const after=Math.hypot(nx-other.x,nz-other.z);
-    if(after<required&&after<=before+.001){safe=false;break}
-   }
-   if(safe){
-    actor.pos.x=nx;actor.pos.z=nz;
-    actor.group.position.set(nx,actor.group.position.y,nz);
-   }
-   actor.steerX=backX;actor.steerZ=backZ;
-  }
-  if(ud.rakeRecoveryTime<=0)ud.rakeRecoveryObstacle=null;
-  return true;
- }
- // A 90-degree forward FOV checks obstacle bounds (the circular footprints),
- // replacing ray probes. LOS is tested analytically against those same bounds.
- const blockingBounds=[];
- for(const o of obstacles){
-  const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z;
-  const along=THREE.MathUtils.clamp((ox*dx+oz*dz)/(goalDistance*goalDistance),0,1);
-  const px=actor.pos.x+dx*along,pz=actor.pos.z+dz*along;
-  if(Math.hypot(o.x-px,o.z-pz)<(o.r||.7)+.92)blockingBounds.push(o);
- }
- const losBlocked=blockingBounds.length>0;
- // Each newly encountered object adjusts the current timer once per
- // blocked-LOS episode: small bounds subtract seconds; large bounds add.
- if(!ud.rakeTimerEpisode)ud.rakeTimerEpisode={seen:new Set(),seconds:8};
- if(!losBlocked){
-  ud.rakeTimerEpisode=null;
- }else{
-  const episode=ud.rakeTimerEpisode;
-  for(const o of blockingBounds){
-   if(episode.seen.has(o))continue;
-   episode.seen.add(o);
-   const size=Math.max(.5,o.r||.7);
-   const random= Math.random();
-   const adjustment=size<1.15
-    ? -(2+random*2.5)
-    : (1.5+(size-1.15)*2.2+random*(.8+size*.45));
-   episode.seconds=THREE.MathUtils.clamp(episode.seconds+adjustment,2,30);
-  }
- }
- const objectTimerSeconds=ud.rakeTimerEpisode?ud.rakeTimerEpisode.seconds:8;
- const halfFov=Math.PI/4;
- const fovObstacle=obstacles.some(o=>{
-  const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z,d=Math.hypot(ox,oz);
-  if(d>.1&&d>5.5)return false;
-  const angle=Math.atan2(ox,oz);
-  const delta=Math.atan2(Math.sin(angle-current),Math.cos(angle-current));
-  return Math.abs(delta)<=halfFov&&(d<=(o.r||.7)+.92+5.5);
- });
- ud.rakeBypassTimer=Math.max(0,(ud.rakeBypassTimer??8)-frameDt);
- if(losBlocked&&(fovObstacle||Number.isFinite(ud.rakeBypassHeading))){
-  // Keep the currently adjusted episode duration active while LOS is blocked.
-  ud.rakeBypassTimer=objectTimerSeconds;
- }else if(!losBlocked){
-  // A clear target LOS immediately releases the bypass direction.
-  ud.rakeBypassTimer=0;ud.rakeBypassHeading=null;
- }
- let locked=losBlocked&&ud.rakeBypassTimer>0&&Number.isFinite(ud.rakeBypassHeading);
- const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
- const step=Math.min(speed*frameDt,goalDistance);
- // A saved heading is only valid while its very next movement step is clear.
- // If it points into a bound, release it and choose another safe heading.
- if(locked){
-  const lx=actor.pos.x+Math.sin(ud.rakeBypassHeading)*step;
-  const lz=actor.pos.z+Math.cos(ud.rakeBypassHeading)*step;
-  if(!obstacleClear(lx,lz,.92)){locked=false;ud.rakeBypassHeading=null;ud.rakeBypassTimer=8;}
- }
- let best=null,bestScore=-Infinity;
- const choose=(restrictFov)=>{
-  best=null;bestScore=-Infinity;
-  const count=locked?1:49;
-  for(let i=0;i<count;i++){
-   const angle=locked?ud.rakeBypassHeading:current+((i/(count-1))-.5)*Math.PI*2;
-   if(!locked&&restrictFov){
-    const rel=Math.atan2(Math.sin(angle-current),Math.cos(angle-current));
-    if(Math.abs(rel)>halfFov)continue;
-   }
-   const vx=Math.sin(angle),vz=Math.cos(angle);
-   const immediateX=actor.pos.x+vx*step,immediateZ=actor.pos.z+vz*step;
-   if(!obstacleClear(immediateX,immediateZ,.92))continue;
-   const endX=actor.pos.x+vx*lookAhead,endZ=actor.pos.z+vz*lookAhead;
-  const futureDistance=Math.hypot(goal.x-endX,goal.z-endZ);
-  const progress=goalDistance-futureDistance;
-  const alignment=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
-  const turnCost=Math.abs(Math.atan2(Math.sin(angle-current),Math.cos(angle-current)));
-  let clearancePenalty=0,clearanceBonus=0;
-  for(const obstacle of obstacles){
-   const required=(obstacle.r||.7)+.92+.22;
-   const ox=obstacle.x-actor.pos.x,oz=obstacle.z-actor.pos.z;
-   const startDistance=Math.hypot(ox,oz);
-   const along=THREE.MathUtils.clamp((ox*vx+oz*vz),.35,lookAhead);
-   const nearestX=actor.pos.x+vx*along,nearestZ=actor.pos.z+vz*along;
-   const nearestDistance=Math.hypot(nearestX-obstacle.x,nearestZ-obstacle.z);
-   const endDistance=Math.hypot(endX-obstacle.x,endZ-obstacle.z);
-   const minDistance=Math.min(nearestDistance,endDistance);
-   if(minDistance<required){
-    const penetration=required-minDistance;
-    const escapeCredit=startDistance<required?Math.max(0,endDistance-startDistance):0;
-    clearancePenalty+=penetration*penetration*34;
-    clearancePenalty-=escapeCredit*22;
-   }else if(minDistance<required+1.5)clearancePenalty+=(required+1.5-minDistance)*1.7;
-   clearanceBonus+=Math.min(1.5,Math.max(0,minDistance-required))*.025;
-  }
-  const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus;
-   if(score>bestScore){bestScore=score;best={angle,vx,vz}}
-  }
- };
- choose(locked?false:(losBlocked&&fovObstacle));
- // If the 90-degree search corridor has no immediately safe step, widen the
- // search rather than leaving the Rake frozen against an obstacle.
- if(!best&&!locked&&losBlocked&&fovObstacle)choose(false);
- if(!best){ud.rakeBypassHeading=null;return false;}
- if(losBlocked&&fovObstacle&&!locked)ud.rakeBypassHeading=best.angle;
- const turnDelta=Math.atan2(Math.sin(best.angle-current),Math.cos(best.angle-current));
- actor.heading=current+THREE.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
+ const desired=Math.atan2(moveDirection.x,moveDirection.z);
+ const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
+ actor.heading=current+THREE.MathUtils.clamp(delta,-2.15*frameDt,2.15*frameDt);
  actor.group.rotation.y=actor.heading;
+ const step=speed*frameDt;
  const vx=Math.sin(actor.heading),vz=Math.cos(actor.heading);
- const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+ let nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+ // Keep the body outside obstacle bounds. If the smoothed heading clips a
+ // corner, use the selected ray-guided direction for this movement step.
  if(!obstacleClear(nx,nz,.92)){
-  // The body is still turning toward the chosen corridor; use the safe
-  // candidate heading immediately so collision checks cannot deadlock it.
-  actor.heading=best.angle;actor.group.rotation.y=actor.heading;
-  const sx=actor.pos.x+Math.sin(actor.heading)*step;
-  const sz=actor.pos.z+Math.cos(actor.heading)*step;
-  if(!obstacleClear(sx,sz,.92)){ud.rakeBypassHeading=null;return false;}
-  actor.pos.x=sx;actor.pos.z=sz;
- }else{actor.pos.x=nx;actor.pos.z=nz}
- actor.group.position.set(actor.pos.x,actor.group.position.y,actor.pos.z);
- actor.steerX=Math.sin(actor.heading);actor.steerZ=Math.cos(actor.heading);
+  nx=actor.pos.x+moveDirection.x*step;
+  nz=actor.pos.z+moveDirection.z*step;
+  if(!obstacleClear(nx,nz,.92))return false;
+  actor.heading=Math.atan2(moveDirection.x,moveDirection.z);
+  actor.group.rotation.y=actor.heading;
+ }
+ actor.pos.x=nx;actor.pos.z=nz;
+ actor.group.position.set(nx,actor.group.position.y,nz);
+ actor.steerX=moveDirection.x;actor.steerZ=moveDirection.z;
  return true;
 }
-
 
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;let lightOn=false;
@@ -219,7 +124,7 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'){rakeRayGizmos=!rakeRayGizmos;rakeTargetRay.visible=rakeRayGizmos;rakeWallRay.visible=rakeRayGizmos}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=r+o.r;if(dx*dx+dz*dz<min*min)return false}return true}
