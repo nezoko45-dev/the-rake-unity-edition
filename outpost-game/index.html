@@ -292,9 +292,9 @@ function triangleNavMove(actor,goal,dt,speed){
  if(rakeGlobalObstacleMap.dirty)rebuildRakeGlobalObstacleMap();
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
  let route=actor.funnelRoute;
- const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>2.0;
+ const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>.65;
  const retryFailed=!route&&elapsed>=(actor.funnelRetryAt||0);
- if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>2.5){
+ if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>.65){
   route=rakeClippedPortalPath(actor.x,actor.z,goal.x,goal.z);
   actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.6;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
  }
@@ -423,17 +423,16 @@ function moveEnemy(dt){
    if(td<2.2){enemyState='attack';goal={x:target.x,z:target.z};enemySpeed=0}
    else{enemyState=target.isPlayer?'hunt-player':'hunt-survivor';goal={x:target.x,z:target.z};enemySpeed=td<4?6.8:5.8}
   }else{
-   chaseTarget=null;
-   if(elapsed-lastNoise<12&&Math.hypot(noisePos.x-monster.position.x,noisePos.z-monster.position.z)<35){
-    enemyState='investigate';goal={x:noisePos.x,z:noisePos.z};enemySpeed=4.8;
-   }else{
-    const patrol=entities.slice().sort((a,b)=>Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-Math.hypot(b.x-monster.position.x,b.z-monster.position.z))[0];
-    enemyState='patrol-movement-cells';enemySpeed=3.7;
-    if(!monster.patrolGoal||monster.patrolTargetRef!==patrol.entity||elapsed>=(monster.patrolGoalAt||0)||Math.hypot(monster.patrolGoal.x-monster.position.x,monster.patrolGoal.z-monster.position.z)<3){
-     monster.patrolTargetRef=patrol.entity;monster.patrolGoal={x:patrol.x,z:patrol.z};monster.patrolGoalAt=elapsed+5;
-    }
-    goal=monster.patrolGoal;
-   }
+   // No portal roaming: always lock onto the nearest live entity.
+   const fallback=entities.slice().sort((a,b)=>
+    Math.hypot(a.x-monster.position.x,a.z-monster.position.z)-
+    Math.hypot(b.x-monster.position.x,b.z-monster.position.z))[0]||null;
+   if(fallback){
+    chaseTarget=fallback.entity;monster.chaseMemoryUntil=elapsed+30;
+    const td=Math.hypot(fallback.x-monster.position.x,fallback.z-monster.position.z);
+    enemyState=fallback.isPlayer?'hunt-player':'hunt-survivor';
+    goal={x:fallback.x,z:fallback.z};enemySpeed=td<4?6.8:5.8;
+   }else{enemyState='dormant';goal=null;enemySpeed=0}
   }
  }
  if(elapsed<rakeSlowUntil)enemySpeed*=.48;
