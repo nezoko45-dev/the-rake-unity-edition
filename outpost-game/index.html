@@ -249,18 +249,18 @@ function updateRake(dt){
   candidate._rakeMotionSample={x:candidate.pos.x,z:candidate.pos.z};
  }
  const actor=rake.userData.raycastActor||(rake.userData.raycastActor={pos:rake.position,group:rake,rayAngle:0});actor.pos=rake.position;
- thinkTimer-=dt;rake.userData.senseTimer=Math.max(0,(rake.userData.senseTimer||0)-dt);
+ rake.userData.targetSwitchTimer=Math.max(0,(rake.userData.targetSwitchTimer??0)-dt);
  const currentValid=target&&target.alive&&targets.includes(target);
- let best=null,bestScore=Infinity;
- if((!currentValid&&rake.userData.senseTimer<=0)||(currentValid&&thinkTimer<=0)){
-  rake.userData.senseTimer=.45;
+ if(!currentValid||rake.userData.targetSwitchTimer<=0){
+  let best=null,bestScore=Infinity;
   for(const candidate of targets){
    const range=dist(rake.position,candidate.pos);
    const score=(candidate._rakeMoving?0:1000000)+range;
    if(score<bestScore){bestScore=score;best=candidate}
   }
-  if(best){target=best;thinkTimer=.7;rake.userData.patrolGoal=null}
-  else if(!currentValid)target=null;
+  target=best;
+  rake.userData.targetSwitchTimer=11;
+  if(best)rake.userData.raycastPatrol=null;
  }
  if(target&&target.alive&&targets.includes(target)){
   const d=dist(rake.position,target.pos);
