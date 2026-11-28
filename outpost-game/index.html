@@ -3,11 +3,10 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · G toggle polygon navmesh<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · Scored obstacle avoidance<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
-import polygonClipping from 'https://esm.sh/polygon-clipping@0.15.7';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -20,7 +19,7 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const obstacles=[],obstacleMeshes=[];const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let rakeNavNeedsBuild=true;let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
+const obstacles=[],obstacleMeshes=[];const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let rakeNavNeedsBuild=false;let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
 function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52,record={x,z,r:.72,meshes:[]};const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);record.meshes.push(trunk);for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown);record.meshes.push(crown)}for(const mesh of record.meshes)mesh.userData.rakeObstacle=record;obs.push(record)}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunkMap.has(key))return;const items=[],obs=[];let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
 const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
@@ -29,128 +28,71 @@ for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK
 chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));rakeNavNeedsBuild=true}
 function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);rakeNavNeedsBuild=true}}}
 
-/* Polygon-clipped forest navmesh. Obstacle footprints are removed from
-   the floor polygons; triangles share real edge portals and the Rake
-   follows a funnel-smoothed corridor, never triangle centres. */
-let rakeClippedNavRegions=[],rakeClippedNavTriangles=[],rakeClippedNavRevision=0,rakeClippedNavMesh=null,rakeNavVisible=false;
-function rakeBuildPortalGraph(regions){
- const triangles=[],edgeMap=new Map(),pointKey=p=>Math.round(p.x*1000)+','+Math.round(p.z*1000);
- for(let ri=0;ri<regions.length;ri++){
-  const poly=regions[ri],rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));
-  if(!rings.length||rings[0].length<3)continue;
-  const flat=[...rings[0],...rings.slice(1).flat()],faces=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  for(const face of faces){if(face.length!==3)continue;const pts=face.map(i=>({x:flat[i].x,z:flat[i].y}));const area=Math.abs((pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x));if(area<1e-5)continue;
-   const node={id:triangles.length,points:pts,x:(pts[0].x+pts[1].x+pts[2].x)/3,z:(pts[0].z+pts[1].z+pts[2].z)/3,links:[]};triangles.push(node);
-   for(let e=0;e<3;e++){const a=pts[e],b=pts[(e+1)%3],ka=pointKey(a),kb=pointKey(b),key=ka<kb?ka+'|'+kb:kb+'|'+ka;let list=edgeMap.get(key);if(!list)edgeMap.set(key,list=[]);list.push({node,a,b})}
+/* Scored steering with obstacle cutouts.
+   Each tree/rock contributes an expanded circular forbidden footprint.
+   Candidate travel directions are scored analytically against those
+   footprints; no navmesh, raycasts, triangle graph, or portal routing. */
+let rakeNavVisible=false;
+function scoreRakeDirection(actor,goal,dt,speed){
+ const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt||!goal)return false;
+ const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,goalDistance=Math.hypot(dx,dz);
+ if(goalDistance<.12)return false;
+ const desired=Math.atan2(dx,dz);
+ const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+ const lookAhead=Math.min(6,Math.max(2.6,goalDistance));
+ const candidates=48;
+ let best=null,bestScore=-Infinity;
+ for(let i=0;i<candidates;i++){
+  const angle=current+((i/(candidates-1))-.5)*Math.PI*2;
+  const vx=Math.sin(angle),vz=Math.cos(angle);
+  const endX=actor.pos.x+vx*lookAhead,endZ=actor.pos.z+vz*lookAhead;
+  const futureDistance=Math.hypot(goal.x-endX,goal.z-endZ);
+  const progress=goalDistance-futureDistance;
+  const alignment=Math.cos(Math.atan2(Math.sin(desired-angle),Math.cos(desired-angle)));
+  const turnCost=Math.abs(Math.atan2(Math.sin(angle-current),Math.cos(angle-current)));
+  let clearancePenalty=0,clearanceBonus=0;
+  for(const obstacle of obstacles){
+   const required=(obstacle.r||.7)+.92+.22;
+   const ox=obstacle.x-actor.pos.x,oz=obstacle.z-actor.pos.z;
+   const startDistance=Math.hypot(ox,oz);
+   const along=THREE.MathUtils.clamp((ox*vx+oz*vz),.35,lookAhead);
+   const nearestX=actor.pos.x+vx*along,nearestZ=actor.pos.z+vz*along;
+   const nearestDistance=Math.hypot(nearestX-obstacle.x,nearestZ-obstacle.z);
+   const endDistance=Math.hypot(endX-obstacle.x,endZ-obstacle.z);
+   const minDistance=Math.min(nearestDistance,endDistance);
+   if(minDistance<required){
+    const penetration=required-minDistance;
+    const escapeCredit=startDistance<required?Math.max(0,endDistance-startDistance):0;
+    clearancePenalty+=penetration*penetration*34;
+    clearancePenalty-=escapeCredit*22;
+   }else if(minDistance<required+1.5){
+    clearancePenalty+=(required+1.5-minDistance)*1.7;
+   }
+   clearanceBonus+=Math.min(1.5,Math.max(0,minDistance-required))*.025;
   }
+  const score=progress*3.2+alignment*1.25-turnCost*.32-clearancePenalty+clearanceBonus;
+  if(score>bestScore){bestScore=score;best={angle,vx,vz}}
  }
- for(const list of edgeMap.values())if(list.length===2){const a=list[0],b=list[1];a.node.links.push({to:b.node.id,a:a.a,b:a.b});b.node.links.push({to:a.node.id,a:a.a,b:a.b})}
- rakeClippedNavTriangles=triangles;rakeClippedNavRevision++;
-}
-function rakePointInTriangle(x,z,t){
- const [a,b,c]=t.points,v0x=c.x-a.x,v0z=c.z-a.z,v1x=b.x-a.x,v1z=b.z-a.z,v2x=x-a.x,v2z=z-a.z,d00=v0x*v0x+v0z*v0z,d01=v0x*v1x+v0z*v1z,d02=v0x*v2x+v0z*v2z,d11=v1x*v1x+v1z*v1z,d12=v1x*v2x+v1z*v2z,den=d00*d11-d01*d01;
- if(Math.abs(den)<1e-10)return false;const u=(d11*d02-d01*d12)/den,v=(d00*d12-d01*d02)/den;return u>=-1e-4&&v>=-1e-4&&u+v<=1.0001;
-}
-function rakeFindTriangle(x,z){for(const t of rakeClippedNavTriangles)if(rakePointInTriangle(x,z,t))return t;return null}
-function rakeClosestNavPoint(x,z,maxDistance=7){
- if(!rakeClippedNavTriangles.length)return null;
- let best=null,bestD=maxDistance*maxDistance;
- const nearestOnSegment=(px,pz,a,b)=>{const dx=b.x-a.x,dz=b.z-a.z,l=dx*dx+dz*dz,t=l?THREE.MathUtils.clamp(((px-a.x)*dx+(pz-a.z)*dz)/l,0,1):0;return{x:a.x+dx*t,z:a.z+dz*t}};
- for(const tri of rakeClippedNavTriangles){
-  let p;if(rakePointInTriangle(x,z,tri))p={x,z};else{
-   const a=nearestOnSegment(x,z,tri.points[0],tri.points[1]),b=nearestOnSegment(x,z,tri.points[1],tri.points[2]),c=nearestOnSegment(x,z,tri.points[2],tri.points[0]);
-   p=[a,b,c].sort((u,v)=>((u.x-x)**2+(u.z-z)**2)-((v.x-x)**2+(v.z-z)**2))[0];
-  }
-  const cx=(tri.points[0].x+tri.points[1].x+tri.points[2].x)/3,cz=(tri.points[0].z+tri.points[1].z+tri.points[2].z)/3;p={x:p.x+(cx-p.x)*.012,z:p.z+(cz-p.z)*.012};const d=(p.x-x)**2+(p.z-z)**2;if(d<bestD){bestD=d;best={x:p.x,z:p.z,triangle:tri}}
- }
- return best;
-}
-function rakeNavInside(x,z){
- for(const poly of rakeClippedNavRegions){let inside=false;const ring=poly[0];for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))inside=!inside}if(inside){let hole=false;for(let h=1;h<poly.length;h++){const r=poly[h];let hit=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i],b=r[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))hit=!hit}if(hit){hole=true;break}}if(!hole)return true}}
- return false;
-}
-function rakeNavSegmentClear(ax,az,bx,bz){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/.18));for(let i=0;i<=n;i++){const t=i/n;if(!rakeNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true}
-function rakeFunnelPath(start,goal,portals){
- const sequence=[{left:start,right:start},...portals,{left:goal,right:goal}],out=[{x:start.x,z:start.z}];let apex={...start},left={...apex},right={...apex},apexI=0,leftI=0,rightI=0;
- const area=(a,b,c)=>(b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
- for(let i=1;i<sequence.length;i++){const nl=sequence[i].left,nr=sequence[i].right;
-  if(area(apex,right,nr)<=1e-8){if(Math.hypot(apex.x-right.x,apex.z-right.z)<1e-8||area(apex,left,nr)>1e-8){right=nr;rightI=i}else{out.push({x:left.x,z:left.z});apex={x:left.x,z:left.z};apexI=leftI;left={...apex};right={...apex};leftI=rightI=apexI;i=apexI;continue}}
-  if(area(apex,left,nl)>=-1e-8){if(Math.hypot(apex.x-left.x,apex.z-left.z)<1e-8||area(apex,right,nl)<-1e-8){left=nl;leftI=i}else{out.push({x:right.x,z:right.z});apex={x:right.x,z:right.z};apexI=rightI;left={...apex};right={...apex};leftI=rightI=apexI;i=apexI;continue}}
- }
- if(Math.hypot(out[out.length-1].x-goal.x,out[out.length-1].z-goal.z)>1e-4)out.push({x:goal.x,z:goal.z});return out;
-}
-function rakePortalPath(sx,sz,gx,gz){
- if(!rakeClippedNavTriangles.length||!rakeNavInside(sx,sz)||!rakeNavInside(gx,gz))return null;
- const start=rakeFindTriangle(sx,sz),goal=rakeFindTriangle(gx,gz);if(!start||!goal)return null;
- // Greedy corridor discovery ranks adjacent polygons by remaining target distance.
- const open=[],parents=new Map(),via=new Map(),closed=new Set(),queued=new Set([start.id]);
- const push=(node,f)=>{const q={node,f};open.push(q);let i=open.length-1;while(i>0){const p=(i-1)>>1;if(open[p].f<=f)break;open[i]=open[p];i=p}open[i]=q};
- const pop=()=>{const first=open[0],last=open.pop();if(open.length){let i=0;while(true){let c=i*2+1;if(c>=open.length)break;if(c+1<open.length&&open[c+1].f<open[c].f)c++;if(open[c].f>=last.f)break;open[i]=open[c];i=c}open[i]=last}return first};
- const heuristic=n=>Math.hypot(n.x-gx,n.z-gz);push(start,heuristic(start));
- while(open.length){const cur=pop().node;if(closed.has(cur.id))continue;closed.add(cur.id);if(cur.id===goal.id){const links=[];let id=goal.id;while(id!==start.id){const link=via.get(id);if(!link)return null;links.push(link);id=parents.get(id);if(id===undefined)return null}links.reverse();const portals=links.map(link=>{const next=rakeClippedNavTriangles[link.to],dx=next.x-link.node.x,dz=next.z-link.node.z,mx=(link.a.x+link.b.x)*.5,mz=(link.a.z+link.b.z)*.5,cross=dx*(link.a.z-mz)-dz*(link.a.x-mx);return cross>0?{left:link.a,right:link.b}:{left:link.b,right:link.a}});return rakeFunnelPath({x:sx,z:sz},{x:gx,z:gz},portals)}
-  for(const link of cur.links){const next=rakeClippedNavTriangles[link.to];if(!next||closed.has(next.id)||queued.has(next.id))continue;queued.add(next.id);parents.set(next.id,cur.id);via.set(next.id,{...link,node:cur});push(next,heuristic(next))}
- }
- return null;
-}
-function buildRakeNavmesh(){
- const floorPolys=[...chunkMap.values()].map(ch=>{const x=ch.cx*CHUNK,z=ch.cz*CHUNK,h=CHUNK/2;return [[[x-h,z-h],[x+h,z-h],[x+h,z+h],[x-h,z+h],[x-h,z-h]]]});
- if(!floorPolys.length)return;
- const floorUnion=polygonClipping.union(...floorPolys);
- // Cut obstacle footprints out of the walkable floor. Each footprint is
- // expanded by the Rake's body radius plus a small safety margin, so the
- // funnel routes the Rake around trunks and rocks without raycasts.
- const obstaclePolys=[];
- for(const obstacle of obstacles){
-  const radius=Math.max(.1,obstacle.r||.7)+1.05;
-  const ring=[];
-  for(let i=0;i<12;i++){const a=i*Math.PI*2/12;ring.push([obstacle.x+Math.cos(a)*radius,obstacle.z+Math.sin(a)*radius])}
-  ring.push(ring[0].slice());
-  obstaclePolys.push([ring]);
- }
- const regions=obstaclePolys.length?polygonClipping.difference(floorUnion,...obstaclePolys):floorUnion;
- rakeClippedNavRegions=regions;rakeBuildPortalGraph(regions);
- if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
- const positions=[],indices=[];
- for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));if(rings[0].length<3)continue;const flat=[...rings[0],...rings.slice(1).flat()],tris=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  for(const tri of tris){const n=positions.length/3;for(const idx of tri){const p=flat[idx];positions.push(p.x,.035,p.y)}indices.push(n,n+1,n+2)}
- }
- const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- const group=new THREE.Group();group.name='Rake floor-polygon navigation mesh';const fill=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x36d99a,side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));fill.renderOrder=19;group.add(fill);
- const wire=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x8affc5,side:THREE.DoubleSide,transparent:true,opacity:.75,wireframe:true,depthTest:false}));wire.renderOrder=22;group.add(wire);
- group.visible=rakeNavVisible;rakeClippedNavMesh=group;scene.add(group);
-}
-function moveRakeThroughPortals(actor,goal,dt,speed){
- if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||!rakeClippedNavTriangles.length)return false;
- const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
- let route=actor.funnelRoute;
- const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>.9;
- const retryDue=!route&&elapsed>=(actor.funnelRetryAt||0);
- if(retryDue||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>1.1){
-  route=rakePortalPath(actor.pos.x,actor.pos.z,goal.x,goal.z);
-  actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;
-  actor.funnelRetryAt=route?0:elapsed+.35;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
- }
- if(!route||route.length<2)return false;
- let i=actor.funnelIndex||1;
- while(i<route.length-1&&Math.hypot(route[i].x-actor.pos.x,route[i].z-actor.pos.z)<.42)i++;
- actor.funnelIndex=i;
- const waypoint=route[i],dx=waypoint.x-actor.pos.x,dz=waypoint.z-actor.pos.z,d=Math.hypot(dx,dz);
- if(d<.035){if(i<route.length-1){actor.funnelIndex=i+1;return true}return false}
- const desiredX=dx/d,desiredZ=dz/d;
- const desiredHeading=Math.atan2(desiredX,desiredZ);
- if(!Number.isFinite(actor.heading))actor.heading=actor.group.rotation.y;
- const turnDelta=Math.atan2(Math.sin(desiredHeading-actor.heading),Math.cos(desiredHeading-actor.heading));
- actor.heading+=THREE.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
- // Keep the model's forward axis aligned with its actual smoothed travel heading.
+ if(!best)return false;
+ const turnDelta=Math.atan2(Math.sin(best.angle-current),Math.cos(best.angle-current));
+ actor.heading=current+THREE.MathUtils.clamp(turnDelta,-2.15*frameDt,2.15*frameDt);
  actor.group.rotation.y=actor.heading;
  const vx=Math.sin(actor.heading),vz=Math.cos(actor.heading);
- // Exact speed × delta-time movement; funnel waypoints control the heading.
- const step=Math.min(speed*frameDt,d),nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
- if(!rakeNavSegmentClear(actor.pos.x,actor.pos.z,nx,nz)||!obstacleClear(nx,nz,.92)){
-  actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;return false;
- }
- actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
- actor.steerX=vx;actor.steerZ=vz;return true;
+ const step=Math.min(speed*frameDt,goalDistance);
+ const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+ // Cutout collision guard: the scoring system steers around footprints;
+ // this final analytic check prevents the body entering one on a sharp turn.
+ if(!obstacleClear(nx,nz,.92)){
+  actor.heading=best.angle;
+  actor.group.rotation.y=actor.heading;
+  const sx=actor.pos.x+Math.sin(actor.heading)*step*.55;
+  const sz=actor.pos.z+Math.cos(actor.heading)*step*.55;
+  if(!obstacleClear(sx,sz,.92))return false;
+  actor.pos.x=sx;actor.pos.z=sz;
+ }else{actor.pos.x=nx;actor.pos.z=nz}
+ actor.group.position.set(actor.pos.x,actor.group.position.y,actor.pos.z);
+ actor.steerX=Math.sin(actor.heading);actor.steerZ=Math.cos(actor.heading);
+ return true;
 }
 
 
@@ -167,7 +109,7 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'){rakeNavVisible=!rakeNavVisible;if(rakeClippedNavMesh)rakeClippedNavMesh.visible=rakeNavVisible;notice(rakeNavVisible?'Polygon navigation mesh ON':'Polygon navigation mesh OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=r+o.r;if(dx*dx+dz*dz<min*min)return false}return true}
@@ -184,30 +126,6 @@ function moveSurvivorWithRayAvoidance(actor,goal,dt,speed,radius=.65){
 function damage(target,amount){if(!target.alive)return;target.hp-=amount;if(target.hp<=0){target.hp=0;target.alive=false;if(target.group)target.group.visible=false;if(target===player){notice('You were caught by the Rake.');player.hp=100;setTimeout(()=>{player.alive=true;controls.getObject().position.set(0,2,14);},3000)}}}
 let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
-function chooseRakePatrolCell(actor){
- const visited=rake.userData.patrolVisits||(rake.userData.patrolVisits=new Map());
- let best=null,bestScore=Infinity;
- for(const ch of chunkMap.values()){
-  const key=ch.cx+','+ch.cz,centerX=ch.cx*CHUNK,centerZ=ch.cz*CHUNK;
-  const point=rakeClosestNavPoint(centerX,centerZ,22);if(!point)continue;
-  if(dist(rake.position,point)<5)continue;
-  const route=rakePortalPath(rake.position.x,rake.position.z,point.x,point.z);if(!route||route.length<2)continue;
-  const age=visited.get(key)??-1000;
-  const travel=dist(rake.position,point);
-  const score=travel+(age<elapsed-1?0:95);
-  if(score<bestScore){bestScore=score;best={key,point,route}}
- }
- if(!best){
-  visited.clear();
-  for(const ch of chunkMap.values()){
-   const key=ch.cx+','+ch.cz,point=rakeClosestNavPoint(ch.cx*CHUNK,ch.cz*CHUNK,22);if(!point)continue;
-   const route=rakePortalPath(rake.position.x,rake.position.z,point.x,point.z);if(!route||route.length<2)continue;
-   const score=dist(rake.position,point);if(score<bestScore){bestScore=score;best={key,point,route}}
-  }
- }
- if(best){visited.set(best.key,elapsed);return best}
- return null;
-}
 function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  const desired=Math.atan2(dx,dz);
  if(!Number.isFinite(actor.heading))actor.heading=actor.group.rotation.y;
@@ -271,7 +189,7 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   const chasingMoved=moveRakeThroughPortals(actor,target.pos,dt,d<13?10:8.2);
+   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,d<13?10:8.2);
    if(chasingMoved)playRake(d<13?'run':'walk');
    else playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
@@ -287,12 +205,12 @@ function updateRake(dt){
   const a=Math.random()*Math.PI*2,r=12+Math.random()*16;
   patrol=rake.userData.patrolGoal={x:rake.position.x+Math.sin(a)*r,z:rake.position.z+Math.cos(a)*r,until:elapsed+4+Math.random()*3};
  }
- if(moveRakeThroughPortals(actor,patrol,dt,5.4))playRake('walk');
+ if(scoreRakeDirection(actor,patrol,dt,5.4))playRake('walk');
  else {rake.userData.patrolGoal=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
 function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithRayAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
 function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;if(obstacleClear(nx,nz,.45)){p.x=nx;p.z=nz}}
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();if(rakeNavNeedsBuild){buildRakeNavmesh();rakeNavNeedsBuild=false}updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
