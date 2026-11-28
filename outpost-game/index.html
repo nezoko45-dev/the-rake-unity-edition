@@ -402,8 +402,13 @@ function moveEnemy(dt){if(!monster||gameover)return;if(rakeDamageCd>0)rakeDamage
    if(moved.length){moved.sort((a,b)=>b.movement-a.movement);patrolTarget=moved[0].entity;patrolPickAt=elapsed+11}
   }
   if(!isNight){
-   // Daytime behavior: retreat to the Rake's spawn point instead of hunting.
-   enemyState='retreat';goal=rakeSpawn;enemySpeed=6.2;patrolTarget=null;chaseTarget=null;aiCheckAt=elapsed+11;
+   // Keep the Rake locked at its spawn throughout the day. It does not walk
+   // back or patrol; night releases it into the normal hunting AI below.
+   monster.position.x=rakeSpawn.x;monster.position.z=rakeSpawn.z;
+   enemyState='dormant';goal=null;enemySpeed=0;
+   patrolTarget=null;chaseTarget=null;monster.chaseMemoryUntil=0;
+   monster.patrolGoal=null;monster.patrolTargetRef=null;
+   aiCheckAt=elapsed+11;
   }else{
   // Check player acquisition every frame so the 11-second survivor scan cannot
   // leave the Rake chasing a secondary target after the player enters range.
