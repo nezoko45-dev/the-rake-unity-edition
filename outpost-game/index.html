@@ -160,7 +160,38 @@ const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=r+o.r;if(dx*dx+dz*dz<min*min)return false}return true}
-function steer(actor,target,speed,dt,radius=.8){const dx=target.x-actor.pos.x,dz=target.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.65)return false;const desiredX=dx/d,desiredZ=dz/d;let best=null,bestScore=-Infinity;const prev=actor.heading||{x:desiredX,z:desiredZ};for(let i=0;i<24;i++){const a=i*Math.PI*2/24,vx=Math.sin(a),vz=Math.cos(a);let clear=0;for(const len of [1,2,3.5,5,7]){if(obstacleClear(actor.pos.x+vx*len,actor.pos.z+vz*len,radius))clear=len}if(clear===0)continue;const progress=vx*desiredX+vz*desiredZ,continuity=vx*prev.x+vz*prev.z;const score=progress*5+continuity*1.7+Math.min(clear,5)*.25;if(score>bestScore){bestScore=score;best={x:vx,z:vz}}}if(!best)return false;const h=actor.heading||(actor.heading={x:best.x,z:best.z}),blend=1-Math.exp(-dt*5);h.x+=(best.x-h.x)*blend;h.z+=(best.z-h.z)*blend;const l=Math.hypot(h.x,h.z)||1;h.x/=l;h.z/=l;const step=Math.min(speed*dt,d),nx=actor.pos.x+h.x*step,nz=actor.pos.z+h.z*step;if(!obstacleClear(nx,nz,radius)){actor.heading={x:desiredX,z:desiredZ};return false}actor.pos.x=nx;actor.pos.z=nz;actor.group?actor.group.position.set(nx,actor.group.position.y,nz):null;actor.group&&(actor.group.rotation.y=Math.atan2(h.x,h.z));return true}
+const survivorAvoidRaycaster=new THREE.Raycaster();
+function moveSurvivorWithRayAvoidance(actor,goal,dt,speed,radius=.65){
+ const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
+ actor.avoidRayAngle=(actor.avoidRayAngle||0)+frameDt*2.8;
+ const direction=new THREE.Vector3(Math.sin(actor.avoidRayAngle),0,Math.cos(actor.avoidRayAngle));
+ survivorAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),direction);
+ survivorAvoidRaycaster.far=5.8;
+ const hit=survivorAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
+ if(hit&&hit.object.userData.rakeObstacle){
+  if(!actor.obstacleMemory)actor.obstacleMemory=new Map();
+  actor.obstacleMemory.set(hit.object.userData.rakeObstacle,elapsed+12);
+ }
+ const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
+ const desiredX=dx/d,desiredZ=dz/d;let avoidX=0,avoidZ=0;
+ if(actor.obstacleMemory)for(const [obstacle,until] of actor.obstacleMemory){
+  if(until<=elapsed){actor.obstacleMemory.delete(obstacle);continue}
+  const ox=actor.pos.x-obstacle.x,oz=actor.pos.z-obstacle.z,range=Math.hypot(ox,oz);
+  const towardX=-ox/(range||1),towardZ=-oz/(range||1),ahead=towardX*desiredX+towardZ*desiredZ,limit=obstacle.r+3.2;
+  if(range<limit&&ahead>.2){const strength=(limit-range)/limit*ahead;avoidX+=ox/(range||1)*strength;avoidZ+=oz/(range||1)*strength}
+ }
+ const avoidLength=Math.hypot(avoidX,avoidZ);let vx=desiredX,vz=desiredZ;
+ if(avoidLength>.015){vx+=avoidX/avoidLength*1.35;vz+=avoidZ/avoidLength*1.35;const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length}
+ const step=Math.min(speed*frameDt,.18,d);let nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+ if(!obstacleClear(nx,nz,radius)&&avoidLength>.015){
+  const side=Math.sign(desiredX*avoidZ-desiredZ*avoidX)||1,angle=Math.atan2(vx,vz)+side*.72;
+  vx=Math.sin(angle);vz=Math.cos(angle);nx=actor.pos.x+vx*step;nz=actor.pos.z+vz*step;
+ }
+ if(!obstacleClear(nx,nz,radius))return false;
+ actor.pos.x=nx;actor.pos.z=nz;
+ if(actor.group){actor.group.position.set(nx,actor.group.position.y,nz);actor.group.rotation.y=Math.atan2(vx,vz)}
+ return true;
+}
 function damage(target,amount){if(!target.alive)return;target.hp-=amount;if(target.hp<=0){target.hp=0;target.alive=false;if(target.group)target.group.visible=false;if(target===player){notice('You were caught by the Rake.');player.hp=100;setTimeout(()=>{player.alive=true;controls.getObject().position.set(0,2,14);},3000)}}}
 let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
@@ -289,7 +320,7 @@ function updateRake(dt){
  else {rake.userData.raycastPatrol=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
-function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};steer(a,away,4.1,dt,.65);a.group.rotation.y=Math.atan2(a.pos.x-rake.position.x,a.pos.z-rake.position.z)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;steer(a,a.goal,2.2,dt,.65)}else steer(a,a.goal,2.2,dt,.65);const moving=a.heading?1:0;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
+function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithRayAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithRayAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
 function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;if(obstacleClear(nx,nz,.45)){p.x=nx;p.z=nz}}
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
