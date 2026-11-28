@@ -287,11 +287,14 @@ function bridgeClear(ax,az,bx,bz){
 }
 function triangleNavMove(actor,goal,dt,speed){
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z)||speed<=0)return false;
+ // Build the clipped navmesh lazily after chunks/obstacles have been created.
+ // Without this rebuild the portal graph is empty and every actor stays still.
+ if(rakeGlobalObstacleMap.dirty)rebuildRakeGlobalObstacleMap();
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
  let route=actor.funnelRoute;
  const goalMoved=!route||Math.hypot(goal.x-(actor.funnelGoalX??Infinity),goal.z-(actor.funnelGoalZ??Infinity))>2.0;
  const retryFailed=!route&&elapsed>=(actor.funnelRetryAt||0);
- if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>1.35){
+ if((!route&&retryFailed)||actor.funnelRevision!==rakeClippedNavRevision||goalMoved||elapsed-(actor.funnelAt||0)>2.5){
   route=rakeClippedPortalPath(actor.x,actor.z,goal.x,goal.z);
   actor.funnelRoute=route;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelRetryAt=route?0:elapsed+.6;actor.funnelGoalX=goal.x;actor.funnelGoalZ=goal.z;actor.funnelIndex=1;
  }
