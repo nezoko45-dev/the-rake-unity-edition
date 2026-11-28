@@ -20,14 +20,14 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const obstacles=[];const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let rakeNavNeedsBuild=true;let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
-function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);obs.push({x,z,r:.72});for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown)}}
+const obstacles=[],obstacleMeshes=[];const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let rakeNavNeedsBuild=true;let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
+function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52,record={x,z,r:.72,meshes:[]};const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);record.meshes.push(trunk);for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown);record.meshes.push(crown)}for(const mesh of record.meshes)mesh.userData.rakeObstacle=record;obs.push(record)}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunkMap.has(key))return;const items=[],obs=[];let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
 const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
 for(let i=0;i<24;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<9||Math.abs(z)<7)continue;pine(x,z,6+cr()*9,items,obs)}
-for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock);o.position.set(x,rr*.55,z);scene.add(o);items.push(o);obs.push({x,z,r:rr})}
-chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);rakeNavNeedsBuild=true}
-function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}chunkMap.delete(key);rakeNavNeedsBuild=true}}if(rakeNavNeedsBuild){buildRakeNavmesh();rakeNavNeedsBuild=false}}
+for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock),record={x,z,r:rr,meshes:[o]};o.position.set(x,rr*.55,z);o.userData.rakeObstacle=record;scene.add(o);items.push(o);obs.push(record)}
+chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));rakeNavNeedsBuild=true}
+function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);rakeNavNeedsBuild=true}}if(rakeNavNeedsBuild){buildRakeNavmesh();rakeNavNeedsBuild=false}}
 
 /* Polygon-clipped forest navmesh. Triangles share real edge portals;
    the Rake follows a funnel-smoothed corridor, never triangle centres. */
@@ -188,6 +188,35 @@ function chooseRakePatrolCell(actor){
  if(best){visited.set(best.key,elapsed);return best}
  return null;
 }
+const rakeAvoidRaycaster=new THREE.Raycaster();
+function moveRakeWithRayAvoidance(actor,goal,dt,speed){
+ const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
+ // Sweep one low horizontal ray continuously around the Rake. A detected
+ // obstacle stays on the avoidance list for twelve seconds.
+ actor.rayAngle=(actor.rayAngle||0)+frameDt*2.8;
+ const direction=new THREE.Vector3(Math.sin(actor.rayAngle),0,Math.cos(actor.rayAngle));
+ rakeAvoidRaycaster.set(new THREE.Vector3(actor.pos.x,.62,actor.pos.z),direction);
+ rakeAvoidRaycaster.far=5.8;
+ const hit=rakeAvoidRaycaster.intersectObjects(obstacleMeshes,false)[0];
+ if(hit&&hit.object.userData.rakeObstacle)hit.object.userData.rakeObstacle.rakeAvoidUntil=elapsed+12;
+ let dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
+ let vx=dx/d,vz=dz/d,avoidX=0,avoidZ=0;
+ for(const obstacle of obstacles){
+  if((obstacle.rakeAvoidUntil||0)<=elapsed)continue;
+  const ox=actor.pos.x-obstacle.x,oz=actor.pos.z-obstacle.z,range=Math.hypot(ox,oz),limit=obstacle.r+3.8;
+  if(range<limit&&range>.001){const strength=(limit-range)/limit;avoidX+=ox/range*strength;avoidZ+=oz/range*strength}
+ }
+ const avoidLength=Math.hypot(avoidX,avoidZ);
+ if(avoidLength>.001){vx+=avoidX/avoidLength*1.65;vz+=avoidZ/avoidLength*1.65;const l=Math.hypot(vx,vz)||1;vx/=l;vz/=l}
+ const step=Math.min(speed*frameDt,.18,d);
+ const choices=[[vx,vz],[Math.sin(Math.atan2(vx,vz)+.55),Math.cos(Math.atan2(vx,vz)+.55)],[Math.sin(Math.atan2(vx,vz)-.55),Math.cos(Math.atan2(vx,vz)-.55)],[Math.sin(Math.atan2(vx,vz)+1.05),Math.cos(Math.atan2(vx,vz)+1.05)],[Math.sin(Math.atan2(vx,vz)-1.05),Math.cos(Math.atan2(vx,vz)-1.05)]];
+ let best=null,bestScore=-Infinity;
+ for(const [cx,cz] of choices){const nx=actor.pos.x+cx*step,nz=actor.pos.z+cz*step;if(!obstacleClear(nx,nz,.92))continue;const score=cx*(dx/d)+cz*(dz/d);if(score>bestScore){bestScore=score;best={x:cx,z:cz,nx,nz}}}
+ if(!best)return false;
+ actor.pos.x=best.nx;actor.pos.z=best.nz;
+ if(actor.group){actor.group.position.set(best.nx,actor.group.position.y,best.nz);actor.group.rotation.y=Math.atan2(best.x,best.z)}
+ return true;
+}
 function updateRake(dt){
  if(!rake)return;
  rakeAttack=Math.max(0,rakeAttack-dt);
@@ -200,79 +229,53 @@ function updateRake(dt){
   if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';return;
  }
  const targets=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive)];
- // Sample actual target displacement each frame. Moving targets always outrank
- // stationary ones; distance is used only to choose within the same group.
  for(const candidate of targets){
   const last=candidate._rakeMotionSample;
   const moved=last?Math.hypot(candidate.pos.x-last.x,candidate.pos.z-last.z):0;
   candidate._rakeMoving=dt>0&&moved/dt>.25;
   candidate._rakeMotionSample={x:candidate.pos.x,z:candidate.pos.z};
  }
- const actor=rake.userData.portalActor||(rake.userData.portalActor={pos:rake.position,group:rake});actor.pos=rake.position;
+ const actor=rake.userData.raycastActor||(rake.userData.raycastActor={pos:rake.position,group:rake,rayAngle:0});actor.pos=rake.position;
  thinkTimer-=dt;rake.userData.senseTimer=Math.max(0,(rake.userData.senseTimer||0)-dt);
- // No perception-distance limit: consider every living target that has a
- // reachable projection on the currently streamed polygon navigation mesh.
  const currentValid=target&&target.alive&&targets.includes(target);
  let best=null,bestScore=Infinity;
  if((!currentValid&&rake.userData.senseTimer<=0)||(currentValid&&thinkTimer<=0)){
   rake.userData.senseTimer=.45;
   for(const candidate of targets){
    const range=dist(rake.position,candidate.pos);
-   const navPoint=rakeClosestNavPoint(candidate.pos.x,candidate.pos.z,12);if(!navPoint)continue;
-   const route=rakePortalPath(rake.position.x,rake.position.z,navPoint.x,navPoint.z);if(!route||route.length<2)continue;
-   const score=(candidate._rakeMoving?0:1000000)+range+dist(candidate.pos,navPoint)*2.2;
-   if(score<bestScore){bestScore=score;best={candidate,navPoint,route}}
+   const score=(candidate._rakeMoving?0:1000000)+range;
+   if(score<bestScore){bestScore=score;best=candidate}
   }
-  if(best){
-   target=best.candidate;rake.userData.huntGoal={x:best.navPoint.x,z:best.navPoint.z};rake.userData.patrolGoal=null;
-   actor.funnelRoute=best.route;actor.funnelGoalX=best.navPoint.x;actor.funnelGoalZ=best.navPoint.z;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelIndex=1;
-   thinkTimer=.7;rake.userData.noProgress=0;
-  }else if(!currentValid){
-   target=null;rake.userData.huntGoal=null;actor.funnelRoute=null;
-  }else thinkTimer=.35;
+  if(best){target=best;thinkTimer=.7;rake.userData.patrolGoal=null}
+  else if(!currentValid)target=null;
  }
  if(target&&target.alive&&targets.includes(target)){
-  const projected=rakeClosestNavPoint(target.pos.x,target.pos.z,12);
-  if(projected){
-   const goal=rake.userData.huntGoal;
-   if(!goal||Math.hypot(projected.x-goal.x,projected.z-goal.z)>.55){
-    rake.userData.huntGoal={x:projected.x,z:projected.z};actor.funnelRoute=null;actor.funnelAt=0;
-   }
-  }
-  const d=dist(rake.position,target.pos),goal=rake.userData.huntGoal||target.pos,goalDistance=dist(rake.position,goal);
+  const d=dist(rake.position,target.pos);
   if(d<=3.4){
    rake.rotation.y=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);
    if(rakeAttack<=0){playRake('attack',true);damage(target,target===player?28:24);rakeAttack=2.2}
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
-  }else if(goalDistance>.28){
-   const moved=moveRakeThroughPortals(actor,goal,dt,d<13?10:8.2);
-   if(moved){rake.userData.noProgress=0;playRake(d<=45?'run':'walk')}
-   else{
-    rake.userData.noProgress=(rake.userData.noProgress||0)+dt;actor.funnelRoute=null;actor.funnelAt=0;actor.funnelRetryAt=elapsed+.12;playRake(d<=45?'run':'walk');
-    if(rake.userData.noProgress>1.25){thinkTimer=0;rake.userData.noProgress=0}
-   }
+  }else{
+   if(moveRakeWithRayAvoidance(actor,target.pos,dt,d<13?10:8.2))playRake(d<=45?'run':'walk');
+   else playRake(d<=45?'run':'walk');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
-  }else{actor.funnelRoute=null;thinkTimer=0;playRake(d<=45?'run':'walk');if(aiLabel)aiLabel.textContent='RAKE AI · REACQUIRING TARGET'}
+  }
   const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
   const forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));setHuntMusic(d<60&&forward.dot(toTarget)>.65);
   return;
  }
- // No target in sensor range: patrol every loaded forest cell via the same portal mesh.
- target=null;rake.userData.huntGoal=null;setHuntMusic(false);
- let patrol=rake.userData.patrolGoal;
- if(!patrol||!actor.funnelRoute||dist(rake.position,patrol.point)<1.1||actor.funnelRevision!==rakeClippedNavRevision){
-  patrol=chooseRakePatrolCell(actor);rake.userData.patrolGoal=patrol;
-  if(patrol){actor.funnelRoute=patrol.route;actor.funnelGoalX=patrol.point.x;actor.funnelGoalZ=patrol.point.z;actor.funnelRevision=rakeClippedNavRevision;actor.funnelAt=elapsed;actor.funnelIndex=1}
+ target=null;setHuntMusic(false);
+ // No target: keep moving through the forest with a simple changing heading.
+ let patrol=rake.userData.raycastPatrol;
+ if(!patrol||patrol.until<=elapsed||Math.hypot(patrol.x-rake.position.x,patrol.z-rake.position.z)<2){
+  const a=Math.random()*Math.PI*2,r=12+Math.random()*16;
+  patrol=rake.userData.raycastPatrol={x:rake.position.x+Math.sin(a)*r,z:rake.position.z+Math.cos(a)*r,until:elapsed+4+Math.random()*3};
  }
- if(patrol){
-  const reached=dist(rake.position,patrol.point)<1.1;
-  if(!reached&&moveRakeThroughPortals(actor,patrol.point,dt,5.4)){playRake('walk');if(aiLabel)aiLabel.textContent='RAKE AI · PATROLLING CELL '+patrol.key}
-  else if(reached){actor.funnelRoute=null;rake.userData.patrolGoal=null;playRake('idle');if(aiLabel)aiLabel.textContent='RAKE AI · SCANNING CELL '+patrol.key}
-  else{actor.funnelRoute=null;rake.userData.patrolGoal=null;playRake('walk');if(aiLabel)aiLabel.textContent='RAKE AI · REPLANNING PATROL'}
- }else{playRake('idle');if(aiLabel)aiLabel.textContent='RAKE AI · WAITING FOR NAVMESH'}
+ if(moveRakeWithRayAvoidance(actor,patrol,dt,5.4))playRake('walk');
+ else {rake.userData.raycastPatrol=null;playRake('idle')}
+ if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
-
 function updateSurvivors(dt){for(const a of allies){if(!a.alive)continue;a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};steer(a,away,4.1,dt,.65);a.group.rotation.y=Math.atan2(a.pos.x-rake.position.x,a.pos.z-rake.position.z)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;steer(a,a.goal,2.2,dt,.65)}else steer(a,a.goal,2.2,dt,.65);const moving=a.heading?1:0;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
 function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;if(obstacleClear(nx,nz,.45)){p.x=nx;p.z=nz}}
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
