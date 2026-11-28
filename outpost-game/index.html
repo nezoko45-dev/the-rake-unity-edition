@@ -29,8 +29,9 @@ for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK
 chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));rakeNavNeedsBuild=true}
 function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);rakeNavNeedsBuild=true}}}
 
-/* Polygon-clipped forest navmesh. Triangles share real edge portals;
-   the Rake follows a funnel-smoothed corridor, never triangle centres. */
+/* Polygon-clipped forest navmesh. Obstacle footprints are removed from
+   the floor polygons; triangles share real edge portals and the Rake
+   follows a funnel-smoothed corridor, never triangle centres. */
 let rakeClippedNavRegions=[],rakeClippedNavTriangles=[],rakeClippedNavRevision=0,rakeClippedNavMesh=null,rakeNavVisible=false;
 function rakeBuildPortalGraph(regions){
  const triangles=[],edgeMap=new Map(),pointKey=p=>Math.round(p.x*1000)+','+Math.round(p.z*1000);
@@ -95,9 +96,18 @@ function buildRakeNavmesh(){
  const floorPolys=[...chunkMap.values()].map(ch=>{const x=ch.cx*CHUNK,z=ch.cz*CHUNK,h=CHUNK/2;return [[[x-h,z-h],[x+h,z-h],[x+h,z+h],[x-h,z+h],[x-h,z-h]]]});
  if(!floorPolys.length)return;
  const floorUnion=polygonClipping.union(...floorPolys);
- // The floor polygons themselves are the navmesh. Obstacles are NOT
- // subtracted from the mesh; the Rake handles them with its ray avoidance.
- const regions=floorUnion;
+ // Cut obstacle footprints out of the walkable floor. Each footprint is
+ // expanded by the Rake's body radius plus a small safety margin, so the
+ // funnel routes the Rake around trunks and rocks without raycasts.
+ const obstaclePolys=[];
+ for(const obstacle of obstacles){
+  const radius=Math.max(.1,obstacle.r||.7)+1.05;
+  const ring=[];
+  for(let i=0;i<12;i++){const a=i*Math.PI*2/12;ring.push([obstacle.x+Math.cos(a)*radius,obstacle.z+Math.sin(a)*radius])}
+  ring.push(ring[0].slice());
+  obstaclePolys.push([ring]);
+ }
+ const regions=obstaclePolys.length?polygonClipping.difference(floorUnion,...obstaclePolys):floorUnion;
  rakeClippedNavRegions=regions;rakeBuildPortalGraph(regions);
  if(rakeClippedNavMesh){scene.remove(rakeClippedNavMesh);rakeClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
  const positions=[],indices=[];
