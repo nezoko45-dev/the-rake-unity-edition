@@ -235,9 +235,9 @@ function updateRake(dt){
   let best=null,bestScore=Infinity;
   for(const candidate of targets){
    const range=dist(rake.position,candidate.pos);
-   // Always choose the nearest living target; movement state must not
-   // make the Rake ignore a closer player or survivor.
-   const score=range;
+   // Consider every living target. Moving targets get priority, while
+   // distance selects the best target within the same movement priority.
+   const score=range+(candidate._rakeMoving?0:1000000);
    if(score<bestScore){bestScore=score;best=candidate}
   }
   target=best;
