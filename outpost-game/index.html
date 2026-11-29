@@ -77,7 +77,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
    const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z,d=Math.hypot(ox,oz);
    if(d<.05||d>18+(o.r||.7))continue;
    const forward=(ox*targetX+oz*targetZ)/d;
-   if(forward<Math.cos(Math.PI/4))continue;
+   if(forward<Math.cos(Math.PI/6))continue; // 60-degree total FOV
    const lateral=Math.abs(ox*targetZ-oz*targetX);
    if(lateral>(o.r||.7)+.95)continue;
    const sideA={x:-oz/d,z:ox/d},sideB={x:oz/d,z:-ox/d};
