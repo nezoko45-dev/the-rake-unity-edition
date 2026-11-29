@@ -62,9 +62,14 @@ function scoreRakeDirection(actor,goal,dt,speed){
  const ud=actor.group.userData||(actor.group.userData={}),targetX=dx/distance,targetZ=dz/distance;
  let lock=ud.rakeFovSnapshot;
  const losBlocked=rakeLineBlocked(actor,goal);
- if(lock){
-  if(losBlocked)ud.rakeFovLosTimer=8;
-  else ud.rakeFovLosTimer=Math.max(0,(ud.rakeFovLosTimer||0)-frameDt);
+ if(lock&&!losBlocked){
+  // Clear target LOS immediately releases the steering snapshot and its timer.
+  ud.rakeFovSnapshot=null;
+  ud.rakeFovLockTime=0;
+  ud.rakeFovLosTimer=0;
+  lock=null;
+ }else if(lock){
+  ud.rakeFovLosTimer=8;
  }
  if(!lock){
   let tangentX=0,tangentZ=0,totalTime=0,seen=0;
