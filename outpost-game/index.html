@@ -129,8 +129,28 @@ function scoreRakeDirection(actor,goal,dt,speed){
  actor.group.rotation.y=actor.heading;
  let nx=actor.pos.x+Math.sin(actor.heading)*step,nz=actor.pos.z+Math.cos(actor.heading)*step;
  if(!obstacleClear(nx,nz,.92)){
-  nx=actor.pos.x+moveX*step;nz=actor.pos.z+moveZ*step;
-  if(!obstacleClear(nx,nz,.92))return false;
+  // The smoothed facing direction can lag behind the chosen steering
+  // vector. Try the steering vector first, then progressively shorter
+  // steps around the local obstacle before declaring the Rake stuck.
+  let moved=false;
+  for(const scale of [1,.72,.45,.25]){
+   const tx=actor.pos.x+moveX*step*scale,tz=actor.pos.z+moveZ*step*scale;
+   if(obstacleClear(tx,tz,.92)){nx=tx;nz=tz;moved=true;break}
+  }
+  if(!moved){
+   let bestStep=null,bestScore=-Infinity;
+   for(let i=0;i<24;i++){
+    const a=i*Math.PI*2/24,x=Math.sin(a),z=Math.cos(a);
+    for(const scale of [.7,.4,.22]){
+     const tx=actor.pos.x+x*step*scale,tz=actor.pos.z+z*step*scale;
+     if(!obstacleClear(tx,tz,.92))continue;
+     const score=(x*targetX+z*targetZ)*2+scale*.15;
+     if(score>bestScore){bestScore=score;bestStep={x,z,tx,tz}}
+    }
+   }
+   if(!bestStep)return false;
+   moveX=bestStep.x;moveZ=bestStep.z;nx=bestStep.tx;nz=bestStep.tz;
+  }
   actor.heading=Math.atan2(moveX,moveZ);actor.group.rotation.y=actor.heading;
  }
  actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
@@ -215,7 +235,9 @@ function updateRake(dt){
   let best=null,bestScore=Infinity;
   for(const candidate of targets){
    const range=dist(rake.position,candidate.pos);
-   const score=(candidate._rakeMoving?0:1000000)+range;
+   // Always choose the nearest living target; movement state must not
+   // make the Rake ignore a closer player or survivor.
+   const score=range;
    if(score<bestScore){bestScore=score;best=candidate}
   }
   target=best;
