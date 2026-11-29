@@ -140,9 +140,10 @@ function scoreRakeDirection(actor,goal,dt,speed){
   }
   if(best){moveX=best.x;moveZ=best.z}
   else{
-   // No forward FOV lane is clear: enter a bound-aware reverse escape.
+   // No forward FOV lane is clear: schedule bound-aware reverse escape
+   // for the next update. Never recurse into this steering function.
    ud.rakeBackingOut=true;ud.rakeStuckTime=2;
-   return scoreRakeDirection(actor,goal,frameDt,speed);
+   return false;
   }
  }
  const desired=Math.atan2(moveX,moveZ);
