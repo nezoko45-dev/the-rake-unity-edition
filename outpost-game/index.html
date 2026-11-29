@@ -62,14 +62,10 @@ function scoreRakeDirection(actor,goal,dt,speed){
  const ud=actor.group.userData||(actor.group.userData={}),targetX=dx/distance,targetZ=dz/distance;
  let lock=ud.rakeFovSnapshot;
  const losBlocked=rakeLineBlocked(actor,goal);
- if(lock&&!losBlocked){
-  // Clear target LOS immediately releases the steering snapshot and its timer.
-  ud.rakeFovSnapshot=null;
-  ud.rakeFovLockTime=0;
+ if(lock){
+  // LOS changes do not cancel an avoidance snapshot; its object-based timer
+  // must finish naturally before normal target steering resumes.
   ud.rakeFovLosTimer=0;
-  lock=null;
- }else if(lock){
-  ud.rakeFovLosTimer=8;
  }
  if(!lock){
   let tangentX=0,tangentZ=0,totalTime=0,seen=0;
@@ -157,7 +153,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
   moveX=lock?lock.x:targetX;moveZ=lock?lock.z:targetZ;
   if(lock){
    ud.rakeFovLockTime=Math.max(0,(ud.rakeFovLockTime||0)-frameDt);
-   if(ud.rakeFovLockTime<=0&&!losBlocked){ud.rakeFovSnapshot=null;lock=null;moveX=targetX;moveZ=targetZ}
+   if(ud.rakeFovLockTime<=0){ud.rakeFovSnapshot=null;lock=null;moveX=targetX;moveZ=targetZ}
   }
   const clearAt=(x,z,m=1)=>obstacleClear(actor.pos.x+x*step*m,actor.pos.z+z*step*m,.68);
   // Keep a chosen avoidance direction briefly so tiny collision changes cannot
