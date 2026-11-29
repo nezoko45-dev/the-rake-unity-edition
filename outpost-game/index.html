@@ -56,6 +56,21 @@ function scoreRakeDirection(actor,goal,dt,speed){
  const targetX=dx/distance,targetZ=dz/distance;
  const range=18,halfFov=Math.PI/6,radius=.68;
  const previous=ud.rakeSteerDirection;
+ const overlapPenalty=(x,z)=>{
+  let penalty=0;
+  for(const o of obstacles){
+   const reach=radius+(o.r||.7),d=Math.hypot(x-o.x,z-o.z);
+   if(d<reach)penalty+=(reach-d)*(reach-d);
+  }
+  return penalty;
+ };
+ const last=ud.rakeProgressPosition;
+ if(last){
+  const progress=Math.hypot(actor.pos.x-last.x,actor.pos.z-last.z);
+  ud.rakeStuckTime=progress<.025?(ud.rakeStuckTime||0)+frameDt:0;
+ }else ud.rakeStuckTime=0;
+ ud.rakeProgressPosition={x:actor.pos.x,z:actor.pos.z};
+ if((ud.rakeStuckTime||0)>=2)ud.rakeBackingOut=true;
  // Only obstacles inside the forward 60-degree FOV and 18-unit range
  // participate in this steering decision.
  let hasRelevantObstacle=false;
@@ -68,6 +83,41 @@ function scoreRakeDirection(actor,goal,dt,speed){
   if(lateral<=(o.r||.7)+radius+.35){hasRelevantObstacle=true;break}
  }
  let moveX=targetX,moveZ=targetZ;
+ // If embedded in an obstacle bound, or stalled for two seconds, back out
+ // along the direction that most reduces total bounding-box penetration.
+ if(ud.rakeBackingOut){
+  const currentPenalty=overlapPenalty(actor.pos.x,actor.pos.z);
+  if(currentPenalty<=.0005){
+   ud.rakeBackingOut=false;ud.rakeStuckTime=0;
+  }else{
+   let escape=null,escapeScore=-Infinity;
+   const backX=previous?-previous.x:-Math.sin(actor.heading||0);
+   const backZ=previous?-previous.z:-Math.cos(actor.heading||0);
+   const probe=Math.max(.65,speed*frameDt*2.5);
+   for(let deg=0;deg<360;deg+=10){
+    const a=deg*Math.PI/180,x=Math.sin(a),z=Math.cos(a);
+    const penalty=overlapPenalty(actor.pos.x+x*probe,actor.pos.z+z*probe);
+    const reduction=currentPenalty-penalty;
+    if(reduction<=.0001)continue;
+    const reverseBias=x*backX+z*backZ;
+    const score=reduction*5+reverseBias*.35-penalty*.2;
+    if(score>escapeScore){escapeScore=score;escape={x,z}}
+   }
+   if(!escape)return false;
+   moveX=escape.x;moveZ=escape.z;
+   const desired=Math.atan2(moveX,moveZ),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+   const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
+   actor.heading=current+THREE.MathUtils.clamp(delta,-1.8*frameDt,1.8*frameDt);
+   actor.group.rotation.y=actor.heading;
+   const step=speed*frameDt*.8,nx=actor.pos.x+Math.sin(actor.heading)*step,nz=actor.pos.z+Math.cos(actor.heading)*step;
+   if(overlapPenalty(nx,nz)>=currentPenalty-.00005)return false;
+   actor.pos.x=nx;actor.pos.z=nz;
+   ud.rakeSteerDirection={x:moveX,z:moveZ};
+   actor.group.position.set(nx,actor.group.position.y,nz);
+   actor.steerX=moveX;actor.steerZ=moveZ;
+   return true;
+  }
+ }
  if(hasRelevantObstacle){
   let best=null,bestScore=-Infinity;
   // Probe candidate headings only inside the Rake's forward FOV.
@@ -90,8 +140,9 @@ function scoreRakeDirection(actor,goal,dt,speed){
   }
   if(best){moveX=best.x;moveZ=best.z}
   else{
-   // If every in-FOV path is blocked, stop rather than forcing a collision.
-   return false;
+   // No forward FOV lane is clear: enter a bound-aware reverse escape.
+   ud.rakeBackingOut=true;ud.rakeStuckTime=2;
+   return scoreRakeDirection(actor,goal,frameDt,speed);
   }
  }
  const desired=Math.atan2(moveX,moveZ);
