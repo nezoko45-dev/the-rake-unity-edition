@@ -63,8 +63,8 @@ function scoreRakeDirection(actor,goal,dt,speed){
  let lock=ud.rakeFovSnapshot;
  const losBlocked=rakeLineBlocked(actor,goal);
  if(lock){
-  if(!losBlocked){ud.rakeFovSnapshot=null;ud.rakeFovLockTime=0;lock=null}
-  else ud.rakeFovLosTimer=8;
+  if(losBlocked)ud.rakeFovLosTimer=8;
+  else ud.rakeFovLosTimer=Math.max(0,(ud.rakeFovLosTimer||0)-frameDt);
  }
  if(!lock){
   let tangentX=0,tangentZ=0,totalTime=0,seen=0;
@@ -94,7 +94,6 @@ function scoreRakeDirection(actor,goal,dt,speed){
  let moveX=lock?lock.x:targetX,moveZ=lock?lock.z:targetZ;
  if(lock){
   ud.rakeFovLockTime=Math.max(0,(ud.rakeFovLockTime||0)-frameDt);
-  ud.rakeFovLosTimer=Math.max(0,(ud.rakeFovLosTimer||0)-frameDt);
   if(ud.rakeFovLockTime<=0&&!losBlocked){ud.rakeFovSnapshot=null;lock=null;moveX=targetX;moveZ=targetZ}
  }
  const step=speed*frameDt,clearAt=(x,z,m=1)=>obstacleClear(actor.pos.x+x*step*m,actor.pos.z+z*step*m,.92);
