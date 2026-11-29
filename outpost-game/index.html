@@ -160,7 +160,16 @@ function scoreRakeDirection(actor,goal,dt,speed){
    if(ud.rakeFovLockTime<=0&&!losBlocked){ud.rakeFovSnapshot=null;lock=null;moveX=targetX;moveZ=targetZ}
   }
   const clearAt=(x,z,m=1)=>obstacleClear(actor.pos.x+x*step*m,actor.pos.z+z*step*m,.68);
-  if(!clearAt(moveX,moveZ,1)||!clearAt(moveX,moveZ,2)){
+  // Keep a chosen avoidance direction briefly so tiny collision changes cannot
+  // make the rake alternate between left and right every frame.
+  let avoid=ud.rakeFovAvoidSnapshot;
+  if(avoid&&!clearAt(avoid.x,avoid.z,1)){
+   ud.rakeFovAvoidSnapshot=null;ud.rakeFovAvoidTime=0;avoid=null;
+  }
+  if(avoid&&(ud.rakeFovAvoidTime||0)>0){
+   moveX=avoid.x;moveZ=avoid.z;
+   ud.rakeFovAvoidTime=Math.max(0,ud.rakeFovAvoidTime-frameDt);
+  }else if(!clearAt(moveX,moveZ,1)||!clearAt(moveX,moveZ,2)){
    let best=null,bestScore=-Infinity;
    const preferred=Math.atan2(moveX,moveZ);
    for(let i=0;i<48;i++){
@@ -171,18 +180,27 @@ function scoreRakeDirection(actor,goal,dt,speed){
       (x*Math.sin(preferred)+z*Math.cos(preferred))*.75+open*.8+farther*.5;
     if(score>bestScore){bestScore=score;best={x,z}}
    }
-   if(best){moveX=best.x;moveZ=best.z}
+   if(best){
+    moveX=best.x;moveZ=best.z;
+    ud.rakeFovAvoidSnapshot={x:moveX,z:moveZ};
+    ud.rakeFovAvoidTime=.9;
+   }
   }
   const desired=Math.atan2(moveX,moveZ),delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
-  actor.heading=current+THREE.MathUtils.clamp(delta,-2.6*frameDt,2.6*frameDt);
+  actor.heading=current+THREE.MathUtils.clamp(delta,-1.35*frameDt,1.35*frameDt);
   actor.group.rotation.y=actor.heading;
   nx=actor.pos.x+Math.sin(actor.heading)*step;
   nz=actor.pos.z+Math.cos(actor.heading)*step;
   if(obstacleClear(nx,nz,.68))moved=true;
  }
  if(!moved)return false;
- actor.heading=Math.atan2(moveX,moveZ);
- actor.group.rotation.y=actor.heading;
+ // Never snap the body to the raw steering vector: retain the turn-limited
+ // heading computed above (also during the reverse maneuver).
+ if(ud.rakeFovBacking){
+  const desired=Math.atan2(moveX,moveZ),delta=Math.atan2(Math.sin(desired-actor.heading),Math.cos(desired-actor.heading));
+  actor.heading+=THREE.MathUtils.clamp(delta,-1.35*frameDt,1.35*frameDt);
+  actor.group.rotation.y=actor.heading;
+ }
  actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
  actor.steerX=moveX;actor.steerZ=moveZ;return true;
 }
