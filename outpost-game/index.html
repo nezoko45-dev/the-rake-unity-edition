@@ -101,21 +101,32 @@ function scoreRakeDirection(actor,goal,dt,speed){
   ud.rakeFovLockTime=Math.max(0,(ud.rakeFovLockTime||0)-frameDt);
   if(ud.rakeFovLockTime<=0&&!losBlocked){ud.rakeFovSnapshot=null;lock=null;moveX=targetX;moveZ=targetZ}
  }
- const step=speed*frameDt,clearAt=(x,z,m=1)=>obstacleClear(actor.pos.x+x*step*m,actor.pos.z+z*step*m,.92);
+ // Use a tighter Rake footprint and score a broad fan of directions.
+ // This avoids deadlocks when one tangent points into another nearby obstacle.
+ const step=speed*frameDt,clearAt=(x,z,m=1)=>obstacleClear(actor.pos.x+x*step*m,actor.pos.z+z*step*m,.68);
  if(!clearAt(moveX,moveZ,1)||!clearAt(moveX,moveZ,2)){
   let best=null,bestScore=-Infinity;
-  for(const angle of [-1.15,-.72,-.36,.36,.72,1.15,Math.PI]){
-   const c=Math.cos(angle),sn=Math.sin(angle),x=moveX*c-moveZ*sn,z=moveX*sn+moveZ*c;
-   if(clearAt(x,z,1)&&clearAt(x,z,1.8)){const score=x*targetX+z*targetZ;if(score>bestScore){bestScore=score;best={x,z}}}
+  const preferred=Math.atan2(moveX,moveZ),previous=Number.isFinite(actor.heading)?actor.heading:preferred;
+  for(let i=0;i<48;i++){
+   const angle=i*Math.PI*2/48,x=Math.sin(angle),z=Math.cos(angle);
+   if(!clearAt(x,z,.65))continue;
+   const open=clearAt(x,z,1.5)?1:0,farther=clearAt(x,z,2.4)?1:0;
+   const goalAlign=x*targetX+z*targetZ;
+   const steerAlign=x*Math.sin(preferred)+z*Math.cos(preferred);
+   const headingAlign=x*Math.sin(previous)+z*Math.cos(previous);
+   const score=goalAlign*2.2+steerAlign*.75+headingAlign*.35+open*.8+farther*.5;
+   if(score>bestScore){bestScore=score;best={x,z}}
   }
   if(best){moveX=best.x;moveZ=best.z}
   else{
-   let ex=0,ez=0;
-   for(const o of obstacles){
-    const ox=actor.pos.x-o.x,oz=actor.pos.z-o.z,d=Math.hypot(ox,oz)||.001,reach=(o.r||.7)+1.8;
-    if(d<reach){const w=(reach-d)/reach;ex+=ox/d*w;ez+=oz/d*w}
+   let escape=null;
+   for(let i=0;i<32&&!escape;i++){
+    const a=i*Math.PI*2/32,x=Math.sin(a),z=Math.cos(a);
+    for(const scale of [.45,.25,.12]){
+     if(obstacleClear(actor.pos.x+x*step*scale,actor.pos.z+z*step*scale,.5)){escape={x,z};break}
+    }
    }
-   const el=Math.hypot(ex,ez);if(el>.001){moveX=ex/el;moveZ=ez/el}
+   if(escape){moveX=escape.x;moveZ=escape.z}
   }
  }
  const last=ud.rakeFovProgressPos;
@@ -128,14 +139,14 @@ function scoreRakeDirection(actor,goal,dt,speed){
  actor.heading=current+THREE.MathUtils.clamp(delta,-2.6*frameDt,2.6*frameDt);
  actor.group.rotation.y=actor.heading;
  let nx=actor.pos.x+Math.sin(actor.heading)*step,nz=actor.pos.z+Math.cos(actor.heading)*step;
- if(!obstacleClear(nx,nz,.92)){
+ if(!obstacleClear(nx,nz,.68)){
   // The smoothed facing direction can lag behind the chosen steering
   // vector. Try the steering vector first, then progressively shorter
   // steps around the local obstacle before declaring the Rake stuck.
   let moved=false;
   for(const scale of [1,.72,.45,.25]){
    const tx=actor.pos.x+moveX*step*scale,tz=actor.pos.z+moveZ*step*scale;
-   if(obstacleClear(tx,tz,.92)){nx=tx;nz=tz;moved=true;break}
+   if(obstacleClear(tx,tz,.68)){nx=tx;nz=tz;moved=true;break}
   }
   if(!moved){
    let bestStep=null,bestScore=-Infinity;
@@ -143,7 +154,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
     const a=i*Math.PI*2/24,x=Math.sin(a),z=Math.cos(a);
     for(const scale of [.7,.4,.22]){
      const tx=actor.pos.x+x*step*scale,tz=actor.pos.z+z*step*scale;
-     if(!obstacleClear(tx,tz,.92))continue;
+     if(!obstacleClear(tx,tz,.68))continue;
      const score=(x*targetX+z*targetZ)*2+scale*.15;
      if(score>bestScore){bestScore=score;bestStep={x,z,tx,tz}}
     }
