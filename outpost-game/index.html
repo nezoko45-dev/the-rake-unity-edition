@@ -140,10 +140,44 @@ function scoreRakeDirection(actor,goal,dt,speed){
   }
   if(best){moveX=best.x;moveZ=best.z}
   else{
-   // No forward FOV lane is clear: schedule bound-aware reverse escape
-   // for the next update. Never recurse into this steering function.
-   ud.rakeBackingOut=true;ud.rakeStuckTime=2;
-   return false;
+   // If the forward 60-degree FOV is completely blocked, search all
+   // directions for a continuous clear route around the obstacle.
+   let route=null,routeScore=-Infinity;
+   const probeDistance=Math.min(range,Math.max(2.2,Math.min(distance,range)));
+   for(let deg=0;deg<360;deg+=5){
+    const a=deg*Math.PI/180,x=Math.sin(a),z=Math.cos(a);
+    const firstStep=Math.max(.12,speed*frameDt);
+    if(!obstacleClear(actor.pos.x+x*firstStep,actor.pos.z+z*firstStep,radius))continue;
+    let clearDistance=0;
+    for(let travel=.55;travel<=probeDistance+.001;travel+=.55){
+     if(!obstacleClear(actor.pos.x+x*travel,actor.pos.z+z*travel,radius))break;
+     clearDistance=travel;
+    }
+    if(clearDistance<firstStep)continue;
+    const alignment=x*targetX+z*targetZ;
+    const continuity=previous?(x*previous.x+z*previous.z):alignment;
+    const openness=clearDistance/probeDistance;
+    const score=alignment*2.1+continuity*.8+openness*1.5;
+    if(score>routeScore){routeScore=score;route={x,z}}
+   }
+   if(!route)return false;
+   // Glide along the selected clear route immediately; rotate the model
+   // smoothly toward it without letting its old heading push into the wall.
+   moveX=route.x;moveZ=route.z;
+   const nx=actor.pos.x+moveX*speed*frameDt;
+   const nz=actor.pos.z+moveZ*speed*frameDt;
+   if(!obstacleClear(nx,nz,radius))return false;
+   actor.pos.x=nx;actor.pos.z=nz;
+   const desired=Math.atan2(moveX,moveZ);
+   const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+   const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
+   actor.heading=current+THREE.MathUtils.clamp(delta,-1.8*frameDt,1.8*frameDt);
+   actor.group.rotation.y=actor.heading;
+   ud.rakeSteerDirection={x:moveX,z:moveZ};
+   ud.rakeBackingOut=false;ud.rakeStuckTime=0;
+   actor.group.position.set(nx,actor.group.position.y,nz);
+   actor.steerX=moveX;actor.steerZ=moveZ;
+   return true;
   }
  }
  const desired=Math.atan2(moveX,moveZ);
