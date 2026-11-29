@@ -243,17 +243,26 @@ function updateRake(dt){
  rake.userData.targetSwitchTimer=Math.max(0,(rake.userData.targetSwitchTimer??0)-dt);
  const currentValid=target&&target.alive&&targets.includes(target);
  if(!currentValid||rake.userData.targetSwitchTimer<=0){
+  const previousTarget=target;
   let best=null,bestScore=Infinity;
   for(const candidate of targets){
    const range=dist(rake.position,candidate.pos);
-   // Consider every living target. Moving targets get priority, while
-   // distance selects the best target within the same movement priority.
-   const score=range+(candidate._rakeMoving?0:1000000);
+   // Moving targets are favored, but stationary targets remain reachable.
+   // Give the player a modest tie-break so wandering survivors do not
+   // permanently distract the Rake from a nearby player.
+   const score=range+(candidate._rakeMoving?0:18)-(candidate===player?12:0);
    if(score<bestScore){bestScore=score;best=candidate}
   }
   target=best;
   rake.userData.targetSwitchTimer=11;
   if(best)rake.userData.patrolGoal=null;
+  if(previousTarget!==best){
+   // Steering snapshots belong to the previous target.
+   rake.userData.rakeFovSnapshot=null;
+   rake.userData.rakeFovLockTime=0;
+   rake.userData.rakeFovLosTimer=0;
+   rake.userData.rakeFovStuckTime=0;
+  }
  }
  if(target&&target.alive&&targets.includes(target)){
   const d=dist(rake.position,target.pos);
