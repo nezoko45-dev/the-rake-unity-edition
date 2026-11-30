@@ -54,7 +54,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
  if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
  const targetX=dx/distance,targetZ=dz/distance;
- const range=18,halfFov=Math.PI/6,radius=.68;
+ const lookAhead=18,radius=.68;
  const previous=ud.rakeSteerDirection;
  const overlapPenalty=(x,z)=>{
   let penalty=0;
@@ -71,16 +71,17 @@ function scoreRakeDirection(actor,goal,dt,speed){
  }else ud.rakeStuckTime=0;
  ud.rakeProgressPosition={x:actor.pos.x,z:actor.pos.z};
  if((ud.rakeStuckTime||0)>=2)ud.rakeBackingOut=true;
- // Only obstacles inside the forward 60-degree FOV and 18-unit range
- // participate in this steering decision.
+ // Map-driven obstacle detection: query every mapped object against the
+ // corridor from the Rake to its goal. No facing direction or FOV is used.
+ // Objects beside/behind the Rake are considered whenever they intersect
+ // the planned travel corridor or its look-ahead clearance.
  let hasRelevantObstacle=false;
  for(const o of obstacles){
-  const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z,d=Math.hypot(ox,oz);
-  if(d<.05||d>range+rakeCutoutRadius(o,0))continue;
-  const forward=(ox*targetX+oz*targetZ)/d;
-  if(forward<Math.cos(halfFov))continue;
+  const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z;
+  const along=ox*targetX+oz*targetZ;
+  if(along<-.25||along>Math.min(lookAhead,distance)+rakeCutoutRadius(o,0))continue;
   const lateral=Math.abs(ox*targetZ-oz*targetX);
-  if(lateral<=rakeCutoutRadius(o,radius)+.35){hasRelevantObstacle=true;break}
+  if(lateral<=rakeCutoutRadius(o,radius)+.45){hasRelevantObstacle=true;break}
  }
  let moveX=targetX,moveZ=targetZ;
  // If embedded in an obstacle bound, or stalled for two seconds, back out
@@ -145,7 +146,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
  }
  if(hasRelevantObstacle){
   let best=null,bestScore=-Infinity;
-  const probeDistance=Math.min(range,Math.max(2.2,Math.min(distance,range)));
+  const probeDistance=Math.max(2.2,Math.min(distance,lookAhead));
   const firstStep=Math.max(.12,speed*frameDt);
   // Full 360-degree directional steering: forward, sideways, and reverse
   // candidates are all evaluated, not just small sidesteps in front.
