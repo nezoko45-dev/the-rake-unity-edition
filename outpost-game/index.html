@@ -46,11 +46,11 @@ function rakeLineBlocked(actor,goal){
  }
  return false;
 }
-const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:10,beamWidth:18,candidateLimit:96,detourMargin:14,cornerSamples:12,cornerPadding:.28,replanSeconds:.55,targetReplanDistance:1.1};
-function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius){
+const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:7,beamWidth:8,candidateLimit:48,detourMargin:10,cornerSamples:8,cornerPadding:.28,replanSeconds:.9,targetReplanDistance:1.6};
+function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius,obstacleList=obstacles){
  const dx=bx-ax,dz=bz-az,lenSq=dx*dx+dz*dz;
  if(lenSq<1e-10)return true;
- for(const o of obstacles){
+ for(const o of obstacleList){
   const reach=rakeCutoutRadius(o,radius),sx=ax-o.x,sz=az-o.z,ex=bx-o.x,ez=bz-o.z;
   const startDist=Math.hypot(sx,sz),endDist=Math.hypot(ex,ez);
   if(startDist<reach){
@@ -69,47 +69,47 @@ function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius){
  return groundPointWalkable(bx,bz);
 }
 function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
- if(rakeSegmentClear(sx,sz,gx,gz))return [{x:gx,z:gz}];
- const dx=gx-sx,dz=gz-sz,baseLen=Math.hypot(dx,dz)||1,ux=dx/baseLen,uz=dz/baseLen;
- const cfg=RAKE_ROUTE_CONFIG,candidates=[{x:gx,z:gz,goal:true}],seen=new Set();
+ const dx=gx-sx,dz=gz-sz,baseLen=Math.hypot(dx,dz)||1;
+ const cfg=RAKE_ROUTE_CONFIG;
+ // Restrict all route checks to obstacles near the start-to-goal corridor.
+ const corridor=Math.min(30,baseLen*.38+cfg.detourMargin);
+ const minX=Math.min(sx,gx)-corridor,maxX=Math.max(sx,gx)+corridor;
+ const minZ=Math.min(sz,gz)-corridor,maxZ=Math.max(sz,gz)+corridor;
+ const local=obstacles.filter(o=>o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ);
+ const clear=(x,z,r)=>{for(const o of local){const ox=x-o.x,oz=z-o.z,reach=rakeCutoutRadius(o,r);if(ox*ox+oz*oz<reach*reach)return false}return groundPointWalkable(x,z)};
+ const segment=(ax,az,bx,bz)=>rakeSegmentClear(ax,az,bx,bz,rakeNavMesh.agentRadius,local);
+ if(segment(sx,sz,gx,gz))return [{x:gx,z:gz}];
+ const candidates=[{x:gx,z:gz}],seen=new Set();
  const nearSegment=(x,z,margin)=>{const t=THREE.MathUtils.clamp(((x-sx)*dx+(z-sz)*dz)/(baseLen*baseLen),0,1);return Math.hypot(x-(sx+dx*t),z-(sz+dz*t))<=margin};
- const relevant=obstacles.filter(o=>nearSegment(o.x,o.z,Math.min(42,baseLen*.55+cfg.detourMargin))).sort((a,b)=>nearSegment(a.x,a.z,baseLen*.3)-nearSegment(b.x,b.z,baseLen*.3));
+ const relevant=local.filter(o=>nearSegment(o.x,o.z,corridor)).sort((a,b)=>Math.hypot(a.x-sx,a.z-sz)-Math.hypot(b.x-sx,b.z-sz));
  for(const o of relevant){
   const radius=rakeCutoutRadius(o,rakeNavMesh.agentRadius)+cfg.cornerPadding;
   for(let k=0;k<cfg.cornerSamples;k++){
-   const a=k*Math.PI*2/cfg.cornerSamples;
-   const x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
-   if(!groundPointWalkable(x,z)||!obstacleClear(x,z,rakeNavMesh.agentRadius))continue;
-   const key=Math.round(x*10)+","+Math.round(z*10);
+   const a=k*Math.PI*2/cfg.cornerSamples,x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
+   if(!clear(x,z,rakeNavMesh.agentRadius))continue;
+   const key=Math.round(x*4)+","+Math.round(z*4);
    if(seen.has(key))continue;seen.add(key);candidates.push({x,z});
    if(candidates.length>=cfg.candidateLimit)break;
   }
   if(candidates.length>=cfg.candidateLimit)break;
  }
- const goalIndex=0,waypoints=candidates.slice(1);candidates.splice(1,candidates.length-1,...waypoints);
- let beam=[{x:sx,z:sz,path:[],visited:new Set(),cost:0,score:baseLen}];
- let bestComplete=null;
+ let beam=[{x:sx,z:sz,path:[],visited:new Set(),cost:0,score:baseLen}],bestComplete=null;
  for(let depth=0;depth<cfg.maxDepth&&beam.length;depth++){
   const expanded=[];
-  for(const state of beam){
-   for(let i=0;i<candidates.length;i++){
-    if(state.visited.has(i))continue;
-    const node=candidates[i];
-    if(!rakeSegmentClear(state.x,state.z,node.x,node.z))continue;
-    const leg=Math.hypot(node.x-state.x,node.z-state.z);
-    const remaining=Math.hypot(gx-node.x,gz-node.z);
-    const path=[...state.path,i],visited=new Set(state.visited);visited.add(i);
-    const turn=state.path.length?(()=>{const prev=candidates[state.path[state.path.length-1]],a=Math.atan2(state.x-prev.x,state.z-prev.z),b=Math.atan2(node.x-state.x,node.z-state.z);return Math.abs(Math.atan2(Math.sin(b-a),Math.cos(b-a)))*.24})():0;
-    const cost=state.cost+leg+turn,score=cost+remaining*1.08;
-    if(i===goalIndex){if(!bestComplete||cost<bestComplete.cost)bestComplete={path,cost};continue}
-    expanded.push({x:node.x,z:node.z,path,visited,cost,score});
-   }
+  for(const state of beam)for(let i=0;i<candidates.length;i++){
+   if(state.visited.has(i))continue;
+   const node=candidates[i];
+   if(!segment(state.x,state.z,node.x,node.z))continue;
+   const leg=Math.hypot(node.x-state.x,node.z-state.z),remaining=Math.hypot(gx-node.x,gz-node.z);
+   const path=[...state.path,i],visited=new Set(state.visited);visited.add(i);
+   const turn=state.path.length?(()=>{const prev=candidates[state.path[state.path.length-1]],a=Math.atan2(state.x-prev.x,state.z-prev.z),b=Math.atan2(node.x-state.x,node.z-state.z);return Math.abs(Math.atan2(Math.sin(b-a),Math.cos(b-a)))*.24})():0;
+   const cost=state.cost+leg+turn,score=cost+remaining*1.08;
+   if(i===0){if(!bestComplete||cost<bestComplete.cost)bestComplete={path,cost};continue}
+   expanded.push({x:node.x,z:node.z,path,visited,cost,score});
   }
-  expanded.sort((a,b)=>a.score-b.score);
-  beam=expanded.slice(0,cfg.beamWidth);
+  expanded.sort((a,b)=>a.score-b.score);beam=expanded.slice(0,cfg.beamWidth);
  }
- if(!bestComplete)return null;
- return bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z}));
+ return bestComplete?bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z})):null;
 }
 function scoreRakeDirection(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));
