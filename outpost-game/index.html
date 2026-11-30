@@ -26,22 +26,27 @@ const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obsta
  // The canopy is made from short tapered beam-leaves, instanced as one mesh per tree.
  const beamGeometry=new THREE.CylinderGeometry(.045,.105,1,5);
  const beamMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.94});
- const foliage=new THREE.InstancedMesh(beamGeometry,beamMaterial,24);
+ const foliage=new THREE.InstancedMesh(beamGeometry,beamMaterial,112);
  foliage.instanceMatrix.setUsage(THREE.StaticDrawUsage);
  const dummy=new THREE.Object3D(),up=new THREE.Vector3(0,1,0),direction=new THREE.Vector3();
- const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d);
+ const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d),greenC=new THREE.Color(0x203923);
  let index=0;
- for(let level=0;level<3;level++){
-  const y=trunkH+treeH*(.10+level*.19),radial=treeH*(.10+level*.035);
-  for(let j=0;j<8;j++){
-   const angle=(j/8)*Math.PI*2+level*.31,len=treeH*(.22+(j%3)*.035);
+ // Seven overlapping canopy tiers, each with sixteen radial beam-leaves.
+ // Small angle and height offsets break the ring pattern and fill the canopy.
+ for(let level=0;level<7;level++){
+  const t=level/6;
+  const y=trunkH+treeH*(.045+t*.48);
+  const radial=treeH*(.035+Math.sin(t*Math.PI)*.105);
+  for(let j=0;j<16;j++){
+   const angle=(j/16)*Math.PI*2+level*.235+(j%3)*.035;
+   const len=treeH*(.13+(j%5)*.018+(level%2)*.012);
    const dx=Math.cos(angle),dz=Math.sin(angle);
-   direction.set(dx*.94,-.34,dz*.94).normalize();
-   dummy.position.set(x+dx*radial,y,z+dz*radial);
+   direction.set(dx*(.72+(j%3)*.09),-.42+(j%4)*.045,dz*(.72+(j%3)*.09)).normalize();
+   dummy.position.set(x+dx*radial,y+Math.sin(angle*2+level)*treeH*.018,z+dz*radial);
    dummy.quaternion.setFromUnitVectors(up,direction);
-   dummy.scale.set(1,len,1);dummy.updateMatrix();
+   dummy.scale.set(.82+(j%4)*.12,len,.82+(j%4)*.12);dummy.updateMatrix();
    foliage.setMatrixAt(index,dummy.matrix);
-   foliage.setColorAt(index,(j+level)%3===0?greenB:greenA);
+   foliage.setColorAt(index,(j+level)%5===0?greenB:((j+level)%7===0?greenC:greenA));
    index++;
   }
  }
