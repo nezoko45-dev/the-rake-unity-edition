@@ -158,8 +158,8 @@ function updateRake(dt){
  const aiLabel=document.getElementById('rakeAI');
  if(!nightPhase){
   target=null;setHuntMusic(false);rake.userData.patrolGoal=null;
-  const dx=RAKE_SPAWN.x-rake.position.x,dz=RAKE_SPAWN.z-rake.position.z,d=Math.hypot(dx,dz);
-  if(d>1){const n=Math.hypot(dx,dz)||1;const heading=turnRakeToward({group:rake,heading:rake.userData.motionHeading},dx/n,dz/n,dt,2.15);rake.userData.motionHeading=Math.atan2(heading.x,heading.z);const step=Math.min(7*dt,d);rake.position.x+=heading.x*step;rake.position.z+=heading.z*step;playRake('retreat')}
+  const actor=rake.userData.motionActor||(rake.userData.motionActor={pos:rake.position,group:rake});actor.pos=rake.position;
+  if(Math.hypot(RAKE_SPAWN.x-rake.position.x,RAKE_SPAWN.z-rake.position.z)>1){if(scoreRakeDirection(actor,RAKE_SPAWN,dt,7))playRake('retreat');else playRake('idle')}
   else playRake('idle');
   if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';return;
  }
