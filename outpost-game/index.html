@@ -46,7 +46,7 @@ function rakeLineBlocked(actor,goal){
  }
  return false;
 }
-const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:7,beamWidth:8,candidateLimit:48,detourMargin:10,cornerSamples:8,cornerPadding:.28,replanSeconds:.9,targetReplanDistance:1.6};
+const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:9,beamWidth:12,candidateLimit:64,detourMargin:14,cornerSamples:16,cornerPadding:.48,replanSeconds:.45,targetReplanDistance:.85};
 let rakeBeamGizmosVisible=false;
 const rakeBeamGizmoGroup=new THREE.Group();rakeBeamGizmoGroup.name='Rake Multi-step Beam Search Gizmos';scene.add(rakeBeamGizmoGroup);
 const rakeBeamBranchMaterial=new THREE.LineBasicMaterial({color:0x35bfff,transparent:true,opacity:.42,depthTest:false});
@@ -100,7 +100,7 @@ function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius,obstacleLis
  }
  return groundPointWalkable(bx,bz);
 }
-function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
+function rakePlanVisibleBeamRoute(sx,sz,gx,gz,agentRadius=rakeNavMesh.agentRadius,showGizmos=false){
  const dx=gx-sx,dz=gz-sz,baseLen=Math.hypot(dx,dz)||1;
  const cfg=RAKE_ROUTE_CONFIG;
  // Restrict all route checks to obstacles near the start-to-goal corridor.
@@ -109,16 +109,16 @@ function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
  const minZ=Math.min(sz,gz)-corridor,maxZ=Math.max(sz,gz)+corridor;
  const local=obstacles.filter(o=>o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ);
  const clear=(x,z,r)=>{for(const o of local){const ox=x-o.x,oz=z-o.z,reach=rakeCutoutRadius(o,r);if(ox*ox+oz*oz<reach*reach)return false}return groundPointWalkable(x,z)};
- const segment=(ax,az,bx,bz)=>rakeSegmentClear(ax,az,bx,bz,rakeNavMesh.agentRadius,local);
- if(segment(sx,sz,gx,gz)){const directRoute=[{x:gx,z:gz}];rakeUpdateBeamGizmos([],[],directRoute);return directRoute;}
+ const segment=(ax,az,bx,bz)=>rakeSegmentClear(ax,az,bx,bz,agentRadius,local);
+ if(segment(sx,sz,gx,gz)){const directRoute=[{x:gx,z:gz}];if(showGizmos)rakeUpdateBeamGizmos([],[],directRoute);return directRoute;}
  const candidates=[{x:gx,z:gz}],seen=new Set(),debugEdges=[];
  const nearSegment=(x,z,margin)=>{const t=THREE.MathUtils.clamp(((x-sx)*dx+(z-sz)*dz)/(baseLen*baseLen),0,1);return Math.hypot(x-(sx+dx*t),z-(sz+dz*t))<=margin};
  const relevant=local.filter(o=>nearSegment(o.x,o.z,corridor)).sort((a,b)=>Math.hypot(a.x-sx,a.z-sz)-Math.hypot(b.x-sx,b.z-sz));
  for(const o of relevant){
-  const radius=rakeCutoutRadius(o,rakeNavMesh.agentRadius)+cfg.cornerPadding;
+  const radius=rakeCutoutRadius(o,agentRadius)+cfg.cornerPadding;
   for(let k=0;k<cfg.cornerSamples;k++){
    const a=k*Math.PI*2/cfg.cornerSamples,x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
-   if(!clear(x,z,rakeNavMesh.agentRadius))continue;
+   if(!clear(x,z,agentRadius))continue;
    const key=Math.round(x*4)+","+Math.round(z*4);
    if(seen.has(key))continue;seen.add(key);candidates.push({x,z});
    if(candidates.length>=cfg.candidateLimit)break;
@@ -141,9 +141,9 @@ function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
   }
   expanded.sort((a,b)=>a.score-b.score);beam=expanded.slice(0,cfg.beamWidth);
  }
- const chosen=bestComplete?bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z})):null;rakeUpdateBeamGizmos(debugEdges,candidates,chosen);return chosen;
+ const chosen=bestComplete?bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z})):null;if(showGizmos)rakeUpdateBeamGizmos(debugEdges,candidates,chosen);return chosen;
 }
-function scoreRakeDirection(actor,goal,dt,speed){
+function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRadius,showGizmos=true){
  const frameDt=Math.max(0,Math.min(dt,.05));
  if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,distance=Math.hypot(dx,dz);
@@ -153,9 +153,9 @@ function scoreRakeDirection(actor,goal,dt,speed){
  const targetShift=ud.rakeBeamTarget?Math.hypot(goal.x-ud.rakeBeamTarget.x,goal.z-ud.rakeBeamTarget.z):Infinity;
  ud.rakeBeamReplan=(ud.rakeBeamReplan||0)-frameDt;
  const next=route&&route[0];
- const nextBlocked=next&&!rakeSegmentClear(actor.pos.x,actor.pos.z,next.x,next.z);
+ const nextBlocked=next&&!rakeSegmentClear(actor.pos.x,actor.pos.z,next.x,next.z,agentRadius);
  if(!route||!route.length||nextBlocked||targetShift>RAKE_ROUTE_CONFIG.targetReplanDistance||ud.rakeBeamReplan<=0){
-  route=rakePlanVisibleBeamRoute(actor.pos.x,actor.pos.z,goal.x,goal.z);
+  route=rakePlanVisibleBeamRoute(actor.pos.x,actor.pos.z,goal.x,goal.z,agentRadius,showGizmos);
   ud.rakeBeamRoute=route||[];
   ud.rakeBeamTarget={x:goal.x,z:goal.z};
   ud.rakeBeamReplan=RAKE_ROUTE_CONFIG.replanSeconds;
@@ -170,7 +170,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
    const angle=deg*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
    const probe=Math.max(.9,Math.min(3.2,distance));
    const nx=actor.pos.x+vx*probe,nz=actor.pos.z+vz*probe;
-   if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz))continue;
+   if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius))continue;
    const alignment=vx*dx/distance+vz*dz/distance;
    const continuity=prev?vx*prev.x+vz*prev.z:alignment;
    const score=alignment*1.5+continuity*.25;
@@ -178,7 +178,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
   }
   if(!best){ud.rakeNavigationMode="beam-recovery-blocked";return false}
   const step=Math.min(speed*frameDt,distance),nx=actor.pos.x+best.x*step,nz=actor.pos.z+best.z*step;
-  if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz)){ud.rakeNavigationMode="beam-recovery-blocked";return false}
+  if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius)){ud.rakeNavigationMode="beam-recovery-blocked";return false}
   const desired=Math.atan2(best.x,best.z),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
   const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
   actor.heading=current+THREE.MathUtils.clamp(delta,-2.35*frameDt,2.35*frameDt);
@@ -187,12 +187,12 @@ function scoreRakeDirection(actor,goal,dt,speed){
   return true;
  }
  while(route.length&&Math.hypot(route[0].x-actor.pos.x,route[0].z-actor.pos.z)<.85)route.shift();
- if(rakeBeamGizmosVisible)rakeUpdateChosenBeamGizmo(route);
+ if(showGizmos&&rakeBeamGizmosVisible)rakeUpdateChosenBeamGizmo(route);
  if(!route.length){ud.rakeNavigationMode="beam-arrived";return false}
  const waypoint=route[0],wx=waypoint.x-actor.pos.x,wz=waypoint.z-actor.pos.z,wd=Math.hypot(wx,wz)||1;
  const vx=wx/wd,vz=wz/wd,step=Math.min(speed*frameDt,wd);
  const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
- if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz)){
+ if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius)){
   ud.rakeBeamRoute=null;ud.rakeBeamReplan=0;ud.rakeNavigationMode="beam-route-invalidated";return false;
  }
  const desired=Math.atan2(vx,vz),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
@@ -223,14 +223,8 @@ document.getElementById('start').onclick=()=>{document.getElementById('overlay')
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed,radius=.65){
- const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
- const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
- const vx=dx/d,vz=dz/d;
- const step=Math.min(speed*frameDt,d),nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
- if(!obstacleClear(nx,nz,radius))return false;
- actor.pos.x=nx;actor.pos.z=nz;
- if(actor.group){actor.group.position.set(nx,actor.group.position.y,nz);actor.group.rotation.y=Math.atan2(vx,vz)}
- return true;
+ // Survivors use the same multi-step visible-corner beam planner as the Rake.
+ return scoreRakeDirection(actor,goal,dt,speed,radius,false);
 }
 function damage(target,amount){if(!target.alive)return;target.hp-=amount;if(target.hp<=0){target.hp=0;target.alive=false;if(target.group)target.group.visible=false;if(target===player){notice('You were caught by the Rake.');player.hp=100;setTimeout(()=>{player.alive=true;controls.getObject().position.set(0,2,14);},3000)}else{target.respawnAt=elapsed+5;notice('A survivor was caught. They will respawn in 5 seconds.')}}}
 let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
@@ -330,7 +324,10 @@ function updateRake(dt){
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
 function updateSurvivors(dt){for(const a of allies){if(!a.alive){if(elapsed>=a.respawnAt){a.pos.set(a.spawnX,0,a.spawnZ);a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.phase=rand()*6.28;notice('Survivor '+(a.id+1)+' has respawned.')}continue}a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithObstacleAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
-function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;if(obstacleClear(nx,nz,.45)){p.x=nx;p.z=nz}}
+function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;
+ // Resolve axes separately so diagonal movement can slide around cutout corners.
+ if(obstacleClear(nx,p.z,.45))p.x=nx;
+ if(obstacleClear(p.x,nz,.45))p.z=nz;}
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
