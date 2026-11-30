@@ -19,14 +19,13 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const rakeCutoutMap={version:2,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'grid',cellSize:1,agentRadius:.68,obstaclePadding:.12,blockedCounts:new Map(),staticCells:[]};function navCellKey(ix,iz){return ix+','+iz}function addNavObstacle(o,owner){const cs=rakeNavMesh.cellSize,r=(o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.agentRadius+cs*.72,r2=r*r,keys=owner?(owner.navCells||(owner.navCells=[])):rakeNavMesh.staticCells;for(let ix=Math.floor((o.x-r)/cs);ix<=Math.floor((o.x+r)/cs);ix++)for(let iz=Math.floor((o.z-r)/cs);iz<=Math.floor((o.z+r)/cs);iz++){const x=(ix+.5)*cs-o.x,z=(iz+.5)*cs-o.z;if(x*x+z*z>r2)continue;const key=navCellKey(ix,iz);rakeNavMesh.blockedCounts.set(key,(rakeNavMesh.blockedCounts.get(key)||0)+1);keys.push(key)}}function removeNavCells(keys){for(const key of keys||[]){const count=rakeNavMesh.blockedCounts.get(key)||0;if(count<=1)rakeNavMesh.blockedCounts.delete(key);else rakeNavMesh.blockedCounts.set(key,count-1)}}function navCellBlocked(x,z){const cs=rakeNavMesh.cellSize;return (rakeNavMesh.blockedCounts.get(navCellKey(Math.floor(x/cs),Math.floor(z/cs)))||0)>0}function navClearDistance(x,z,dx,dz,maxDistance){const stride=rakeNavMesh.cellSize*.38;for(let d=stride;d<=maxDistance+.001;d+=stride)if(navCellBlocked(x+dx*d,z+dz*d))return d-stride;return maxDistance}fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===2&&data.navmesh&&data.navmesh.type==='grid'){const n=data.navmesh;if(Number.isFinite(n.cellSize)&&n.cellSize>0)rakeNavMesh.cellSize=n.cellSize;if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;for(const o of n.obstacles||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r)){const record={...o,source:'json'};obstacles.push(record);addNavObstacle(record,null)}}}).catch(e=>console.warn('Rake JSON navmesh unavailable; using generated navmesh defaults',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}
-function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52,record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.72,clearance:0,meshes:[]};const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);record.meshes.push(trunk);for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown);record.meshes.push(crown)}for(const mesh of record.meshes)mesh.userData.rakeObstacle=record;obs.push(record)}
+const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,bounds:null};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52,record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.72,clearance:0,meshes:[]};const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);record.meshes.push(trunk);for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown);record.meshes.push(crown)}for(const mesh of record.meshes)mesh.userData.rakeObstacle=record;obs.push(record)}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunkMap.has(key))return;const items=[],obs=[];let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
 const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
 for(let i=0;i<24;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<9||Math.abs(z)<7)continue;pine(x,z,6+cr()*9,items,obs)}
 for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock),record={id:'rock:'+x.toFixed(2)+':'+z.toFixed(2),type:'rock',shape:'circle',x,z,r:rr,clearance:0,meshes:[o]};o.position.set(x,rr*.55,z);o.userData.rakeObstacle=record;scene.add(o);items.push(o);obs.push(record)}
-const chunk={items,obs,cx,cz,navCells:[]};chunkMap.set(key,chunk);obstacles.push(...obs);for(const o of obs){obstacleMeshes.push(...(o.meshes||[]));addNavObstacle(o,chunk)}}
-function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}removeNavCells(c.navCells||[]);chunkMap.delete(key);}}}
+chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);for(const o of obs)obstacleMeshes.push(...(o.meshes||[]))}
+function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
 /* Scored steering with obstacle cutouts.
    Each tree/rock contributes an expanded circular forbidden footprint.
@@ -49,29 +48,23 @@ function rakeLineBlocked(actor,goal){
 }
 function scoreRakeDirection(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));
- if(!frameDt||!goal)return false;
+ if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,distance=Math.hypot(dx,dz);
  if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
  const targetX=dx/distance,targetZ=dz/distance;
- const radius=rakeNavMesh.agentRadius,step=Math.min(speed*frameDt,distance);
- const probeDistance=Math.max(step,Math.min(18,distance));
- const previous=ud.rakeSteerDirection;
- const last=ud.rakeProgressPosition;
- if(last){
-  const progress=Math.hypot(actor.pos.x-last.x,actor.pos.z-last.z);
-  ud.rakeStuckTime=progress<.025?(ud.rakeStuckTime||0)+frameDt:0;
- }else ud.rakeStuckTime=0;
+ const step=Math.min(speed*frameDt,distance),probeDistance=Math.max(step,Math.min(18,distance));
+ const previous=ud.rakeSteerDirection,last=ud.rakeProgressPosition;
+ if(last){const progress=Math.hypot(actor.pos.x-last.x,actor.pos.z-last.z);ud.rakeStuckTime=progress<.025?(ud.rakeStuckTime||0)+frameDt:0}else ud.rakeStuckTime=0;
  ud.rakeProgressPosition={x:actor.pos.x,z:actor.pos.z};
- const directClear=navClearDistance(actor.pos.x,actor.pos.z,targetX,targetZ,probeDistance);
  let moveX=targetX,moveZ=targetZ;
+ const directClear=navClearDistance(actor.pos.x,actor.pos.z,targetX,targetZ,probeDistance);
  if(directClear<probeDistance-.05){
   let best=null,bestScore=-Infinity;
   const backX=previous?-previous.x:-targetX,backZ=previous?-previous.z:-targetZ;
-  // The JSON grid is the Rake's walkability source. Search all 360 degrees;
-  // triangles and rendered meshes never participate in movement decisions.
+  // Continuous ground-surface queries: no grid cells, triangles, or geometry-based navigation.
   for(let deg=0;deg<360;deg+=5){
-   const a=deg*Math.PI/180,x=Math.sin(a),z=Math.cos(a);
+   const angle=deg*Math.PI/180,x=Math.sin(angle),z=Math.cos(angle);
    const clear=navClearDistance(actor.pos.x,actor.pos.z,x,z,probeDistance);
    if(clear<Math.min(step*.7,probeDistance*.12))continue;
    const alignment=x*targetX+z*targetZ;
@@ -84,11 +77,8 @@ function scoreRakeDirection(actor,goal,dt,speed){
   moveX=best.x;moveZ=best.z;
  }
  const nx=actor.pos.x+moveX*step,nz=actor.pos.z+moveZ*step;
- if(navCellBlocked(nx,nz))return false;
- // Move continuously along the selected map corridor; heading is visual
- // smoothing only and never overrides the JSON-selected travel direction.
- const desired=Math.atan2(moveX,moveZ);
- const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+ if(!groundPointWalkable(nx,nz)||!obstacleClear(nx,nz,rakeNavMesh.agentRadius))return false;
+ const desired=Math.atan2(moveX,moveZ),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
  actor.heading=current+THREE.MathUtils.clamp(delta,-2.15*frameDt,2.15*frameDt);
  actor.group.rotation.y=actor.heading;
