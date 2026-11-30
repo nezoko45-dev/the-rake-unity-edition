@@ -47,6 +47,38 @@ function rakeLineBlocked(actor,goal){
  return false;
 }
 const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:7,beamWidth:8,candidateLimit:48,detourMargin:10,cornerSamples:8,cornerPadding:.28,replanSeconds:.9,targetReplanDistance:1.6};
+let rakeBeamGizmosVisible=false;
+const rakeBeamGizmoGroup=new THREE.Group();rakeBeamGizmoGroup.name='Rake Multi-step Beam Search Gizmos';scene.add(rakeBeamGizmoGroup);
+const rakeBeamBranchMaterial=new THREE.LineBasicMaterial({color:0x35bfff,transparent:true,opacity:.42,depthTest:false});
+const rakeBeamCandidateMaterial=new THREE.PointsMaterial({color:0x8be9ff,size:.19,sizeAttenuation:true,transparent:true,opacity:.85,depthTest:false});
+const rakeBeamChosenMaterial=new THREE.LineBasicMaterial({color:0xffa51f,transparent:true,opacity:1,depthTest:false});
+let rakeBeamBranchLines=null,rakeBeamCandidatePoints=null,rakeBeamChosenLine=null;
+function rakeSetGizmoGeometry(object,geometry){if(object){rakeBeamGizmoGroup.remove(object);object.geometry.dispose()}if(!geometry)return null;const next=geometry;return next}
+function rakeUpdateBeamGizmos(edges,candidates,route){
+ if(!rakeBeamGizmosVisible)return;
+ if(rakeBeamBranchLines){rakeBeamGizmoGroup.remove(rakeBeamBranchLines);rakeBeamBranchLines.geometry.dispose()}
+ if(rakeBeamCandidatePoints){rakeBeamGizmoGroup.remove(rakeBeamCandidatePoints);rakeBeamCandidatePoints.geometry.dispose()}
+ const branchPositions=[];for(const e of edges)branchPositions.push(e[0],.22,e[1],e[2],.22,e[3]);
+ const branchGeometry=new THREE.BufferGeometry();branchGeometry.setAttribute('position',new THREE.Float32BufferAttribute(branchPositions,3));
+ rakeBeamBranchLines=new THREE.LineSegments(branchGeometry,rakeBeamBranchMaterial);rakeBeamBranchLines.renderOrder=1000;rakeBeamGizmoGroup.add(rakeBeamBranchLines);
+ const pointPositions=[];for(const p of candidates)pointPositions.push(p.x,.25,p.z);
+ const pointGeometry=new THREE.BufferGeometry();pointGeometry.setAttribute('position',new THREE.Float32BufferAttribute(pointPositions,3));
+ rakeBeamCandidatePoints=new THREE.Points(pointGeometry,rakeBeamCandidateMaterial);rakeBeamCandidatePoints.renderOrder=1001;rakeBeamGizmoGroup.add(rakeBeamCandidatePoints);
+ rakeUpdateChosenBeamGizmo(route);
+}
+function rakeUpdateChosenBeamGizmo(route){
+ if(!rakeBeamGizmosVisible)return;
+ if(rakeBeamChosenLine){rakeBeamGizmoGroup.remove(rakeBeamChosenLine);rakeBeamChosenLine.geometry.dispose();rakeBeamChosenLine=null}
+ if(!route?.length||!rake)return;
+ const points=[new THREE.Vector3(rake.position.x,.31,rake.position.z),...route.map(p=>new THREE.Vector3(p.x,.31,p.z))];
+ const geometry=new THREE.BufferGeometry().setFromPoints(points);
+ rakeBeamChosenLine=new THREE.Line(geometry,rakeBeamChosenMaterial);rakeBeamChosenLine.renderOrder=1002;rakeBeamGizmoGroup.add(rakeBeamChosenLine);
+}
+function rakeToggleBeamGizmos(){
+ rakeBeamGizmosVisible=!rakeBeamGizmosVisible;rakeBeamGizmoGroup.visible=rakeBeamGizmosVisible;
+ if(rakeBeamGizmosVisible&&rake){const ud=rake.userData||{};rakeUpdateChosenBeamGizmo(ud.rakeBeamRoute)}
+}
+
 function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius,obstacleList=obstacles){
  const dx=bx-ax,dz=bz-az,lenSq=dx*dx+dz*dz;
  if(lenSq<1e-10)return true;
@@ -78,8 +110,8 @@ function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
  const local=obstacles.filter(o=>o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ);
  const clear=(x,z,r)=>{for(const o of local){const ox=x-o.x,oz=z-o.z,reach=rakeCutoutRadius(o,r);if(ox*ox+oz*oz<reach*reach)return false}return groundPointWalkable(x,z)};
  const segment=(ax,az,bx,bz)=>rakeSegmentClear(ax,az,bx,bz,rakeNavMesh.agentRadius,local);
- if(segment(sx,sz,gx,gz))return [{x:gx,z:gz}];
- const candidates=[{x:gx,z:gz}],seen=new Set();
+ if(segment(sx,sz,gx,gz)){const directRoute=[{x:gx,z:gz}];rakeUpdateBeamGizmos([],[],directRoute);return directRoute;}
+ const candidates=[{x:gx,z:gz}],seen=new Set(),debugEdges=[];
  const nearSegment=(x,z,margin)=>{const t=THREE.MathUtils.clamp(((x-sx)*dx+(z-sz)*dz)/(baseLen*baseLen),0,1);return Math.hypot(x-(sx+dx*t),z-(sz+dz*t))<=margin};
  const relevant=local.filter(o=>nearSegment(o.x,o.z,corridor)).sort((a,b)=>Math.hypot(a.x-sx,a.z-sz)-Math.hypot(b.x-sx,b.z-sz));
  for(const o of relevant){
@@ -99,7 +131,7 @@ function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
   for(const state of beam)for(let i=0;i<candidates.length;i++){
    if(state.visited.has(i))continue;
    const node=candidates[i];
-   if(!segment(state.x,state.z,node.x,node.z))continue;
+   if(!segment(state.x,state.z,node.x,node.z))continue;if(rakeBeamGizmosVisible)debugEdges.push([state.x,state.z,node.x,node.z]);
    const leg=Math.hypot(node.x-state.x,node.z-state.z),remaining=Math.hypot(gx-node.x,gz-node.z);
    const path=[...state.path,i],visited=new Set(state.visited);visited.add(i);
    const turn=state.path.length?(()=>{const prev=candidates[state.path[state.path.length-1]],a=Math.atan2(state.x-prev.x,state.z-prev.z),b=Math.atan2(node.x-state.x,node.z-state.z);return Math.abs(Math.atan2(Math.sin(b-a),Math.cos(b-a)))*.24})():0;
@@ -109,7 +141,7 @@ function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
   }
   expanded.sort((a,b)=>a.score-b.score);beam=expanded.slice(0,cfg.beamWidth);
  }
- return bestComplete?bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z})):null;
+ const chosen=bestComplete?bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z})):null;rakeUpdateBeamGizmos(debugEdges,candidates,chosen);return chosen;
 }
 function scoreRakeDirection(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));
@@ -155,6 +187,7 @@ function scoreRakeDirection(actor,goal,dt,speed){
   return true;
  }
  while(route.length&&Math.hypot(route[0].x-actor.pos.x,route[0].z-actor.pos.z)<.85)route.shift();
+ if(rakeBeamGizmosVisible)rakeUpdateChosenBeamGizmo(route);
  if(!route.length){ud.rakeNavigationMode="beam-arrived";return false}
  const waypoint=route[0],wx=waypoint.x-actor.pos.x,wz=waypoint.z-actor.pos.z,wd=Math.hypot(wx,wz)||1;
  const vx=wx/wd,vz=wz/wd,step=Math.min(speed*frameDt,wd);
@@ -185,7 +218,7 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat){rakeToggleBeamGizmos();notice(rakeBeamGizmosVisible?'BEAM SEARCH GIZMOS · ON':'BEAM SEARCH GIZMOS · OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
