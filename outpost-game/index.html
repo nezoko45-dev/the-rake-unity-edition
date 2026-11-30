@@ -49,13 +49,24 @@ function rakeLineBlocked(actor,goal){
 const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:10,beamWidth:18,candidateLimit:96,detourMargin:14,cornerSamples:12,cornerPadding:.28,replanSeconds:.55,targetReplanDistance:1.1};
 function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius){
  const dx=bx-ax,dz=bz-az,lenSq=dx*dx+dz*dz;
+ if(lenSq<1e-10)return true;
  for(const o of obstacles){
-  const t=lenSq>1e-8?THREE.MathUtils.clamp(((o.x-ax)*dx+(o.z-az)*dz)/lenSq,0,1):0;
-  const px=ax+dx*t,pz=az+dz*t,reach=rakeCutoutRadius(o,radius);
-  const ox=o.x-px,oz=o.z-pz;
-  if(ox*ox+oz*oz<reach*reach)return false;
+  const reach=rakeCutoutRadius(o,radius),sx=ax-o.x,sz=az-o.z,ex=bx-o.x,ez=bz-o.z;
+  const startDist=Math.hypot(sx,sz),endDist=Math.hypot(ex,ez);
+  if(startDist<reach){
+   // If an agent begins inside an expanded cutout, permit only a step that
+   // moves radially outward. This prevents a near-contact deadlock.
+   const outward=sx*dx+sz*dz;
+   if(outward<=0||endDist<=startDist+.002)return false;
+   const t=THREE.MathUtils.clamp(-(sx*dx+sz*dz)/lenSq,0,1);
+   if(t>.001)return false;
+   continue;
+  }
+  const t=THREE.MathUtils.clamp(-(sx*dx+sz*dz)/lenSq,0,1);
+  const px=sx+dx*t,pz=sz+dz*t;
+  if(px*px+pz*pz<reach*reach)return false;
  }
- return groundPointWalkable(bx,bz)&&obstacleClear(bx,bz,radius);
+ return groundPointWalkable(bx,bz);
 }
 function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
  if(rakeSegmentClear(sx,sz,gx,gz))return [{x:gx,z:gz}];
@@ -118,7 +129,31 @@ function scoreRakeDirection(actor,goal,dt,speed){
   ud.rakeBeamReplan=RAKE_ROUTE_CONFIG.replanSeconds;
  }
  route=ud.rakeBeamRoute;
- if(!route||!route.length){ud.rakeNavigationMode="beam-no-route";return false}
+ if(!route||!route.length){
+  // Emergency local escape if a crowded cluster defeats the current beam.
+  // This is a recovery step only; normal movement remains multi-step planning.
+  let best=null,bestScore=-Infinity;
+  const prev=ud.rakeBeamRecoveryDirection;
+  for(let deg=0;deg<360;deg+=5){
+   const angle=deg*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
+   const probe=Math.max(.9,Math.min(3.2,distance));
+   const nx=actor.pos.x+vx*probe,nz=actor.pos.z+vz*probe;
+   if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz))continue;
+   const alignment=vx*dx/distance+vz*dz/distance;
+   const continuity=prev?vx*prev.x+vz*prev.z:alignment;
+   const score=alignment*1.5+continuity*.25;
+   if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
+  }
+  if(!best){ud.rakeNavigationMode="beam-recovery-blocked";return false}
+  const step=Math.min(speed*frameDt,distance),nx=actor.pos.x+best.x*step,nz=actor.pos.z+best.z*step;
+  if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz)){ud.rakeNavigationMode="beam-recovery-blocked";return false}
+  const desired=Math.atan2(best.x,best.z),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
+  actor.heading=current+THREE.MathUtils.clamp(delta,-2.35*frameDt,2.35*frameDt);
+  actor.group.rotation.y=actor.heading;actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
+  ud.rakeBeamRecoveryDirection=best;ud.rakeNavigationMode="beam-local-recovery";ud.rakeBeamReplan=0;
+  return true;
+ }
  while(route.length&&Math.hypot(route[0].x-actor.pos.x,route[0].z-actor.pos.z)<.85)route.shift();
  if(!route.length){ud.rakeNavigationMode="beam-arrived";return false}
  const waypoint=route[0],wx=waypoint.x-actor.pos.x,wz=waypoint.z-actor.pos.z,wd=Math.hypot(wx,wz)||1;
