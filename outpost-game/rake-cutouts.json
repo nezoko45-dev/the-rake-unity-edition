@@ -1,11 +1,13 @@
 {
-  "version": 2,
+  "version": 3,
   "navmesh": {
-    "type": "grid",
-    "cellSize": 1,
+    "type": "ground",
+    "surface": "continuous",
+    "walkable": true,
     "agentRadius": 0.68,
     "obstaclePadding": 0.12,
+    "bounds": null,
     "generatedFrom": "procedural-world-map-data",
-    "obstacles": []
+    "cutouts": []
   }
 }
