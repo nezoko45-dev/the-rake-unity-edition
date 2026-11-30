@@ -8,6 +8,18 @@
     "obstaclePadding": 0.12,
     "bounds": null,
     "generatedFrom": "procedural-world-map-data",
-    "cutouts": []
+    "cutouts": [],
+    "routePlanning": {
+      "enabled": true,
+      "method": "multi-step-visible-corner-beam-search",
+      "maxDepth": 10,
+      "beamWidth": 18,
+      "candidateLimit": 96,
+      "detourMargin": 14,
+      "cornerSamples": 12,
+      "cornerPadding": 0.28,
+      "replanSeconds": 0.55,
+      "targetReplanDistance": 1.1
+    }
   }
 }
