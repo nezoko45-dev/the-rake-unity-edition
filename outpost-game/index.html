@@ -19,14 +19,14 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const rakeCutoutMap={version:1,agentClearance:.12,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===1){rakeCutoutMap.agentClearance=Number.isFinite(data.agentClearance)?data.agentClearance:.12;for(const o of data.obstacles||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake cutout JSON unavailable; using generated world map',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeCutoutMap.agentClearance)+agentRadius}
+const rakeCutoutMap={version:2,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'grid',cellSize:1,agentRadius:.68,obstaclePadding:.12,blockedCounts:new Map(),staticCells:[]};function navCellKey(ix,iz){return ix+','+iz}function addNavObstacle(o,owner){const cs=rakeNavMesh.cellSize,r=(o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.agentRadius+cs*.72,r2=r*r,keys=owner?(owner.navCells||(owner.navCells=[])):rakeNavMesh.staticCells;for(let ix=Math.floor((o.x-r)/cs);ix<=Math.floor((o.x+r)/cs);ix++)for(let iz=Math.floor((o.z-r)/cs);iz<=Math.floor((o.z+r)/cs);iz++){const x=(ix+.5)*cs-o.x,z=(iz+.5)*cs-o.z;if(x*x+z*z>r2)continue;const key=navCellKey(ix,iz);rakeNavMesh.blockedCounts.set(key,(rakeNavMesh.blockedCounts.get(key)||0)+1);keys.push(key)}}function removeNavCells(keys){for(const key of keys||[]){const count=rakeNavMesh.blockedCounts.get(key)||0;if(count<=1)rakeNavMesh.blockedCounts.delete(key);else rakeNavMesh.blockedCounts.set(key,count-1)}}function navCellBlocked(x,z){const cs=rakeNavMesh.cellSize;return (rakeNavMesh.blockedCounts.get(navCellKey(Math.floor(x/cs),Math.floor(z/cs)))||0)>0}function navClearDistance(x,z,dx,dz,maxDistance){const stride=rakeNavMesh.cellSize*.38;for(let d=stride;d<=maxDistance+.001;d+=stride)if(navCellBlocked(x+dx*d,z+dz*d))return d-stride;return maxDistance}fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===2&&data.navmesh&&data.navmesh.type==='grid'){const n=data.navmesh;if(Number.isFinite(n.cellSize)&&n.cellSize>0)rakeNavMesh.cellSize=n.cellSize;if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;for(const o of n.obstacles||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r)){const record={...o,source:'json'};obstacles.push(record);addNavObstacle(record,null)}}}).catch(e=>console.warn('Rake JSON navmesh unavailable; using generated navmesh defaults',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}
 function pine(x,z,h,items,obs){const treeH=h*1.65,trunkH=treeH*.52,record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.72,clearance:0,meshes:[]};const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);record.meshes.push(trunk);for(let k=0;k<3;k++){const crown=new THREE.Mesh(new THREE.ConeGeometry(treeH*(.28-k*.045),treeH*.42,7),k===1?leaf2:leaf);crown.position.set(x,trunkH+treeH*.18+k*treeH*.22,z);scene.add(crown);items.push(crown);record.meshes.push(crown)}for(const mesh of record.meshes)mesh.userData.rakeObstacle=record;obs.push(record)}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunkMap.has(key))return;const items=[],obs=[];let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
 const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
 for(let i=0;i<24;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<9||Math.abs(z)<7)continue;pine(x,z,6+cr()*9,items,obs)}
 for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock),record={id:'rock:'+x.toFixed(2)+':'+z.toFixed(2),type:'rock',shape:'circle',x,z,r:rr,clearance:0,meshes:[o]};o.position.set(x,rr*.55,z);o.userData.rakeObstacle=record;scene.add(o);items.push(o);obs.push(record)}
-chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));}
-function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
+const chunk={items,obs,cx,cz,navCells:[]};chunkMap.set(key,chunk);obstacles.push(...obs);for(const o of obs){obstacleMeshes.push(...(o.meshes||[]));addNavObstacle(o,chunk)}}
+function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}removeNavCells(c.navCells||[]);chunkMap.delete(key);}}}
 
 /* Scored steering with obstacle cutouts.
    Each tree/rock contributes an expanded circular forbidden footprint.
@@ -54,171 +54,47 @@ function scoreRakeDirection(actor,goal,dt,speed){
  if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
  const targetX=dx/distance,targetZ=dz/distance;
- const lookAhead=18,radius=.68;
+ const radius=rakeNavMesh.agentRadius,step=Math.min(speed*frameDt,distance);
+ const probeDistance=Math.max(step,Math.min(18,distance));
  const previous=ud.rakeSteerDirection;
- const overlapPenalty=(x,z)=>{
-  let penalty=0;
-  for(const o of obstacles){
-   const reach=rakeCutoutRadius(o,radius),d=Math.hypot(x-o.x,z-o.z);
-   if(d<reach)penalty+=(reach-d)*(reach-d);
-  }
-  return penalty;
- };
  const last=ud.rakeProgressPosition;
  if(last){
   const progress=Math.hypot(actor.pos.x-last.x,actor.pos.z-last.z);
   ud.rakeStuckTime=progress<.025?(ud.rakeStuckTime||0)+frameDt:0;
  }else ud.rakeStuckTime=0;
  ud.rakeProgressPosition={x:actor.pos.x,z:actor.pos.z};
- if((ud.rakeStuckTime||0)>=2)ud.rakeBackingOut=true;
- // Map-driven obstacle detection: query every mapped object against the
- // corridor from the Rake to its goal. No facing direction or FOV is used.
- // Objects beside/behind the Rake are considered whenever they intersect
- // the planned travel corridor or its look-ahead clearance.
- let hasRelevantObstacle=false;
- for(const o of obstacles){
-  const ox=o.x-actor.pos.x,oz=o.z-actor.pos.z;
-  const along=ox*targetX+oz*targetZ;
-  if(along<-.25||along>Math.min(lookAhead,distance)+rakeCutoutRadius(o,0))continue;
-  const lateral=Math.abs(ox*targetZ-oz*targetX);
-  if(lateral<=rakeCutoutRadius(o,radius)+.45){hasRelevantObstacle=true;break}
- }
+ const directClear=navClearDistance(actor.pos.x,actor.pos.z,targetX,targetZ,probeDistance);
  let moveX=targetX,moveZ=targetZ;
- // If embedded in an obstacle bound, or stalled for two seconds, back out
- // along the direction that most reduces total bounding-box penetration.
- if(ud.rakeBackingOut){
-  const currentPenalty=overlapPenalty(actor.pos.x,actor.pos.z);
-  let escape=null,escapeScore=-Infinity;
-  const backX=previous?-previous.x:-Math.sin(actor.heading||0);
-  const backZ=previous?-previous.z:-Math.cos(actor.heading||0);
-  const step=Math.max(.12,speed*frameDt*.8);
-  const probeDistance=Math.max(2.4,Math.min(5.5,distance));
-  // Search every direction. If embedded, choose a move that reduces
-  // penetration; if merely blocked at the boundary, choose a clear lane.
-  for(let deg=0;deg<360;deg+=5){
-   const a=deg*Math.PI/180,x=Math.sin(a),z=Math.cos(a);
-   const nx=actor.pos.x+x*step,nz=actor.pos.z+z*step;
-   const nextPenalty=overlapPenalty(nx,nz);
-   let clearDistance=0,blocked=false;
-   for(let travel=step;travel<=probeDistance+.001;travel+=.3){
-    const px=actor.pos.x+x*travel,pz=actor.pos.z+z*travel;
-    if(!obstacleClear(px,pz,radius)){blocked=true;break}
-    clearDistance=travel;
-   }
-   let score;
-   if(currentPenalty>.0005){
-    // Permit movement inside the bound only when it measurably exits it.
-    const reduction=currentPenalty-nextPenalty;
-    if(reduction<=.00002)continue;
-    score=reduction*12+(clearDistance/probeDistance)*1.2+
-      (x*backX+z*backZ)*.45+(x*targetX+z*targetZ)*.12;
-   }else{
-    // At a blocked boundary, immediately take a collision-free step and
-    // favor the side/reverse lane with the longest unobstructed clearance.
-    if(!obstacleClear(nx,nz,radius))continue;
-    score=(clearDistance/probeDistance)*2.2+
-      (x*backX+z*backZ)*.65+(x*targetX+z*targetZ)*.25-
-      (blocked?.08:0);
-   }
-   if(score>escapeScore){escapeScore=score;escape={x,z}}
-  }
-  if(!escape)return false;
-  moveX=escape.x;moveZ=escape.z;
-  const nx=actor.pos.x+moveX*step,nz=actor.pos.z+moveZ*step;
-  if(currentPenalty>.0005){
-   if(overlapPenalty(nx,nz)>=currentPenalty-.00002)return false;
-  }else if(!obstacleClear(nx,nz,radius))return false;
-  // Move along the chosen escape vector now; don't let a slow heading
-  // turn keep pushing the Rake into the same obstacle.
-  actor.pos.x=nx;actor.pos.z=nz;
-  const desired=Math.atan2(moveX,moveZ);
-  const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
-  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
-  actor.heading=current+THREE.MathUtils.clamp(delta,-2.2*frameDt,2.2*frameDt);
-  actor.group.rotation.y=actor.heading;
-  ud.rakeSteerDirection={x:moveX,z:moveZ};
-  if(overlapPenalty(nx,nz)<=.0005){
-   ud.rakeBackingOut=false;ud.rakeStuckTime=0;
-  }
-  actor.group.position.set(nx,actor.group.position.y,nz);
-  actor.steerX=moveX;actor.steerZ=moveZ;
-  return true;
- }
- if(hasRelevantObstacle){
+ if(directClear<probeDistance-.05){
   let best=null,bestScore=-Infinity;
-  const probeDistance=Math.max(2.2,Math.min(distance,lookAhead));
-  const firstStep=Math.max(.12,speed*frameDt);
-  // Full 360-degree directional steering: forward, sideways, and reverse
-  // candidates are all evaluated, not just small sidesteps in front.
+  const backX=previous?-previous.x:-targetX,backZ=previous?-previous.z:-targetZ;
+  // The JSON grid is the Rake's walkability source. Search all 360 degrees;
+  // triangles and rendered meshes never participate in movement decisions.
   for(let deg=0;deg<360;deg+=5){
    const a=deg*Math.PI/180,x=Math.sin(a),z=Math.cos(a);
-   const nx=actor.pos.x+x*firstStep,nz=actor.pos.z+z*firstStep;
-   if(!obstacleClear(nx,nz,radius))continue;
-   let clearDistance=firstStep;
-   for(let travel=firstStep+.3;travel<=probeDistance+.001;travel+=.3){
-    if(!obstacleClear(actor.pos.x+x*travel,actor.pos.z+z*travel,radius))break;
-    clearDistance=travel;
-   }
+   const clear=navClearDistance(actor.pos.x,actor.pos.z,x,z,probeDistance);
+   if(clear<Math.min(step*.7,probeDistance*.12))continue;
    const alignment=x*targetX+z*targetZ;
    const continuity=previous?(x*previous.x+z*previous.z):alignment;
-   const openness=clearDistance/probeDistance;
-   // Clearance matters enough to route around the whole object; target
-   // alignment keeps the chosen route progressing toward the chase target.
-   const score=alignment*1.8+openness*2.25+continuity*.55;
-   if(score>bestScore){bestScore=score;best={x,z,clearDistance}}
+   const recovery=(ud.rakeStuckTime||0)>1?Math.max(0,x*backX+z*backZ)*.5:0;
+   const score=alignment*1.8+(clear/probeDistance)*2.25+continuity*.8+recovery;
+   if(score>bestScore){bestScore=score;best={x,z}}
   }
   if(!best)return false;
   moveX=best.x;moveZ=best.z;
-  // Apply the selected 360-degree travel vector immediately. Rotation is
-  // visual/smoothed and does not force movement back into the obstacle.
-  const nx=actor.pos.x+moveX*speed*frameDt;
-  const nz=actor.pos.z+moveZ*speed*frameDt;
-  if(!obstacleClear(nx,nz,radius))return false;
-  actor.pos.x=nx;actor.pos.z=nz;
-  const desired= Math.atan2(moveX,moveZ);
-  const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
-  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
-  actor.heading=current+THREE.MathUtils.clamp(delta,-1.8*frameDt,1.8*frameDt);
-  actor.group.rotation.y=actor.heading;
-  ud.rakeSteerDirection={x:moveX,z:moveZ};
-  ud.rakeBackingOut=false;ud.rakeStuckTime=0;
-  actor.group.position.set(nx,actor.group.position.y,nz);
-  actor.steerX=moveX;actor.steerZ=moveZ;
-  return true;
  }
+ const nx=actor.pos.x+moveX*step,nz=actor.pos.z+moveZ*step;
+ if(navCellBlocked(nx,nz))return false;
+ // Move continuously along the selected map corridor; heading is visual
+ // smoothing only and never overrides the JSON-selected travel direction.
  const desired=Math.atan2(moveX,moveZ);
  const current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
- actor.heading=current+THREE.MathUtils.clamp(delta,-1.35*frameDt,1.35*frameDt);
+ actor.heading=current+THREE.MathUtils.clamp(delta,-2.15*frameDt,2.15*frameDt);
  actor.group.rotation.y=actor.heading;
- const step=speed*frameDt;
- const nx=actor.pos.x+Math.sin(actor.heading)*step;
- const nz=actor.pos.z+Math.cos(actor.heading)*step;
- if(!obstacleClear(nx,nz,radius)){
-  // Re-evaluate a short step using bounding checks; never sidestep blindly.
-  let safe=null,safeScore=-Infinity;
-  for(let deg=-30;deg<=30;deg+=5){
-   const a=deg*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
-   const x=targetX*c-targetZ*sn,z=targetX*sn+targetZ*c;
-   if(!obstacleClear(actor.pos.x+x*step,actor.pos.z+z*step,radius))continue;
-   const continuity=previous?(x*previous.x+z*previous.z):0;
-   const score=x*targetX+z*targetZ+continuity*.35;
-   if(score>safeScore){safeScore=score;safe={x,z}}
-  }
-  if(!safe)return false;
-  moveX=safe.x;moveZ=safe.z;
-  const safeHeading=Math.atan2(moveX,moveZ);
-  const safeDelta=Math.atan2(Math.sin(safeHeading- current),Math.cos(safeHeading-current));
-  actor.heading=current+THREE.MathUtils.clamp(safeDelta,-1.35*frameDt,1.35*frameDt);
-  actor.group.rotation.y=actor.heading;
-  const sx=actor.pos.x+Math.sin(actor.heading)*step,sz=actor.pos.z+Math.cos(actor.heading)*step;
-  if(!obstacleClear(sx,sz,radius))return false;
-  actor.pos.x=sx;actor.pos.z=sz;
- }else{
-  actor.pos.x=nx;actor.pos.z=nz;
- }
+ actor.pos.x=nx;actor.pos.z=nz;
  ud.rakeSteerDirection={x:moveX,z:moveZ};
- actor.group.position.set(actor.pos.x,actor.group.position.y,actor.pos.z);
+ actor.group.position.set(nx,actor.group.position.y,nz);
  actor.steerX=moveX;actor.steerZ=moveZ;
  return true;
 }
