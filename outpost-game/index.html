@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · Persistent FOV steering<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · Multi-step visible beam search<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -33,7 +33,7 @@ function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.f
    footprints; no navmesh, raycasts, triangle graph, or portal routing. */
 // Two-ray steering: a target ray checks the direct chase line, while a
 // wall ray finds the nearest obstacle and guides the Rake along its edge.
-/* Persistent FOV snapshot steering. No wall-follow rays or target rays. */
+/* Multi-step visible-corner beam search over continuous JSON ground cutouts. */
 function rakeLineBlocked(actor,goal){
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,lenSq=dx*dx+dz*dz;
  if(lenSq<.01)return false;
@@ -46,46 +46,95 @@ function rakeLineBlocked(actor,goal){
  }
  return false;
 }
+const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:10,beamWidth:18,candidateLimit:96,detourMargin:14,cornerSamples:12,cornerPadding:.28,replanSeconds:.55,targetReplanDistance:1.1};
+function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius){
+ const dx=bx-ax,dz=bz-az,lenSq=dx*dx+dz*dz;
+ for(const o of obstacles){
+  const t=lenSq>1e-8?THREE.MathUtils.clamp(((o.x-ax)*dx+(o.z-az)*dz)/lenSq,0,1):0;
+  const px=ax+dx*t,pz=az+dz*t,reach=rakeCutoutRadius(o,radius);
+  const ox=o.x-px,oz=o.z-pz;
+  if(ox*ox+oz*oz<reach*reach)return false;
+ }
+ return groundPointWalkable(bx,bz)&&obstacleClear(bx,bz,radius);
+}
+function rakePlanVisibleBeamRoute(sx,sz,gx,gz){
+ if(rakeSegmentClear(sx,sz,gx,gz))return [{x:gx,z:gz}];
+ const dx=gx-sx,dz=gz-sz,baseLen=Math.hypot(dx,dz)||1,ux=dx/baseLen,uz=dz/baseLen;
+ const cfg=RAKE_ROUTE_CONFIG,candidates=[{x:gx,z:gz,goal:true}],seen=new Set();
+ const nearSegment=(x,z,margin)=>{const t=THREE.MathUtils.clamp(((x-sx)*dx+(z-sz)*dz)/(baseLen*baseLen),0,1);return Math.hypot(x-(sx+dx*t),z-(sz+dz*t))<=margin};
+ const relevant=obstacles.filter(o=>nearSegment(o.x,o.z,Math.min(42,baseLen*.55+cfg.detourMargin))).sort((a,b)=>nearSegment(a.x,a.z,baseLen*.3)-nearSegment(b.x,b.z,baseLen*.3));
+ for(const o of relevant){
+  const radius=rakeCutoutRadius(o,rakeNavMesh.agentRadius)+cfg.cornerPadding;
+  for(let k=0;k<cfg.cornerSamples;k++){
+   const a=k*Math.PI*2/cfg.cornerSamples;
+   const x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
+   if(!groundPointWalkable(x,z)||!obstacleClear(x,z,rakeNavMesh.agentRadius))continue;
+   const key=Math.round(x*10)+","+Math.round(z*10);
+   if(seen.has(key))continue;seen.add(key);candidates.push({x,z});
+   if(candidates.length>=cfg.candidateLimit)break;
+  }
+  if(candidates.length>=cfg.candidateLimit)break;
+ }
+ const goalIndex=0,waypoints=candidates.slice(1);candidates.splice(1,candidates.length-1,...waypoints);
+ let beam=[{x:sx,z:sz,path:[],visited:new Set(),cost:0,score:baseLen}];
+ let bestComplete=null;
+ for(let depth=0;depth<cfg.maxDepth&&beam.length;depth++){
+  const expanded=[];
+  for(const state of beam){
+   for(let i=0;i<candidates.length;i++){
+    if(state.visited.has(i))continue;
+    const node=candidates[i];
+    if(!rakeSegmentClear(state.x,state.z,node.x,node.z))continue;
+    const leg=Math.hypot(node.x-state.x,node.z-state.z);
+    const remaining=Math.hypot(gx-node.x,gz-node.z);
+    const path=[...state.path,i],visited=new Set(state.visited);visited.add(i);
+    const turn=state.path.length?(()=>{const prev=candidates[state.path[state.path.length-1]],a=Math.atan2(state.x-prev.x,state.z-prev.z),b=Math.atan2(node.x-state.x,node.z-state.z);return Math.abs(Math.atan2(Math.sin(b-a),Math.cos(b-a)))*.24})():0;
+    const cost=state.cost+leg+turn,score=cost+remaining*1.08;
+    if(i===goalIndex){if(!bestComplete||cost<bestComplete.cost)bestComplete={path,cost};continue}
+    expanded.push({x:node.x,z:node.z,path,visited,cost,score});
+   }
+  }
+  if(bestComplete&&(!expanded.length||bestComplete.cost<=expanded[0].score))break;
+  expanded.sort((a,b)=>a.score-b.score);
+  beam=expanded.slice(0,cfg.beamWidth);
+ }
+ if(!bestComplete)return null;
+ return bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z}));
+}
 function scoreRakeDirection(actor,goal,dt,speed){
  const frameDt=Math.max(0,Math.min(dt,.05));
  if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,distance=Math.hypot(dx,dz);
  if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
- const targetX=dx/distance,targetZ=dz/distance;
- const step=Math.min(speed*frameDt,distance),probeDistance=Math.max(step,Math.min(18,distance));
- const previous=ud.rakeSteerDirection,last=ud.rakeProgressPosition;
- if(last){const progress=Math.hypot(actor.pos.x-last.x,actor.pos.z-last.z);ud.rakeStuckTime=progress<.025?(ud.rakeStuckTime||0)+frameDt:0}else ud.rakeStuckTime=0;
- ud.rakeProgressPosition={x:actor.pos.x,z:actor.pos.z};
- let moveX=targetX,moveZ=targetZ;
- const directClear=navClearDistance(actor.pos.x,actor.pos.z,targetX,targetZ,probeDistance);
- if(directClear<probeDistance-.05){
-  let best=null,bestScore=-Infinity;
-  const backX=previous?-previous.x:-targetX,backZ=previous?-previous.z:-targetZ;
-  // Continuous ground-surface queries: no grid cells, triangles, or geometry-based navigation.
-  for(let deg=0;deg<360;deg+=5){
-   const angle=deg*Math.PI/180,x=Math.sin(angle),z=Math.cos(angle);
-   const clear=navClearDistance(actor.pos.x,actor.pos.z,x,z,probeDistance);
-   if(clear<Math.min(step*.7,probeDistance*.12))continue;
-   const alignment=x*targetX+z*targetZ;
-   const continuity=previous?(x*previous.x+z*previous.z):alignment;
-   const recovery=(ud.rakeStuckTime||0)>1?Math.max(0,x*backX+z*backZ)*.5:0;
-   const score=alignment*1.8+(clear/probeDistance)*2.25+continuity*.8+recovery;
-   if(score>bestScore){bestScore=score;best={x,z}}
-  }
-  if(!best)return false;
-  moveX=best.x;moveZ=best.z;
+ let route=ud.rakeBeamRoute;
+ const targetShift=ud.rakeBeamTarget?Math.hypot(goal.x-ud.rakeBeamTarget.x,goal.z-ud.rakeBeamTarget.z):Infinity;
+ ud.rakeBeamReplan=(ud.rakeBeamReplan||0)-frameDt;
+ const next=route&&route[0];
+ const nextBlocked=next&&!rakeSegmentClear(actor.pos.x,actor.pos.z,next.x,next.z);
+ if(!route||!route.length||nextBlocked||targetShift>RAKE_ROUTE_CONFIG.targetReplanDistance||ud.rakeBeamReplan<=0){
+  route=rakePlanVisibleBeamRoute(actor.pos.x,actor.pos.z,goal.x,goal.z);
+  ud.rakeBeamRoute=route||[];
+  ud.rakeBeamTarget={x:goal.x,z:goal.z};
+  ud.rakeBeamReplan=RAKE_ROUTE_CONFIG.replanSeconds;
  }
- const nx=actor.pos.x+moveX*step,nz=actor.pos.z+moveZ*step;
- if(!groundPointWalkable(nx,nz)||!obstacleClear(nx,nz,rakeNavMesh.agentRadius))return false;
- const desired=Math.atan2(moveX,moveZ),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+ route=ud.rakeBeamRoute;
+ if(!route||!route.length){ud.rakeNavigationMode="beam-no-route";return false}
+ while(route.length&&Math.hypot(route[0].x-actor.pos.x,route[0].z-actor.pos.z)<.85)route.shift();
+ if(!route.length){ud.rakeNavigationMode="beam-arrived";return false}
+ const waypoint=route[0],wx=waypoint.x-actor.pos.x,wz=waypoint.z-actor.pos.z,wd=Math.hypot(wx,wz)||1;
+ const vx=wx/wd,vz=wz/wd,step=Math.min(speed*frameDt,wd);
+ const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
+ if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz)){
+  ud.rakeBeamRoute=null;ud.rakeBeamReplan=0;ud.rakeNavigationMode="beam-route-invalidated";return false;
+ }
+ const desired=Math.atan2(vx,vz),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
- actor.heading=current+THREE.MathUtils.clamp(delta,-2.15*frameDt,2.15*frameDt);
+ actor.heading=current+THREE.MathUtils.clamp(delta,-2.35*frameDt,2.35*frameDt);
  actor.group.rotation.y=actor.heading;
- actor.pos.x=nx;actor.pos.z=nz;
- ud.rakeSteerDirection={x:moveX,z:moveZ};
- actor.group.position.set(nx,actor.group.position.y,nz);
- actor.steerX=moveX;actor.steerZ=moveZ;
+ actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
+ actor.steerX=vx;actor.steerZ=vz;
+ ud.rakeNavigationMode="multi-step-visible-beam-search";
  return true;
 }
 
