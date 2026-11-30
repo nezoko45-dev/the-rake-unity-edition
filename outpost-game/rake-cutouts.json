@@ -12,14 +12,14 @@
     "routePlanning": {
       "enabled": true,
       "method": "multi-step-visible-corner-beam-search",
-      "maxDepth": 10,
-      "beamWidth": 18,
-      "candidateLimit": 96,
+      "maxDepth": 9,
+      "beamWidth": 12,
+      "candidateLimit": 64,
       "detourMargin": 14,
-      "cornerSamples": 12,
-      "cornerPadding": 0.28,
-      "replanSeconds": 0.55,
-      "targetReplanDistance": 1.1
+      "cornerSamples": 16,
+      "cornerPadding": 0.48,
+      "replanSeconds": 0.45,
+      "targetReplanDistance": 0.85
     }
   }
 }
