@@ -89,6 +89,22 @@ function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.f
 // Two-ray steering: a target ray checks the direct chase line, while a
 // wall ray finds the nearest obstacle and guides the Rake along its edge.
 /* Multi-step visible-corner beam search over continuous JSON ground cutouts. */
+function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
+ const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding;
+ const minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
+ const found=[],seen=new Set();
+ const minCX=Math.floor(minX/CHUNK),maxCX=Math.floor(maxX/CHUNK);
+ const minCZ=Math.floor(minZ/CHUNK),maxCZ=Math.floor(maxZ/CHUNK);
+ for(let cx=minCX;cx<=maxCX;cx++)for(let cz=minCZ;cz<=maxCZ;cz++){
+  const chunk=chunkMap.get(cx+','+cz);if(!chunk)continue;
+  for(const o of chunk.obs)if(!seen.has(o)){seen.add(o);found.push(o)}
+ }
+ for(const o of obstacles){
+  if(o.source!=='json'&&o.type!=='firetower-leg')continue;
+  if(o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ&&!seen.has(o)){seen.add(o);found.push(o)}
+ }
+ return found;
+}
 function rakeLineBlocked(actor,goal){
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,lenSq=dx*dx+dz*dz;
  if(lenSq<.01)return false;
@@ -168,7 +184,7 @@ function rakePlanVisibleBeamRoute(sx,sz,gx,gz,agentRadius=rakeNavMesh.agentRadiu
  const corridor=Math.min(30,baseLen*.38+cfg.detourMargin);
  const minX=Math.min(sx,gx)-corridor,maxX=Math.max(sx,gx)+corridor;
  const minZ=Math.min(sz,gz)-corridor,maxZ=Math.max(sz,gz)+corridor;
- const local=obstacles.filter(o=>o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ);
+ const local=rakeNearbyObstacles(sx,sz,gx,gz,corridor).filter(o=>o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ);
  const clear=(x,z,r)=>{for(const o of local){const ox=x-o.x,oz=z-o.z,reach=rakeCutoutRadius(o,r);if(ox*ox+oz*oz<reach*reach)return false}return groundPointWalkable(x,z)};
  const segment=(ax,az,bx,bz)=>rakeSegmentClear(ax,az,bx,bz,agentRadius,local);
  if(segment(sx,sz,gx,gz)){const directRoute=[{x:gx,z:gz}];if(showGizmos)rakeUpdateBeamGizmos([],[],directRoute);return directRoute;}
@@ -294,6 +310,7 @@ function firetowerGroundHeight(x,z){
  return 0;
 }
 function firetowerBeamBlocks(x,z,baseY,radius,height){
+ if(x< -5.5||x>5.5||z< -46||z> -26)return false;
  for(const c of firetowerBeamColliders){
   const dx=c.b.x-c.a.x,dz=c.b.z-c.a.z,l=dx*dx+dz*dz;
   const t=l>1e-8?THREE.MathUtils.clamp(((x-c.a.x)*dx+(z-c.a.z)*dz)/l,0,1):0;
@@ -388,7 +405,7 @@ function notice(t){const n=document.getElementById('notice');n.textContent=t;n.s
 const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat){rakeToggleBeamGizmos();notice(rakeBeamGizmosVisible?'BEAM SEARCH GIZMOS · ON':'BEAM SEARCH GIZMOS · OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
-function obstacleClear(x,z,r=.8){for(const o of obstacles){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
+function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed,radius=.65){
  // Survivors use the same multi-step visible-corner beam planner as the Rake.
  return scoreRakeDirection(actor,goal,dt,speed,radius,false);
