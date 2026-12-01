@@ -129,10 +129,10 @@ function rakeUpdateBeamGizmos(edges,candidates,route){
  if(!rakeBeamGizmosVisible)return;
  if(rakeBeamBranchLines){rakeBeamGizmoGroup.remove(rakeBeamBranchLines);rakeBeamBranchLines.geometry.dispose()}
  if(rakeBeamCandidatePoints){rakeBeamGizmoGroup.remove(rakeBeamCandidatePoints);rakeBeamCandidatePoints.geometry.dispose()}
- const branchPositions=[];for(const e of edges)branchPositions.push(e[0],.22,e[1],e[2],.22,e[3]);
+ const branchPositions=[];for(const e of edges)branchPositions.push(e[0],e[1]+.22,e[2],e[3],e[4]+.22,e[5]);
  const branchGeometry=new THREE.BufferGeometry();branchGeometry.setAttribute('position',new THREE.Float32BufferAttribute(branchPositions,3));
  rakeBeamBranchLines=new THREE.LineSegments(branchGeometry,rakeBeamBranchMaterial);rakeBeamBranchLines.renderOrder=1000;rakeBeamGizmoGroup.add(rakeBeamBranchLines);
- const pointPositions=[];for(const p of candidates)pointPositions.push(p.x,.25,p.z);
+ const pointPositions=[];for(const p of candidates)pointPositions.push(p.x,(p.y??firetowerGroundHeight(p.x,p.z))+.25,p.z);
  const pointGeometry=new THREE.BufferGeometry();pointGeometry.setAttribute('position',new THREE.Float32BufferAttribute(pointPositions,3));
  rakeBeamCandidatePoints=new THREE.Points(pointGeometry,rakeBeamCandidateMaterial);rakeBeamCandidatePoints.renderOrder=1001;rakeBeamGizmoGroup.add(rakeBeamCandidatePoints);
  rakeUpdateChosenBeamGizmo(route);
@@ -141,7 +141,7 @@ function rakeUpdateChosenBeamGizmo(route){
  if(!rakeBeamGizmosVisible)return;
  if(rakeBeamChosenLine){rakeBeamGizmoGroup.remove(rakeBeamChosenLine);rakeBeamChosenLine.geometry.dispose();rakeBeamChosenLine=null}
  if(!route?.length||!rake)return;
- const points=[new THREE.Vector3(rake.position.x,.31,rake.position.z),...route.map(p=>new THREE.Vector3(p.x,.31,p.z))];
+ const rakeOffset=Number.isFinite(rake.userData.firetowerGroundOffset)?rake.userData.firetowerGroundOffset:0;const points=[new THREE.Vector3(rake.position.x,rake.position.y-rakeOffset+.31,rake.position.z),...route.map(p=>new THREE.Vector3(p.x,(p.y??firetowerGroundHeight(p.x,p.z))+.31,p.z))];
  const geometry=new THREE.BufferGeometry().setFromPoints(points);
  rakeBeamChosenLine=new THREE.Line(geometry,rakeBeamChosenMaterial);rakeBeamChosenLine.renderOrder=1002;rakeBeamGizmoGroup.add(rakeBeamChosenLine);
 }
@@ -177,62 +177,110 @@ function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius,obstacleLis
  }
  return groundPointWalkable(bx,bz);
 }
-function rakePlanVisibleBeamRoute(sx,sz,gx,gz,agentRadius=rakeNavMesh.agentRadius,showGizmos=false){
- const dx=gx-sx,dz=gz-sz,baseLen=Math.hypot(dx,dz)||1;
- const cfg=RAKE_ROUTE_CONFIG;
- // Restrict all route checks to obstacles near the start-to-goal corridor.
+function rakeSegmentClear3D(ax,ay,az,bx,by,bz,radius=rakeNavMesh.agentRadius,obstacleList=obstacles){
+ const dx=bx-ax,dz=bz-az,horizontal=Math.hypot(dx,dz),dy=by-ay;
+ if(Math.abs(dy)>Math.max(.75,horizontal*.9))return false;
+ const lenSq=dx*dx+dz*dz;
+ for(const o of obstacleList){
+  const reach=rakeCutoutRadius(o,radius),sx=ax-o.x,sz=az-o.z,ex=bx-o.x,ez=bz-o.z;
+  const startDist=Math.hypot(sx,sz),endDist=Math.hypot(ex,ez);
+  if(startDist<reach){
+   const outward=sx*dx+sz*dz;
+   if(outward<=0||endDist<=startDist+.002)return false;
+   const t=THREE.MathUtils.clamp(-(sx*dx+sz*dz)/Math.max(lenSq,1e-9),0,1);
+   if(t>.001)return false;
+   continue;
+  }
+  const t=THREE.MathUtils.clamp(-(sx*dx+sz*dz)/Math.max(lenSq,1e-9),0,1);
+  const px=sx+dx*t,pz=sz+dz*t;
+  if(px*px+pz*pz<reach*reach)return false;
+ }
+ const samples=Math.max(1,Math.ceil(horizontal/.24));
+ for(let i=0;i<=samples;i++){
+  const t=i/samples,x=ax+dx*t,z=az+dz*t,y=ay+dy*t;
+  if(Math.abs(y-firetowerGroundHeight(x,z))>.82)return false;
+  if(firetowerBeamBlocks(x,z,y,radius,1.9))return false;
+ }
+ return groundPointWalkable(bx,bz);
+}
+function rakeFootHeight(group){
+ const offset=Number.isFinite(group?.userData?.firetowerGroundOffset)?group.userData.firetowerGroundOffset:0;
+ return (group?.position?.y||0)-offset;
+}
+function rakePlanVisibleBeamRoute(sx,sz,gx,gz,agentRadius=rakeNavMesh.agentRadius,showGizmos=false,startY=firetowerGroundHeight(sx,sz),goalY=firetowerGroundHeight(gx,gz)){
+ const dx=gx-sx,dz=gz-sz,baseLen=Math.hypot(dx,dz)||1,cfg=RAKE_ROUTE_CONFIG;
  const corridor=Math.min(30,baseLen*.38+cfg.detourMargin);
  const minX=Math.min(sx,gx)-corridor,maxX=Math.max(sx,gx)+corridor;
  const minZ=Math.min(sz,gz)-corridor,maxZ=Math.max(sz,gz)+corridor;
  const local=rakeNearbyObstacles(sx,sz,gx,gz,corridor).filter(o=>o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ);
- const clear=(x,z,r)=>{for(const o of local){const ox=x-o.x,oz=z-o.z,reach=rakeCutoutRadius(o,r);if(ox*ox+oz*oz<reach*reach)return false}return groundPointWalkable(x,z)};
- const segment=(ax,az,bx,bz)=>rakeSegmentClear(ax,az,bx,bz,agentRadius,local);
- if(segment(sx,sz,gx,gz)){const directRoute=[{x:gx,z:gz}];if(showGizmos)rakeUpdateBeamGizmos([],[],directRoute);return directRoute;}
- const candidates=[{x:gx,z:gz}],seen=new Set(),debugEdges=[];
- const nearSegment=(x,z,margin)=>{const t=THREE.MathUtils.clamp(((x-sx)*dx+(z-sz)*dz)/(baseLen*baseLen),0,1);return Math.hypot(x-(sx+dx*t),z-(sz+dz*t))<=margin};
+ const clear=(x,z,r,y=firetowerGroundHeight(x,z))=>{
+  for(const o of local){const ox=x-o.x,oz=z-o.z,reach=rakeCutoutRadius(o,r);if(ox*ox+oz*oz<reach*reach)return false}
+  return Math.abs(y-firetowerGroundHeight(x,z))<=.82&&!firetowerBeamBlocks(x,z,y,r,1.9)&&groundPointWalkable(x,z);
+ };
+ const segment=(ax,ay,az,bx,by,bz)=>rakeSegmentClear3D(ax,ay,az,bx,by,bz,agentRadius,local);
+ if(segment(sx,startY,sz,gx,goalY,gz)){
+  const directRoute=[{x:gx,y:goalY,z:gz}];if(showGizmos)rakeUpdateBeamGizmos([],[],directRoute);return directRoute;
+ }
+ const candidates=[{x:gx,y:goalY,z:gz}],seen=new Set(),debugEdges=[];
+ const addCandidate=(x,z,y=firetowerGroundHeight(x,z))=>{
+  if(candidates.length>=cfg.candidateLimit||!clear(x,z,agentRadius,y))return;
+  const key=Math.round(x*4)+","+Math.round(y*3)+","+Math.round(z*4);
+  if(seen.has(key))return;seen.add(key);candidates.push({x,y,z});
+ };
+ // Elevated samples give the beam search explicit stair-entry and stair-exit states.
+ for(const z of [-29.2,-31.5,-33.8,-36.1,-38.35])addCandidate(0,z,firetowerGroundHeight(0,z));
+ const nearSegment=(x,z,margin)=>{
+  const t=THREE.MathUtils.clamp(((x-sx)*dx+(z-sz)*dz)/(baseLen*baseLen),0,1);
+  return Math.hypot(x-(sx+dx*t),z-(sz+dz*t))<=margin;
+ };
  const relevant=local.filter(o=>nearSegment(o.x,o.z,corridor)).sort((a,b)=>Math.hypot(a.x-sx,a.z-sz)-Math.hypot(b.x-sx,b.z-sz));
  for(const o of relevant){
   const radius=rakeCutoutRadius(o,agentRadius)+cfg.cornerPadding;
   for(let k=0;k<cfg.cornerSamples;k++){
-   const a=k*Math.PI*2/cfg.cornerSamples,x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
-   if(!clear(x,z,agentRadius))continue;
-   const key=Math.round(x*4)+","+Math.round(z*4);
-   if(seen.has(key))continue;seen.add(key);candidates.push({x,z});
+   const a=k*Math.PI*2/cfg.cornerSamples;addCandidate(o.x+Math.cos(a)*radius,o.z+Math.sin(a)*radius);
    if(candidates.length>=cfg.candidateLimit)break;
   }
   if(candidates.length>=cfg.candidateLimit)break;
  }
- let beam=[{x:sx,z:sz,path:[],visited:new Set(),cost:0,score:baseLen}],bestComplete=null;
+ let beam=[{x:sx,y:startY,z:sz,path:[],visited:new Set(),cost:0,score:Math.hypot(dx,dz,goalY-startY)}],bestComplete=null;
  for(let depth=0;depth<cfg.maxDepth&&beam.length;depth++){
   const expanded=[];
   for(const state of beam)for(let i=0;i<candidates.length;i++){
    if(state.visited.has(i))continue;
    const node=candidates[i];
-   if(!segment(state.x,state.z,node.x,node.z))continue;if(rakeBeamGizmosVisible)debugEdges.push([state.x,state.z,node.x,node.z]);
-   const leg=Math.hypot(node.x-state.x,node.z-state.z),remaining=Math.hypot(gx-node.x,gz-node.z);
+   if(!segment(state.x,state.y,state.z,node.x,node.y,node.z))continue;
+   if(rakeBeamGizmosVisible)debugEdges.push([state.x,state.y,state.z,node.x,node.y,node.z]);
+   const leg=Math.hypot(node.x-state.x,node.y-state.y,node.z-state.z);
+   const remaining=Math.hypot(gx-node.x,goalY-node.y,gz-node.z);
    const path=[...state.path,i],visited=new Set(state.visited);visited.add(i);
-   const turn=state.path.length?(()=>{const prev=candidates[state.path[state.path.length-1]],a=Math.atan2(state.x-prev.x,state.z-prev.z),b=Math.atan2(node.x-state.x,node.z-state.z);return Math.abs(Math.atan2(Math.sin(b-a),Math.cos(b-a)))*.24})():0;
+   const turn=state.path.length?(()=>{
+    const prev=candidates[state.path[state.path.length-1]];
+    const a=Math.atan2(state.x-prev.x,state.z-prev.z),b=Math.atan2(node.x-state.x,node.z-state.z);
+    return Math.abs(Math.atan2(Math.sin(b-a),Math.cos(b-a)))*.24;
+   })():0;
    const cost=state.cost+leg+turn,score=cost+remaining*1.08;
    if(i===0){if(!bestComplete||cost<bestComplete.cost)bestComplete={path,cost};continue}
-   expanded.push({x:node.x,z:node.z,path,visited,cost,score});
+   expanded.push({x:node.x,y:node.y,z:node.z,path,visited,cost,score});
   }
   expanded.sort((a,b)=>a.score-b.score);beam=expanded.slice(0,cfg.beamWidth);
  }
- const chosen=bestComplete?bestComplete.path.map(i=>({x:candidates[i].x,z:candidates[i].z})):null;if(showGizmos)rakeUpdateBeamGizmos(debugEdges,candidates,chosen);return chosen;
+ const chosen=bestComplete?bestComplete.path.map(i=>candidates[i]):null;
+ if(showGizmos)rakeUpdateBeamGizmos(debugEdges,candidates,chosen);
+ return chosen;
 }
 function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRadius,showGizmos=true){
  const frameDt=Math.max(0,Math.min(dt,.05));
  if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
- const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,distance=Math.hypot(dx,dz);
+ const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,distance=Math.hypot(dx,dz),startY=rakeFootHeight(actor.group),goalY=firetowerGroundHeight(goal.x,goal.z);
  if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
  let route=ud.rakeBeamRoute;
  const targetShift=ud.rakeBeamTarget?Math.hypot(goal.x-ud.rakeBeamTarget.x,goal.z-ud.rakeBeamTarget.z):Infinity;
  ud.rakeBeamReplan=(ud.rakeBeamReplan||0)-frameDt;
  const next=route&&route[0];
- const nextBlocked=next&&!rakeSegmentClear(actor.pos.x,actor.pos.z,next.x,next.z,agentRadius);
+ const nextBlocked=next&&!rakeSegmentClear3D(actor.pos.x,startY,actor.pos.z,next.x,next.y??firetowerGroundHeight(next.x,next.z),next.z,agentRadius);
  if(!route||!route.length||nextBlocked||targetShift>RAKE_ROUTE_CONFIG.targetReplanDistance||ud.rakeBeamReplan<=0){
-  route=rakePlanVisibleBeamRoute(actor.pos.x,actor.pos.z,goal.x,goal.z,agentRadius,showGizmos);
+  route=rakePlanVisibleBeamRoute(actor.pos.x,actor.pos.z,goal.x,goal.z,agentRadius,showGizmos,startY,goalY);
   ud.rakeBeamRoute=route||[];
   ud.rakeBeamTarget={x:goal.x,z:goal.z};
   ud.rakeBeamReplan=RAKE_ROUTE_CONFIG.replanSeconds;
@@ -247,7 +295,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
    const angle=deg*Math.PI/180,vx=Math.sin(angle),vz=Math.cos(angle);
    const probe=Math.max(.9,Math.min(3.2,distance));
    const nx=actor.pos.x+vx*probe,nz=actor.pos.z+vz*probe;
-   if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius))continue;
+   if(!rakeSegmentClear3D(actor.pos.x,startY,actor.pos.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius))continue;
    const alignment=vx*dx/distance+vz*dz/distance;
    const continuity=prev?vx*prev.x+vz*prev.z:alignment;
    const score=alignment*1.5+continuity*.25;
@@ -255,7 +303,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   }
   if(!best){ud.rakeNavigationMode="beam-recovery-blocked";return false}
   const step=Math.min(speed*frameDt,distance),nx=actor.pos.x+best.x*step,nz=actor.pos.z+best.z*step;
-  if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius)){ud.rakeNavigationMode="beam-recovery-blocked";return false}
+  if(!rakeSegmentClear3D(actor.pos.x,startY,actor.pos.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius)){ud.rakeNavigationMode="beam-recovery-blocked";return false}
   const desired=Math.atan2(best.x,best.z),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
   const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
   actor.heading=current+THREE.MathUtils.clamp(delta,-2.35*frameDt,2.35*frameDt);
@@ -269,7 +317,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const waypoint=route[0],wx=waypoint.x-actor.pos.x,wz=waypoint.z-actor.pos.z,wd=Math.hypot(wx,wz)||1;
  const vx=wx/wd,vz=wz/wd,step=Math.min(speed*frameDt,wd);
  const nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
- if(!rakeSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius)){
+ if(!rakeSegmentClear3D(actor.pos.x,startY,actor.pos.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius)){
   ud.rakeBeamRoute=null;ud.rakeBeamReplan=0;ud.rakeNavigationMode="beam-route-invalidated";return false;
  }
  const desired=Math.atan2(vx,vz),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
