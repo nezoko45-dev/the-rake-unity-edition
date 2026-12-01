@@ -180,6 +180,15 @@ function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius,obstacleLis
 function rakeSegmentClear3D(ax,ay,az,bx,by,bz,radius=rakeNavMesh.agentRadius,obstacleList=obstacles){
  const dx=bx-ax,dz=bz-az,horizontal=Math.hypot(dx,dz),dy=by-ay;
  if(Math.abs(dy)>Math.max(.75,horizontal*.9))return false;
+ // Keep the center of the staircase as a guaranteed clear walking lane.
+ // The decorative stair stringers/rails and nearby forest cutouts must not
+ // veto a valid step along the continuous ramp surface.
+ const onStairs=Math.abs(ax)<=1.28&&Math.abs(bx)<=1.28&&az>=-39.2&&az<=-26.9&&bz>=-39.2&&bz<=-26.9;
+ if(onStairs){
+  const samples=Math.max(1,Math.ceil(horizontal/.18));
+  for(let i=0;i<=samples;i++){const t=i/samples,x=ax+dx*t,z=az+dz*t,y=ay+dy*t;if(Math.abs(y-firetowerGroundHeight(x,z))>.9)return false}
+  return true;
+ }
  const lenSq=dx*dx+dz*dz;
  for(const o of obstacleList){
   const reach=rakeCutoutRadius(o,radius),sx=ax-o.x,sz=az-o.z,ex=bx-o.x,ez=bz-o.z;
@@ -286,6 +295,17 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   ud.rakeBeamReplan=RAKE_ROUTE_CONFIG.replanSeconds;
  }
  route=ud.rakeBeamRoute;
+ // Once the Rake reaches the stair approach, explicitly walk the center lane
+ // upward. Beam candidates remain useful for reaching the stairs and leaving
+ // the landing, but the climb itself should not depend on a branch winning.
+ if(goalY>startY+.8&&actor.pos.x>=-2.35&&actor.pos.x<=2.35&&actor.pos.z<=-26.9&&actor.pos.z>=-39.45){
+  const stairZ=Math.max(-39.05,actor.pos.z-1.35);
+  if(stairZ<actor.pos.z-.08){
+   route=[{x:0,y:firetowerGroundHeight(0,stairZ),z:stairZ}];
+   ud.rakeBeamRoute=route;
+   ud.rakeNavigationMode="stair-center-lane";
+  }
+ }
  if(!route||!route.length){
   // Emergency local escape if a crowded cluster defeats the current beam.
   // This is a recovery step only; normal movement remains multi-step planning.
