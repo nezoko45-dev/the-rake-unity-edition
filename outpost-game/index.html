@@ -218,7 +218,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const desired=Math.atan2(best.x,best.z),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
   const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
   actor.heading=current+THREE.MathUtils.clamp(delta,-2.35*frameDt,2.35*frameDt);
-  actor.group.rotation.y=actor.heading;actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
+  actor.group.rotation.y=actor.heading;actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,firetowerGroundHeight(nx,nz),nz);
   ud.rakeBeamRecoveryDirection=best;ud.rakeNavigationMode="beam-local-recovery";ud.rakeBeamReplan=0;
   return true;
  }
@@ -235,16 +235,107 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
  actor.heading=current+THREE.MathUtils.clamp(delta,-2.35*frameDt,2.35*frameDt);
  actor.group.rotation.y=actor.heading;
- actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,actor.group.position.y,nz);
+ actor.pos.x=nx;actor.pos.z=nz;actor.group.position.set(nx,firetowerGroundHeight(nx,nz),nz);
  actor.steerX=vx;actor.steerZ=vz;
  ud.rakeNavigationMode="multi-step-visible-beam-search";
  return true;
 }
 
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
+
+// Modular firetower: visible structural beams, collidable supports, a real stair run,
+// and a continuous walkable ramp-height surface beneath the stair treads.
+const firetowerBeamColliders=[];
+const firetowerBounds={xMin:-1.65,xMax:1.65,zTop:-39,zBottom:-27,yTop:7.2};
+const firetowerPlatform={xMin:-4.8,xMax:4.8,zMin:-45.2,zMax:-38.6,y:7};
+const firetowerMaterial=mat(0x57483a,.78),firetowerDark=mat(0x302b27,.82),firetowerDeck=mat(0x665744,.9);
+function firetowerBeam(a,b,r=.12,material=firetowerMaterial,collide=true){
+ const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),delta=B.clone().sub(A),len=delta.length();
+ const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,7),material);
+ mesh.position.copy(A).add(B).multiplyScalar(.5);mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());
+ mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.firetower=true;scene.add(mesh);
+ if(collide)firetowerBeamColliders.push({a:A,b:B,r});
+ return mesh;
+}
+function firetowerBox(x,y,z,w,h,d,material=firetowerDeck){
+ const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.firetower=true;scene.add(mesh);return mesh;
+}
+function firetowerGroundHeight(x,z){
+ if(x>=firetowerPlatform.xMin&&x<=firetowerPlatform.xMax&&z>=firetowerPlatform.zMin&&z<=firetowerPlatform.zMax)return firetowerPlatform.y;
+ if(x>=firetowerBounds.xMin&&x<=firetowerBounds.xMax&&z>=firetowerBounds.zTop&&z<=firetowerBounds.zBottom){
+  const t=THREE.MathUtils.clamp((z-firetowerBounds.zTop)/(firetowerBounds.zBottom-firetowerBounds.zTop),0,1);
+  return firetowerBounds.yTop*(1-t);
+ }
+ return 0;
+}
+function firetowerBeamBlocks(x,z,baseY,radius,height){
+ for(const c of firetowerBeamColliders){
+  const dx=c.b.x-c.a.x,dz=c.b.z-c.a.z,l=dx*dx+dz*dz;
+  const t=l>1e-8?THREE.MathUtils.clamp(((x-c.a.x)*dx+(z-c.a.z)*dz)/l,0,1):0;
+  const px=c.a.x+dx*t,pz=c.a.z+dz*t;
+  const y=c.a.y+(c.b.y-c.a.y)*t;
+  if(Math.hypot(x-px,z-pz)<radius+c.r && baseY+height>y-c.r && baseY<Math.max(c.a.y,c.b.y)+c.r)return true;
+ }
+ return false;
+}
+function createRakeFiretower(){
+ // Four tall legs and X-bracing keep the whole lookout visibly beam-built.
+ for(const x of [-4.25,4.25])for(const z of [-44.5,-38.8]){
+  firetowerBeam([x,.08,z],[x,7.05,z],.23,firetowerDark);
+  const post={id:'firetower-leg:'+x+':'+z,type:'firetower-leg',shape:'circle',x,z,r:.28,clearance:.2,meshes:[]};obstacles.push(post);
+ }
+ for(const z of [-44.5,-38.8])for(const y of [2.2,4.5,6.8])firetowerBeam([-4.25,y,z],[4.25,y,z],.12);
+ for(const x of [-4.25,4.25])for(const y of [2.2,4.5,6.8])firetowerBeam([x,y,-44.5],[x,y,-38.8],.12);
+ for(const x of [-4.25,4.25])for(const z of [-44.5,-38.8]){
+  firetowerBeam([x,.2,z],[x,4.5,z===-44.5?-38.8:-44.5],.105,firetowerDark);
+  firetowerBeam([x,4.5,z===-44.5?-38.8:-44.5],[x,7,z],.105,firetowerDark);
+ }
+ // Elevated platform and lookout floor.
+ firetowerBox(0,6.82,-41.65,9.2,.36,7.35,firetowerDeck);
+ // A small open lookout hut with an unmistakable doorway facing the stairs.
+ const hx=0,hz=-42.15,hw=3.2,hd=2.6,hy=8.35;
+ for(const x of [-hw/2,hw/2])for(const z of [hz-hd/2,hz+hd/2])firetowerBeam([hx+x,7.05,hz+z-hz],[hx+x,hy+1.1,hz+z-hz],.13,firetowerDark);
+ // Back and side wall frames; the front stays open around a 1.35 m doorway.
+ for(const x of [-1.6,1.6])firetowerBeam([x,7.05,hz-1.3],[x,9.45,hz-1.3],.14);
+ for(const z of [hz-1.3,hz+1.3])firetowerBeam([-1.6,9.45,z],[1.6,9.45,z],.14);
+ firetowerBeam([-1.6,7.05,hz+1.3],[1.6,7.05,hz+1.3],.12);
+ firetowerBeam([-1.6,7.05,hz+1.3],[-.72,9.2,hz+1.3],.12);
+ firetowerBeam([.72,9.2,hz+1.3],[1.6,7.05,hz+1.3],.12);
+ firetowerBeam([-1.6,9.2,hz+1.3],[1.6,9.2,hz+1.3],.13);
+ firetowerBox(0,9.55,hz,3.5,.18,2.9,firetowerDark);
+ // Stairs: individual collidable-looking treads sit on a continuous ramp collider.
+ const steps=18,z0=-39.05,z1=-27.15;
+ for(let i=0;i<steps;i++){
+  const t=(i+.5)/steps,z=z0+(z1-z0)*t,y=7*(1-t);
+  firetowerBox(0,y-.035,z,3.05,.16,.58,firetowerDeck);
+ }
+ // Sloped stringers and handrails run the full staircase.
+ for(const x of [-1.62,1.62]){
+  firetowerBeam([x,.12,z1],[x,7.08,z0],.17,firetowerDark);
+  firetowerBeam([x,1.05,z1],[x,7.95,z0],.105);
+  for(let i=0;i<=steps;i++){
+   const t=i/steps,z=z1+(z0-z1)*t,y=7*t;
+   firetowerBeam([x,y+.08,z],[x,y+.98,z],.075,firetowerDark);
+  }
+ }
+ // Landing rails and a framed doorway opening at the top of the stairs.
+ for(const x of [-4.25,4.25])firetowerBeam([x,7.1,-38.7],[x,8.25,-38.7],.12);
+ firetowerBeam([-4.25,8.25,-38.7],[-1.75,8.25,-38.7],.1);
+ firetowerBeam([1.75,8.25,-38.7],[4.25,8.25,-38.7],.1);
+ // Guardrails along the platform perimeter leave the stair landing and doorway clear.
+ for(const z of [-44.5,-38.7])for(const x of [-3.5,-2.5,2.5,3.5]){
+  firetowerBeam([x,7.05,z],[x,8.15,z],.07);
+ }
+ firetowerBeam([-4.25,8.15,-44.5],[4.25,8.15,-44.5],.09);
+ firetowerBeam([-4.25,8.15,-44.5],[-4.25,8.15,-38.7],.09);
+ firetowerBeam([4.25,8.15,-44.5],[4.25,8.15,-38.7],.09);
+}
+createRakeFiretower();
+
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;let lightOn=false;
 const player={pos:controls.getObject().position,hp:100,alive:true};
-function makeSurvivor(x,z,i){const root=new THREE.Group();const torso=new THREE.Mesh(new THREE.BoxGeometry(.52,.72,.28),survivorMat);torso.position.y=1.25;root.add(torso);const chest=new THREE.Mesh(new THREE.BoxGeometry(.58,.24,.31),gearMat);chest.position.y=1.48;root.add(chest);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),skinMat);head.position.y=1.82;root.add(head);const arms=[],legs=[];function limb(len,r,m){const p=new THREE.Group(),mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.72,r,len,8),m);mesh.position.y=-len/2;p.add(mesh);root.add(p);return p}arms.push(limb(.48,.105,survivorMat),limb(.48,.105,survivorMat));legs.push(limb(.58,.13,gearMat),limb(.58,.13,gearMat));arms[0].position.set(-.36,1.48,0);arms[1].position.set(.36,1.48,0);legs[0].position.set(-.16,.9,0);legs[1].position.set(.16,.9,0);root.position.set(x,0,z);scene.add(root);return {group:root,pos:root.position,spawnX:x,spawnZ:z,alive:true,hp:65,respawnAt:0,phase:rand()*6.28,arms,legs,id:i,think:rand()*3}}
+let playerVerticalVelocity=0;const PLAYER_EYE_HEIGHT=2;
+function makeSurvivor(x,z,i){const root=new THREE.Group();const torso=new THREE.Mesh(new THREE.BoxGeometry(.52,.72,.28),survivorMat);torso.position.y=1.25;root.add(torso);const chest=new THREE.Mesh(new THREE.BoxGeometry(.58,.24,.31),gearMat);chest.position.y=1.48;root.add(chest);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),skinMat);head.position.y=1.82;root.add(head);const arms=[],legs=[];function limb(len,r,m){const p=new THREE.Group(),mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.72,r,len,8),m);mesh.position.y=-len/2;p.add(mesh);root.add(p);return p}arms.push(limb(.48,.105,survivorMat),limb(.48,.105,survivorMat));legs.push(limb(.58,.13,gearMat),limb(.58,.13,gearMat));arms[0].position.set(-.36,1.48,0);arms[1].position.set(.36,1.48,0);legs[0].position.set(-.16,.9,0);legs[1].position.set(.16,.9,0);root.position.set(x,firetowerGroundHeight(x,z),z);scene.add(root);return {group:root,pos:root.position,spawnX:x,spawnZ:z,alive:true,hp:65,respawnAt:0,phase:rand()*6.28,arms,legs,id:i,think:rand()*3}}
 const allies=[];for(let i=0;i<6;i++){const a=rand()*Math.PI*2,r=24+rand()*35;allies.push(makeSurvivor(Math.cos(a)*r,Math.sin(a)*r,i))}
 const loader=new GLTFLoader();let rake=null,rakeMixer=null,rakeActions={},rakeCurrent=null;const RAKE_SPAWN=new THREE.Vector3(0,0,-6);
 function chooseClip(names,patterns){return names.find(n=>patterns.some(p=>p.test(n)))}
@@ -359,11 +450,20 @@ function updateRake(dt){
  else {rake.userData.patrolGoal=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
-function updateSurvivors(dt){for(const a of allies){if(!a.alive){if(elapsed>=a.respawnAt){a.pos.set(a.spawnX,0,a.spawnZ);a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.phase=rand()*6.28;notice('Survivor '+(a.id+1)+' has respawned.')}continue}a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithObstacleAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
-function updatePlayer(dt){if(!controls.isLocked)return;const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));if(!move.lengthSq())return;move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;
- // Resolve axes separately so diagonal movement can slide around cutout corners.
- if(obstacleClear(nx,p.z,.45))p.x=nx;
- if(obstacleClear(p.x,nz,.45))p.z=nz;}
+function updateSurvivors(dt){for(const a of allies){if(!a.alive){if(elapsed>=a.respawnAt){a.pos.set(a.spawnX,firetowerGroundHeight(a.spawnX,a.spawnZ),a.spawnZ);a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.phase=rand()*6.28;notice('Survivor '+(a.id+1)+' has respawned.')}continue}a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithObstacleAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
+function updatePlayer(dt){
+ if(!controls.isLocked)return;
+ const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));
+ if(move.lengthSq()){move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;
+  if(obstacleClear(nx,p.z,.45)&&!firetowerBeamBlocks(nx,p.z,p.y-PLAYER_EYE_HEIGHT,.45,1.8))p.x=nx;
+  if(obstacleClear(p.x,nz,.45)&&!firetowerBeamBlocks(p.x,nz,p.y-PLAYER_EYE_HEIGHT,.45,1.8))p.z=nz;
+ }
+ // Gravity keeps the camera grounded on the forest floor, stair ramp, and tower deck.
+ const p=controls.getObject().position,ground=firetowerGroundHeight(p.x,p.z)+PLAYER_EYE_HEIGHT;
+ playerVerticalVelocity-=22*dt;
+ p.y+=playerVerticalVelocity*dt;
+ if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
+}
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
