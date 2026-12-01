@@ -350,7 +350,10 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   ud.rakeBeamRecoveryDirection=best;ud.rakeNavigationMode="beam-local-recovery";ud.rakeBeamReplan=0;
   return true;
  }
- while(route.length&&Math.hypot(route[0].x-actor.pos.x,route[0].z-actor.pos.z)<.85)route.shift();
+ // A 3D waypoint is only reached when both its ground position and
+ // elevation are close; horizontal proximity alone must not erase stair
+ // landing points while the actor is still below them.
+ while(route.length&&Math.hypot(route[0].x-actor.pos.x,route[0].z-actor.pos.z)<.85&&Math.abs((route[0].y??firetowerGroundHeight(route[0].x,route[0].z))-startY)<.85)route.shift();
  if(showGizmos&&rakeBeamGizmosVisible)rakeUpdateChosenBeamGizmo(route);
  if(!route.length){ud.rakeNavigationMode="beam-arrived";return false}
  const waypoint=route[0],wx=waypoint.x-actor.pos.x,wz=waypoint.z-actor.pos.z,wd=Math.hypot(wx,wz)||1;
@@ -494,8 +497,14 @@ document.getElementById('start').onclick=()=>{document.getElementById('overlay')
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed,radius=.65){
- // Survivors use the same multi-step visible-corner beam planner as the Rake.
- return scoreRakeDirection(actor,goal,dt,speed,radius,false);
+ // Each survivor owns an independent beam route and searches in full X/Y/Z.
+ // Their root sits at foot height, so no Rake GLB origin correction is used.
+ const ud=actor.group.userData||(actor.group.userData={});
+ ud.survivorBeamSearch3D=true;
+ const moved=scoreRakeDirection(actor,goal,dt,speed,radius,false);
+ ud.survivorBeamPositionY=actor.group.position.y;
+ if(ud.rakeNavigationMode)ud.rakeNavigationMode='survivor-3d-'+ud.rakeNavigationMode;
+ return moved;
 }
 function damage(target,amount){if(!target.alive)return;target.hp-=amount;if(target.hp<=0){target.hp=0;target.alive=false;if(target.group)target.group.visible=false;if(target===player){notice('You were caught by the Rake.');player.hp=100;setTimeout(()=>{player.alive=true;controls.getObject().position.set(0,2,14);},3000)}else{target.respawnAt=elapsed+5;notice('A survivor was caught. They will respawn in 5 seconds.')}}}
 let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
