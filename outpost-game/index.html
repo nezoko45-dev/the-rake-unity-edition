@@ -134,6 +134,12 @@ function rakeSegmentClear(ax,az,bx,bz,radius=rakeNavMesh.agentRadius,obstacleLis
   const px=sx+dx*t,pz=sz+dz*t;
   if(px*px+pz*pz<reach*reach)return false;
  }
+ // Every structural firetower beam is a physical obstacle to the player and AI agents.
+ const length=Math.hypot(bx-ax,bz-az),samples=Math.max(1,Math.ceil(length/.32));
+ for(let i=1;i<=samples;i++){
+  const t=i/samples,x=ax+(bx-ax)*t,z=az+(bz-az)*t,y=firetowerGroundHeight(x,z);
+  if(firetowerBeamBlocks(x,z,y,radius,1.9))return false;
+ }
  return groundPointWalkable(bx,bz);
 }
 function rakePlanVisibleBeamRoute(sx,sz,gx,gz,agentRadius=rakeNavMesh.agentRadius,showGizmos=false){
