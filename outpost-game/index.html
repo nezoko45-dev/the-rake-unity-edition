@@ -13,54 +13,73 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);camera.position.set(0,2,14);
-const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.35));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.15));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
 const controls=new PointerLockControls(camera,renderer.domElement);scene.add(controls.getObject());controls.getObject().position.set(0,2,14);
 const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,2);sun.position.set(-20,35,12);scene.add(sun);
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,bounds:null};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}function pine(x,z,h,items,obs){
- const treeH=h*1.65,trunkH=treeH*.52,record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.72,clearance:0,meshes:[]};
- const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.28,.48,trunkH,6),bark);
- trunk.position.set(x,trunkH/2,z);scene.add(trunk);items.push(trunk);record.meshes.push(trunk);
- // The canopy is made from short tapered beam-leaves, instanced as one mesh per tree.
- const beamGeometry=new THREE.CylinderGeometry(.045,.105,1,5);
- const beamMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.94});
- const foliage=new THREE.InstancedMesh(beamGeometry,beamMaterial,112);
- foliage.instanceMatrix.setUsage(THREE.StaticDrawUsage);
- const dummy=new THREE.Object3D(),up=new THREE.Vector3(0,1,0),direction=new THREE.Vector3();
- const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d),greenC=new THREE.Color(0x203923);
- let index=0;
- // Seven overlapping canopy tiers, each with sixteen radial beam-leaves.
- // Small angle and height offsets break the ring pattern and fill the canopy.
+const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,bounds:null};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}const TREE_LEAF_COUNT=112;
+const treeBeamGeometry=new THREE.CylinderGeometry(.045,.105,1,5);
+const treeBeamMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.94});
+const treeTrunkGeometry=new THREE.CylinderGeometry(.28,.48,1,6);
+const treeDummy=new THREE.Object3D(),treeUp=new THREE.Vector3(0,1,0),treeDirection=new THREE.Vector3();
+const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d),greenC=new THREE.Color(0x203923);
+function pine(x,z,h,obs,foliage,trunks){
+ const treeH=h*1.65,trunkH=treeH*.52;
+ const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.72,clearance:0,meshes:[]};
+ treeDummy.position.set(x,trunkH/2,z);treeDummy.quaternion.identity();treeDummy.scale.set(1,trunkH,1);treeDummy.updateMatrix();
+ trunks.setMatrixAt(trunks.userData.instanceCount++,treeDummy.matrix);
+ let index=foliage.userData.instanceCount;
+ // Seven canopy tiers, sixteen tapered beam-leaves per tier.
  for(let level=0;level<7;level++){
-  const t=level/6;
-  const y=trunkH+treeH*(.045+t*.48);
-  const radial=treeH*(.035+Math.sin(t*Math.PI)*.105);
+  const t=level/6,y=trunkH+treeH*(.045+t*.48),radial=treeH*(.035+Math.sin(t*Math.PI)*.105);
   for(let j=0;j<16;j++){
    const angle=(j/16)*Math.PI*2+level*.235+(j%3)*.035;
-   const len=treeH*(.13+(j%5)*.018+(level%2)*.012);
-   const dx=Math.cos(angle),dz=Math.sin(angle);
-   direction.set(dx*(.72+(j%3)*.09),-.42+(j%4)*.045,dz*(.72+(j%3)*.09)).normalize();
-   dummy.position.set(x+dx*radial,y+Math.sin(angle*2+level)*treeH*.018,z+dz*radial);
-   dummy.quaternion.setFromUnitVectors(up,direction);
-   dummy.scale.set(.82+(j%4)*.12,len,.82+(j%4)*.12);dummy.updateMatrix();
-   foliage.setMatrixAt(index,dummy.matrix);
+   const len=treeH*(.13+(j%5)*.018+(level%2)*.012),dx=Math.cos(angle),dz=Math.sin(angle);
+   treeDirection.set(dx*(.72+(j%3)*.09),-.42+(j%4)*.045,dz*(.72+(j%3)*.09)).normalize();
+   treeDummy.position.set(x+dx*radial,y+Math.sin(angle*2+level)*treeH*.018,z+dz*radial);
+   treeDummy.quaternion.setFromUnitVectors(treeUp,treeDirection);
+   treeDummy.scale.set(.82+(j%4)*.12,len,.82+(j%4)*.12);treeDummy.updateMatrix();
+   foliage.setMatrixAt(index,treeDummy.matrix);
    foliage.setColorAt(index,(j+level)%5===0?greenB:((j+level)%7===0?greenC:greenA));
    index++;
   }
  }
- foliage.instanceMatrix.needsUpdate=true;
- if(foliage.instanceColor)foliage.instanceColor.needsUpdate=true;
- scene.add(foliage);items.push(foliage);record.meshes.push(foliage);
- for(const mesh of record.meshes)mesh.userData.rakeObstacle=record;
+ foliage.userData.instanceCount=index;
  obs.push(record);
 }
-function makeChunk(cx,cz){const key=cx+','+cz;if(chunkMap.has(key))return;const items=[],obs=[];let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
-const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
-for(let i=0;i<24;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<9||Math.abs(z)<7)continue;pine(x,z,6+cr()*9,items,obs)}
-for(let i=0;i<3;i++){const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;if(Math.abs(x)<10&&Math.abs(z)<10)continue;const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock),record={id:'rock:'+x.toFixed(2)+':'+z.toFixed(2),type:'rock',shape:'circle',x,z,r:rr,clearance:0,meshes:[o]};o.position.set(x,rr*.55,z);o.userData.rakeObstacle=record;scene.add(o);items.push(o);obs.push(record)}
-chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);for(const o of obs)obstacleMeshes.push(...(o.meshes||[]))}
+function makeChunk(cx,cz){
+ const key=cx+','+cz;if(chunkMap.has(key))return;
+ const items=[],obs=[];
+ let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;
+ function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
+ const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);
+ tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
+ const foliage=new THREE.InstancedMesh(treeBeamGeometry,treeBeamMaterial,24*TREE_LEAF_COUNT);
+ foliage.instanceMatrix.setUsage(THREE.StaticDrawUsage);foliage.userData.instanceCount=0;foliage.frustumCulled=false;
+ const trunks=new THREE.InstancedMesh(treeTrunkGeometry,bark,24);
+ trunks.instanceMatrix.setUsage(THREE.StaticDrawUsage);trunks.userData.instanceCount=0;trunks.frustumCulled=false;
+ for(let i=0;i<24;i++){
+  const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;
+  if(Math.abs(x)<9||Math.abs(z)<7)continue;
+  pine(x,z,6+cr()*9,obs,foliage,trunks);
+ }
+ foliage.count=foliage.userData.instanceCount;foliage.instanceMatrix.needsUpdate=true;
+ if(foliage.instanceColor)foliage.instanceColor.needsUpdate=true;
+ trunks.count=trunks.userData.instanceCount;trunks.instanceMatrix.needsUpdate=true;
+ if(foliage.count){scene.add(foliage);items.push(foliage)}
+ if(trunks.count){scene.add(trunks);items.push(trunks)}
+ for(let i=0;i<3;i++){
+  const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;
+  if(Math.abs(x)<10&&Math.abs(z)<10)continue;
+  const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock);
+  const record={id:'rock:'+x.toFixed(2)+':'+z.toFixed(2),type:'rock',shape:'circle',x,z,r:rr,clearance:0,meshes:[o]};
+  o.position.set(x,rr*.55,z);o.userData.rakeObstacle=record;scene.add(o);items.push(o);obs.push(record);
+ }
+ chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);
+ for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
+}
 function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
 /* Scored steering with obstacle cutouts.
@@ -82,7 +101,7 @@ function rakeLineBlocked(actor,goal){
  }
  return false;
 }
-const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:9,beamWidth:12,candidateLimit:64,detourMargin:14,cornerSamples:16,cornerPadding:.48,replanSeconds:.45,targetReplanDistance:.85};
+const RAKE_ROUTE_CONFIG={enabled:true,maxDepth:6,beamWidth:7,candidateLimit:40,detourMargin:14,cornerSamples:10,cornerPadding:.48,replanSeconds:.85,targetReplanDistance:1.05};
 let rakeBeamGizmosVisible=false;
 const rakeBeamGizmoGroup=new THREE.Group();rakeBeamGizmoGroup.name='Rake Multi-step Beam Search Gizmos';scene.add(rakeBeamGizmoGroup);
 const rakeBeamBranchMaterial=new THREE.LineBasicMaterial({color:0x35bfff,transparent:true,opacity:.42,depthTest:false});
