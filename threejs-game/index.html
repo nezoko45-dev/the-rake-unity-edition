@@ -175,7 +175,7 @@ function rakeCameraWaypoint(actor,goal){
  const p=actor.pos,ud=actor.userData||(actor.userData={});
  const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
  camera.position.set(p.x,1.35,p.z);
- camera.rotation.set(0,(actor.group.rotation.y||0)+Math.PI,0);
+ camera.rotation.set(0,Math.atan2(goal.x-p.x,goal.z-p.z)+Math.PI,0);
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const candidates=[];
  // The goal stays active. A direct segment wins whenever the camera-visible scene is clear.
