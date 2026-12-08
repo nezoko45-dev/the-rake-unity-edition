@@ -44,24 +44,7 @@ const obstacles=[],trees=[],treeMeshes=[];let seed=991;
 let rakeKills=0,rakeSpeed=7;
 const RAKE_CLOSE_CHASE_RANGE=45;
 function recordRakeKill(){rakeKills++;if(Math.random()<.03)rake.runAnimUntil=(elapsed||0)+2.5;console.info('Rake kill count:',rakeKills)}
-const RAKE_NAV_CELL=2.25;
-function rakeBridgeClear(ax,az,bx,bz){const len=Math.hypot(bx-ax,bz-az),steps=Math.max(2,Math.ceil(len/(RAKE_NAV_CELL*.18)));for(let i=1;i<=steps;i++){const t=i/steps;if(blocked(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true}
-// Local ray-bridge steering: no A*, no route search. Each actor tests only
-// its immediate neighboring cell centers and chooses the clearest one toward goal.
-function rakeSteerCell(actor,goal){
- const cs=RAKE_NAV_CELL;if(!actor?.pos||!goal)return null;
- const x=actor.pos.x,z=actor.pos.z;
- if(rakeBridgeClear(x,z,goal.x,goal.z))return {x:goal.x,z:goal.z};
- const cx=Math.floor(x/cs),cz=Math.floor(z/cs);let best=null,bestScore=Infinity;
- for(let oz=-1;oz<=1;oz++)for(let ox=-1;ox<=1;ox++){
-  if(!ox&&!oz)continue;
-  const px=(cx+ox+.5)*cs,pz=(cz+oz+.5)*cs;
-  if(blocked(px,pz)||!rakeBridgeClear(x,z,px,pz))continue;
-  const score=Math.hypot(goal.x-px,goal.z-pz)+Math.hypot(px-x,pz-z)*.22;
-  if(score<bestScore){bestScore=score;best={x:px,z:pz}}
- }
- return best;
-}
+// Active NPC movement uses only each actor's PerspectiveCamera and reachable visible-obstacle candidates.
 function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
 const FOREST_CHUNK=40,FOREST_RADIUS=1,forestChunks=new Map();let lastForestAnchor='';
 const navFloorGeometry=new THREE.PlaneGeometry(FOREST_CHUNK*5,FOREST_CHUNK*5);
