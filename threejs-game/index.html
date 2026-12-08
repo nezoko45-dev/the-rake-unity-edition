@@ -168,8 +168,8 @@ function rakeCameraWaypoint(actor,goal){
   const d=Math.hypot(obstacle.x-p.x,obstacle.z-p.z);
   if(d>22||!rakeCameraPointVisible(camera,obstacle.x,1.8,obstacle.z))continue;
   const radius=obstacle.r+.78;
-  for(let i=0;i<68;i++){
-   const a=i*Math.PI*2/68,x=obstacle.x+Math.cos(a)*radius,z=obstacle.z+Math.sin(a)*radius;
+  for(let i=0;i<18;i++){
+   const a=i*Math.PI*2/18,x=obstacle.x+Math.cos(a)*radius,z=obstacle.z+Math.sin(a)*radius;
    if(blocked(x,z)||!rakeBridgeClear(p.x,p.z,x,z))continue;
    const remaining=Math.hypot(goal.x-x,goal.z-z),travel=Math.hypot(x-p.x,z-p.z);
    const heading=Math.atan2(x-p.x,z-p.z),facing=actor.group.rotation.y;
