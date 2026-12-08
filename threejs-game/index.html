@@ -161,37 +161,41 @@ function rakeCameraWaypoint(actor,goal){
  camera.rotation.set(0,Math.atan2(goal.x-p.x,goal.z-p.z)+Math.PI,0);
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const candidates=[];
- // The goal stays active. A direct segment wins whenever the camera-visible scene is clear.
- if(rakeBridgeClear(p.x,p.z,goal.x,goal.z))candidates.push({x:goal.x,z:goal.z,direct:true});
- // Only objects actually inside this NPC's camera view can create detour candidates.
+ // Try the direct route first; movement still validates it before stepping.
+ if(rakeBridgeClear(p.x,p.z,goal.x,goal.z))candidates.push({x:goal.x,z:goal.z,direct:true,score:-1e6});
+ // Visible obstacles each contribute 68 evenly spaced positions around their perimeter.
  for(const obstacle of obstacles){
   const d=Math.hypot(obstacle.x-p.x,obstacle.z-p.z);
   if(d>22||!rakeCameraPointVisible(camera,obstacle.x,1.8,obstacle.z))continue;
   const radius=obstacle.r+.78;
-  for(let i=0;i<12;i++){
-   const a=i*Math.PI/6,x=obstacle.x+Math.cos(a)*radius,z=obstacle.z+Math.sin(a)*radius;
-   // The obstacle must be on-screen, but its safe escape points need not be.
-   // Keep every candidate the actor can physically reach, including near-side detours.
+  for(let i=0;i<68;i++){
+   const a=i*Math.PI*2/68,x=obstacle.x+Math.cos(a)*radius,z=obstacle.z+Math.sin(a)*radius;
    if(blocked(x,z)||!rakeBridgeClear(p.x,p.z,x,z))continue;
    const remaining=Math.hypot(goal.x-x,goal.z-z),travel=Math.hypot(x-p.x,z-p.z);
    const heading=Math.atan2(x-p.x,z-p.z),facing=actor.group.rotation.y;
    const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
-   candidates.push({x,z,direct:false,score:travel*.22+remaining+turn*.9+(rakeBridgeClear(x,z,goal.x,goal.z)?-2.2:0)});
+   const targetClear=rakeBridgeClear(x,z,goal.x,goal.z);
+   candidates.push({x,z,direct:false,score:travel*.22+remaining+turn*.9+(targetClear?-2.2:5),targetClear});
   }
  }
- candidates.sort((a,b)=>(a.direct?-1e6:a.score)-(b.direct?-1e6:b.score));
- return candidates[0]||null;
+ candidates.sort((a,b)=>a.score-b.score);
+ // Preserve ranked alternatives so a blocked first choice never stalls movement.
+ const unique=[];for(const c of candidates)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.35))unique.push(c);
+ return unique;
 }
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
  const p=actor.pos,dist=Math.hypot(goal.x-p.x,goal.z-p.z);if(dist<.5)return false;
- const choice=rakeCameraWaypoint(actor,goal);if(!choice)return false;
- const dx=choice.x-p.x,dz=choice.z-p.z,len=Math.hypot(dx,dz)||1;
- const step=Math.min(Math.max(0,speed*dt),len);
- const nx=p.x+dx/len*step,nz=p.z+dz/len*step;
- if(!rakeBridgeClear(p.x,p.z,nx,nz))return false;
- p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
- actor.group.rotation.y=Math.atan2(dx,dz);return true;
+ const choices=rakeCameraWaypoint(actor,goal);if(!choices?.length)return false;
+ for(const choice of choices){
+  const dx=choice.x-p.x,dz=choice.z-p.z,len=Math.hypot(dx,dz)||1;
+  const step=Math.min(Math.max(0,speed*dt),len);
+  const nx=p.x+dx/len*step,nz=p.z+dz/len*step;
+  if(!rakeBridgeClear(p.x,p.z,nx,nz))continue;
+  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
+  actor.group.rotation.y=Math.atan2(dx,dz);return true;
+ }
+ return false;
 }
 function setPath(actor,target){
  if(!actor?.pos||!target||![actor.pos.x,actor.pos.z,target.x,target.z].every(Number.isFinite)){if(actor){actor.pathGoal=null;actor.pathFailed=true}return}
