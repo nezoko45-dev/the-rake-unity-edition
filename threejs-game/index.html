@@ -180,14 +180,8 @@ function rakeRayWaypoint(actor,goal){
   const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
   candidates.push({x,z,direct:false,targetRayClear,travel,remaining,turn});
  }
- // Prefer a candidate with a clear ray to the goal. Otherwise choose the
- // candidate that makes the most progress toward the goal, then least travel.
- candidates.sort((a,b)=>
-  Number(b.targetRayClear)-Number(a.targetRayClear)||
-  a.remaining-b.remaining||
-  a.travel-b.travel||
-  a.turn-b.turn
- );
+ // Keep the radial candidates in their generated order. Candidate 0 is
+ // the start of the sequence; the follower does not rank or jump ahead.
  const unique=[];for(const c of candidates)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.35))unique.push(c);
  return unique;
 }
