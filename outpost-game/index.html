@@ -117,6 +117,39 @@ function rakeLineBlocked(actor,goal){
  }
  return false;
 }
+function rakeSegmentClear3D(ax,ay,az,bx,by,bz,radius=rakeNavMesh.agentRadius,obstacleList=obstacles){
+ const dx=bx-ax,dz=bz-az,horizontal=Math.hypot(dx,dz),dy=by-ay;
+ if(Math.abs(dy)>Math.max(.75,horizontal*.9))return false;
+ // Keep the center of the staircase as a clear lane over its continuous ramp surface.
+ const onStairs=Math.abs(ax)<=1.28&&Math.abs(bx)<=1.28&&az>=-39.2&&az<=-26.9&&bz>=-39.2&&bz<=-26.9;
+ if(onStairs){
+  const samples=Math.max(1,Math.ceil(horizontal/.18));
+  for(let i=0;i<=samples;i++){const t=i/samples,x=ax+dx*t,z=az+dz*t,y=ay+dy*t;if(Math.abs(y-firetowerGroundHeight(x,z))>.9)return false}
+  return true;
+ }
+ const lenSq=dx*dx+dz*dz;
+ for(const o of obstacleList){
+  const reach=rakeCutoutRadius(o,radius),sx=ax-o.x,sz=az-o.z,ex=bx-o.x,ez=bz-o.z;
+  const startDist=Math.hypot(sx,sz),endDist=Math.hypot(ex,ez);
+  if(startDist<reach){
+   const outward=sx*dx+sz*dz;
+   if(outward<=0||endDist<=startDist+.002)return false;
+   const t=THREE.MathUtils.clamp(-(sx*dx+sz*dz)/Math.max(lenSq,1e-9),0,1);
+   if(t>.001)return false;
+   continue;
+  }
+  const t=THREE.MathUtils.clamp(-(sx*dx+sz*dz)/Math.max(lenSq,1e-9),0,1);
+  const px=sx+dx*t,pz=sz+dz*t;
+  if(px*px+pz*pz<reach*reach)return false;
+ }
+ const samples=Math.max(1,Math.ceil(horizontal/.24));
+ for(let i=0;i<=samples;i++){
+  const t=i/samples,x=ax+dx*t,z=az+dz*t,y=ay+dy*t;
+  if(Math.abs(y-firetowerGroundHeight(x,z))>.82)return false;
+  if(firetowerBeamBlocks(x,z,y,radius,1.9))return false;
+ }
+ return groundPointWalkable(bx,bz);
+}
 function rakeFootHeight(group){const offset=Number.isFinite(group?.userData?.firetowerGroundOffset)?group.userData.firetowerGroundOffset:0;return (group?.position?.y||0)-offset;}
 const RAKE_CANDIDATE_CONFIG={candidateLimit:68,cornerSamples:12,cornerPadding:.58,replanSeconds:.22,targetReplanDistance:.65};
 let rakeCandidateGizmosVisible=false;
