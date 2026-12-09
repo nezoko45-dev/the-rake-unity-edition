@@ -165,48 +165,49 @@ function rakeRaySegmentClear(ax,az,bx,bz,radius=.58){
  return !rakeRayFirstBlocker(ax,az,bx,bz,radius);
 }
 function rakeRayWaypoint(actor,goal){
- const p=actor.pos;
- // The single target ray decides whether the actor can move straight to its goal.
- const blocker=rakeRayFirstBlocker(p.x,p.z,goal.x,goal.z,.58);
- if(!blocker)return [{x:goal.x,z:goal.z,direct:true,score:-1e6}];
- const obstacle=blocker.obstacle,radius=obstacle.r+.82,candidates=[];
- // If the target ray is blocked, fan multiple candidate rays around that object.
- for(let i=0;i<32;i++){
-  const angle=i*Math.PI*2/32,x=obstacle.x+Math.cos(angle)*radius,z=obstacle.z+Math.sin(angle)*radius;
-  if(blocked(x,z)||!rakeRaySegmentClear(p.x,p.z,x,z,.58))continue;
-  const targetRayClear=rakeRaySegmentClear(x,z,goal.x,goal.z,.58);
-  const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(goal.x-x,goal.z-z);
-  const heading=Math.atan2(x-p.x,z-p.z),facing=actor.group.rotation.y;
-  const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
-  candidates.push({x,z,direct:false,targetRayClear,travel,remaining,turn});
- }
- // Keep the radial candidates in their generated order. Candidate 0 is
- // the start of the sequence; the follower does not rank or jump ahead.
- const unique=[];for(const c of candidates)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.35))unique.push(c);
- return unique;
+  const p=actor.pos,blocker=rakeRayFirstBlocker(p.x,p.z,goal.x,goal.z,.58);
+  if(!blocker)return [{x:goal.x,z:goal.z,direct:true}];
+  const obstacle=blocker.obstacle,radius=obstacle.r+.82,ring=[];
+  // Keep all 32 perimeter samples in angular order so the detour is a
+  // continuous curved chain around the blocking object.
+  for(let i=0;i<32;i++){const angle=i*Math.PI*2/32;ring.push({x:obstacle.x+Math.cos(angle)*radius,z:obstacle.z+Math.sin(angle)*radius,index:i})}
+  const valid=ring.map(c=>!blocked(c.x,c.z)),routes=[];
+  for(let start=0;start<32;start++){
+    if(!valid[start]||!rakeRaySegmentClear(p.x,p.z,ring[start].x,ring[start].z,.58))continue;
+    for(const dir of [1,-1]){
+      const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
+      for(let step=0;step<32;step++){
+        const index=(start+dir*step+64)%32,c=ring[index];
+        if(!valid[index]||!rakeRaySegmentClear(previous.x,previous.z,c.x,c.z,.58)){ok=false;break}
+        chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
+        if(rakeRaySegmentClear(c.x,c.z,goal.x,goal.z,.58)){
+          chain.push({x:goal.x,z:goal.z,direct:true});cost+=Math.hypot(goal.x-c.x,goal.z-c.z);finished=true;break;
+        }
+      }
+      if(ok&&finished)routes.push({chain,cost});
+    }
+  }
+  routes.sort((a,b)=>a.cost-b.cost);
+  return routes[0]?.chain||[];
 }
 function movePath(actor,speed,dt){
- const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
- const p=actor.pos,dist=Math.hypot(goal.x-p.x,goal.z-p.z);if(dist<.5){actor.candidateWaypoint=null;return false}
- // Persist each generated candidate as a waypoint. After reaching it, recast
- // the main target ray and generate the next waypoint only if still obstructed.
- if(actor.candidateTarget&&Math.hypot(actor.candidateTarget.x-goal.x,actor.candidateTarget.z-goal.z)>2.2)actor.candidateWaypoint=null;
- actor.candidateTarget={x:goal.x,z:goal.z};
- let waypoint=actor.candidateWaypoint;
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.5){waypoint=null;actor.candidateWaypoint=null}
- if(waypoint&&!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){waypoint=null;actor.candidateWaypoint=null}
- if(!waypoint){
-  const choices=rakeRayWaypoint(actor,goal);if(!choices?.length)return false;
-  const next=choices[0];
-  waypoint=next.direct?{x:goal.x,z:goal.z,direct:true}:{x:next.x,z:next.z,direct:false};
-  actor.candidateWaypoint=waypoint;
- }
- const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
- if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){actor.candidateWaypoint=null;return false}
- const step=Math.min(Math.max(0,speed*dt),len),nx=p.x+dx/len*step,nz=p.z+dz/len*step;
- if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58)){actor.candidateWaypoint=null;return false}
- p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
- actor.group.rotation.y=Math.atan2(dx,dz);return true;
+  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
+  const p=actor.pos;
+  if(actor.candidateTarget&&Math.hypot(actor.candidateTarget.x-goal.x,actor.candidateTarget.z-goal.z)>2.2){actor.candidateChain=null;actor.candidateIndex=0}
+  actor.candidateTarget={x:goal.x,z:goal.z};
+  let chain=actor.candidateChain,index=actor.candidateIndex||0;
+  if(chain&&index<chain.length&&Math.hypot(chain[index].x-p.x,chain[index].z-p.z)<.5)index++;
+  if(chain&&index<chain.length&&!rakeRaySegmentClear(p.x,p.z,chain[index].x,chain[index].z,.58)){chain=null;index=0}
+  if(!chain||index>=chain.length){
+    chain=rakeRayWaypoint(actor,goal);if(!chain?.length)return false;
+    index=0;actor.candidateChain=chain;
+  }
+  const waypoint=chain[index],dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
+  if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){actor.candidateChain=null;actor.candidateIndex=0;return false}
+  const step=Math.min(Math.max(0,speed*dt),len),nx=p.x+dx/len*step,nz=p.z+dz/len*step;
+  if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58)){actor.candidateChain=null;actor.candidateIndex=0;return false}
+  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;actor.candidateIndex=index;
+  actor.group.rotation.y=Math.atan2(dx,dz);return true;
 }
 function setPath(actor,target){
  if(!actor?.pos||!target||![actor.pos.x,actor.pos.z,target.x,target.z].every(Number.isFinite)){if(actor){actor.pathGoal=null;actor.pathFailed=true}return}
@@ -214,7 +215,7 @@ function setPath(actor,target){
 }
 function respawnPlayer(){player.alive=true;player.hp=100;player.attack=0;const spawn=new THREE.Vector3(0,2.05,8);controls.getObject().position.copy(spawn);player.pos=controls.getObject().position;player.respawn=0;controls.getObject().updateMatrixWorld(true);notify('You have respawned!');}
 function notify(t,duration=2300){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notify.timer);notify.timer=setTimeout(()=>n.style.display='none',duration)}
-function respawn(a){a.alive=true;a.downed=false;a.bleedout=0;a.rakeHits=0;a.hp=a.maxHp||65;a.group.visible=true;if(a.kind==='ally')a.spawn=randomAISpawn();a.pos.copy(a.spawn||(a.isRake?RAKE_SPAWN:new THREE.Vector3(-43,0,-43)));a.group.position.copy(a.pos);a.pathGoal=null;a.pathIndex=0;a.candidateWaypoint=null;a.candidateTarget=null;if(a.isRake)notify('The Rake has returned...')}
+function respawn(a){a.alive=true;a.downed=false;a.bleedout=0;a.rakeHits=0;a.hp=a.maxHp||65;a.group.visible=true;if(a.kind==='ally')a.spawn=randomAISpawn();a.pos.copy(a.spawn||(a.isRake?RAKE_SPAWN:new THREE.Vector3(-43,0,-43)));a.group.position.copy(a.pos);a.pathGoal=null;a.pathIndex=0;a.candidateWaypoint=null;a.candidateChain=null;a.candidateIndex=0;a.candidateTarget=null;if(a.isRake)notify('The Rake has returned...')}
 let fireCooldown=0,playerAttackHeld=false;addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||!player.alive)return;playerAttackHeld=true;strikeRake()});addEventListener('mouseup',e=>{if(e.button===0)playerAttackHeld=false});addEventListener('blur',()=>playerAttackHeld=false);
 function strikeRake(){if(!player.alive||player.attack>0)return;player.attack=.32;if(rake.alive&&distance(player.pos,rake.pos)<3.5){damage(rake,22);notify('You struck the Rake!')}}
 function updateAlly(a,dt){
