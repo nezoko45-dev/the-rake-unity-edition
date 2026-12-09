@@ -195,14 +195,10 @@ function rakeBuildCurvedCandidateChain(actor,goal,blocker){
   return routes[0]?.chain||[];
 }
 function rakeSmoothRoute(points,segmentClear){
- if(!Array.isArray(points)||points.length<3)return points||[];
- const anchors=points.map(p=>new THREE.Vector3(p.x,0,p.z));
- const curve=new THREE.CatmullRomCurve3(anchors,false,"centripetal",.22);
- const sampled=curve.getPoints(Math.max(anchors.length*8,24)).map((p,i)=>({x:p.x,z:p.z,direct:i===Math.max(anchors.length*8,24)}));
- // Keep the smoothed curve only when every short segment remains collision-free.
- for(let i=1;i<sampled.length;i++)if(!segmentClear(sampled[i-1].x,sampled[i-1].z,sampled[i].x,sampled[i].z))return points;
- sampled[0]={...points[0]};sampled[sampled.length-1]={...points[points.length-1]};
- return sampled;
+ // Keep every generated obstacle candidate as an exact trail waypoint.
+ // The 64-point candidate contour already defines the curved path; do not
+ // interpolate between candidates and let the visible trail drift off-chain.
+ return Array.isArray(points)?points.map(p=>({x:p.x,z:p.z,direct:!!p.direct})):[];
 }
 function rakeSetRouteLine(actor,points){
  points=rakeSmoothRoute(points,(ax,az,bx,bz)=>rakeRaySegmentClear(ax,az,bx,bz,.58));
