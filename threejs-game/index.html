@@ -208,7 +208,7 @@ function rakeBuildCurvedCandidateChain(actor,goal,blocker){
 function rakeGetNavigationChain(actor,goal){
   const blocker=rakeRayDetectTargetBlocker(actor,goal);
   const chain=!blocker?[{x:goal.x,z:goal.z,direct:true}]:rakeBuildCurvedCandidateChain(actor,goal,blocker);
-  return rakeSetRouteLine(actor,[{x:actor.pos.x,z:actor.pos.z},...chain]);
+  return rakeSetRouteLine(actor,[{x:actor.pos.x,z:actor.pos.z},...chain]).slice(1);
 }
 
 function movePath(actor,speed,dt){
