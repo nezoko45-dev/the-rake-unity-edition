@@ -191,6 +191,9 @@ function movePath(actor,speed,dt){
  // Try ranked candidates in order. A failed candidate ray never stalls the actor.
  for(const choice of choices){
   const dx=choice.x-p.x,dz=choice.z-p.z,len=Math.hypot(dx,dz)||1;
+  // Re-trace the complete candidate ray immediately before using it. If an
+  // obstacle blocks this candidate, continue through the remaining visible rays.
+  if(!rakeRaySegmentClear(p.x,p.z,choice.x,choice.z,.58))continue;
   const step=Math.min(Math.max(0,speed*dt),len);
   const nx=p.x+dx/len*step,nz=p.z+dz/len*step;
   if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58))continue;
