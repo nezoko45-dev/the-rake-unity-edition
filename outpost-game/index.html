@@ -141,7 +141,9 @@ function rakeUpdateChosenBeamGizmo(route){
  if(!rakeBeamGizmosVisible)return;
  if(rakeBeamChosenLine){rakeBeamGizmoGroup.remove(rakeBeamChosenLine);rakeBeamChosenLine.geometry.dispose();rakeBeamChosenLine=null}
  if(!route?.length||!rake)return;
- const rakeOffset=Number.isFinite(rake.userData.firetowerGroundOffset)?rake.userData.firetowerGroundOffset:0;const points=[new THREE.Vector3(rake.position.x,rake.position.y-rakeOffset+.31,rake.position.z),...route.map(p=>new THREE.Vector3(p.x,(p.y??firetowerGroundHeight(p.x,p.z))+.31,p.z))];
+ const rakeOffset=Number.isFinite(rake.userData.firetowerGroundOffset)?rake.userData.firetowerGroundOffset:0;
+ const trail=rake.userData.rakeBeamTrail;
+ const points=trail?.length>1?trail.map(p=>new THREE.Vector3(p.x,p.y+.31,p.z)):[new THREE.Vector3(rake.position.x,rake.position.y-rakeOffset+.31,rake.position.z),...route.map(p=>new THREE.Vector3(p.x,(p.y??firetowerGroundHeight(p.x,p.z))+.31,p.z))];
  const geometry=new THREE.BufferGeometry().setFromPoints(points);
  rakeBeamChosenLine=new THREE.Line(geometry,rakeBeamChosenMaterial);rakeBeamChosenLine.renderOrder=1002;rakeBeamGizmoGroup.add(rakeBeamChosenLine);
 }
