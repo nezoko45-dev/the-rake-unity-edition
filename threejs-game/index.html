@@ -193,21 +193,26 @@ function rakeRayWaypoint(actor,goal){
 }
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
- const p=actor.pos,dist=Math.hypot(goal.x-p.x,goal.z-p.z);if(dist<.5)return false;
- const choices=rakeRayWaypoint(actor,goal);if(!choices?.length)return false;
- // Try ranked candidates in order. A failed candidate ray never stalls the actor.
- for(const choice of choices){
-  const dx=choice.x-p.x,dz=choice.z-p.z,len=Math.hypot(dx,dz)||1;
-  // Re-trace the complete candidate ray immediately before using it. If an
-  // obstacle blocks this candidate, continue through the remaining visible rays.
-  if(!rakeRaySegmentClear(p.x,p.z,choice.x,choice.z,.58))continue;
-  const step=Math.min(Math.max(0,speed*dt),len);
-  const nx=p.x+dx/len*step,nz=p.z+dz/len*step;
-  if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58))continue;
-  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
-  actor.group.rotation.y=Math.atan2(dx,dz);return true;
+ const p=actor.pos,dist=Math.hypot(goal.x-p.x,goal.z-p.z);if(dist<.5){actor.candidateWaypoint=null;return false}
+ // Persist each generated candidate as a waypoint. After reaching it, recast
+ // the main target ray and generate the next waypoint only if still obstructed.
+ if(actor.candidateTarget&&Math.hypot(actor.candidateTarget.x-goal.x,actor.candidateTarget.z-goal.z)>2.2)actor.candidateWaypoint=null;
+ actor.candidateTarget={x:goal.x,z:goal.z};
+ let waypoint=actor.candidateWaypoint;
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.5){waypoint=null;actor.candidateWaypoint=null}
+ if(waypoint&&!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){waypoint=null;actor.candidateWaypoint=null}
+ if(!waypoint){
+  const choices=rakeRayWaypoint(actor,goal);if(!choices?.length)return false;
+  const next=choices[0];
+  waypoint=next.direct?{x:goal.x,z:goal.z,direct:true}:{x:next.x,z:next.z,direct:false};
+  actor.candidateWaypoint=waypoint;
  }
- return false;
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
+ if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){actor.candidateWaypoint=null;return false}
+ const step=Math.min(Math.max(0,speed*dt),len),nx=p.x+dx/len*step,nz=p.z+dz/len*step;
+ if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58)){actor.candidateWaypoint=null;return false}
+ p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
+ actor.group.rotation.y=Math.atan2(dx,dz);return true;
 }
 function setPath(actor,target){
  if(!actor?.pos||!target||![actor.pos.x,actor.pos.z,target.x,target.z].every(Number.isFinite)){if(actor){actor.pathGoal=null;actor.pathFailed=true}return}
