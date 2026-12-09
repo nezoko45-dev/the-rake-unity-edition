@@ -178,9 +178,16 @@ function rakeRayWaypoint(actor,goal){
   const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(goal.x-x,goal.z-z);
   const heading=Math.atan2(x-p.x,z-p.z),facing=actor.group.rotation.y;
   const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
-  candidates.push({x,z,direct:false,targetRayClear,score:travel*.18+remaining+turn*.55+(targetRayClear?-3.5:3.5)});
+  candidates.push({x,z,direct:false,targetRayClear,travel,remaining,turn});
  }
- candidates.sort((a,b)=>a.score-b.score);
+ // Prefer a candidate with a clear ray to the goal. Otherwise choose the
+ // candidate that makes the most progress toward the goal, then least travel.
+ candidates.sort((a,b)=>
+  Number(b.targetRayClear)-Number(a.targetRayClear)||
+  a.remaining-b.remaining||
+  a.travel-b.travel||
+  a.turn-b.turn
+ );
  const unique=[];for(const c of candidates)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.35))unique.push(c);
  return unique;
 }
