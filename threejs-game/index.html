@@ -193,11 +193,22 @@ function rakeBuildCurvedCandidateChain(actor,goal,blocker){
   }
   routes.sort((a,b)=>a.cost-b.cost);
   return routes[0]?.chain||[];
-}function rakeGetNavigationChain(actor,goal){
+}function rakeSetRouteLine(actor,points){
+ if(!actor.routeLine){
+  const geometry=new THREE.BufferGeometry();
+  const material=new THREE.LineBasicMaterial({color:0xff4b35,transparent:true,opacity:.9,depthWrite:false});
+  actor.routeLine=new THREE.Line(geometry,material);actor.routeLine.frustumCulled=false;scene.add(actor.routeLine);
+ }
+ const route=points.map(p=>new THREE.Vector3(p.x,.24,p.z));
+ actor.routeLine.geometry.setFromPoints(route);actor.routeLine.geometry.computeBoundingSphere();
+ actor.routeLine.userData.routePoints=points.map(p=>({x:p.x,z:p.z,direct:!!p.direct}));
+ actor.routeLine.visible=points.length>1;
+ return actor.routeLine.userData.routePoints;
+}
+function rakeGetNavigationChain(actor,goal){
   const blocker=rakeRayDetectTargetBlocker(actor,goal);
-  if(!blocker)return [{x:goal.x,z:goal.z,direct:true}];
-  // Candidate generation builds the curved route independently of ray detection.
-  return rakeBuildCurvedCandidateChain(actor,goal,blocker);
+  const chain=!blocker?[{x:goal.x,z:goal.z,direct:true}]:rakeBuildCurvedCandidateChain(actor,goal,blocker);
+  return rakeSetRouteLine(actor,[{x:actor.pos.x,z:actor.pos.z},...chain]);
 }
 
 function movePath(actor,speed,dt){
@@ -206,6 +217,7 @@ function movePath(actor,speed,dt){
   if(actor.candidateTarget&&Math.hypot(actor.candidateTarget.x-goal.x,actor.candidateTarget.z-goal.z)>2.2){actor.candidateChain=null;actor.candidateIndex=0}
   actor.candidateTarget={x:goal.x,z:goal.z};
   let chain=actor.candidateChain,index=actor.candidateIndex||0;
+  if(chain&&actor.routeLine?.userData?.routePoints)chain=actor.routeLine.userData.routePoints.slice(1);
   if(chain&&index<chain.length&&Math.hypot(chain[index].x-p.x,chain[index].z-p.z)<.5)index++;
   if(chain&&index<chain.length&&!rakeRaySegmentClear(p.x,p.z,chain[index].x,chain[index].z,.58)){chain=null;index=0}
   if(!chain||index>=chain.length){
