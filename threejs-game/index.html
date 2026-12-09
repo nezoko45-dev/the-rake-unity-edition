@@ -193,7 +193,19 @@ function rakeBuildCurvedCandidateChain(actor,goal,blocker){
   }
   routes.sort((a,b)=>a.cost-b.cost);
   return routes[0]?.chain||[];
-}function rakeSetRouteLine(actor,points){
+}
+function rakeSmoothRoute(points,segmentClear){
+ if(!Array.isArray(points)||points.length<3)return points||[];
+ const anchors=points.map(p=>new THREE.Vector3(p.x,0,p.z));
+ const curve=new THREE.CatmullRomCurve3(anchors,false,"centripetal",.22);
+ const sampled=curve.getPoints(Math.max(anchors.length*8,24)).map((p,i)=>({x:p.x,z:p.z,direct:i===Math.max(anchors.length*8,24)}));
+ // Keep the smoothed curve only when every short segment remains collision-free.
+ for(let i=1;i<sampled.length;i++)if(!segmentClear(sampled[i-1].x,sampled[i-1].z,sampled[i].x,sampled[i].z))return points;
+ sampled[0]={...points[0]};sampled[sampled.length-1]={...points[points.length-1]};
+ return sampled;
+}
+function rakeSetRouteLine(actor,points){
+ points=rakeSmoothRoute(points,(ax,az,bx,bz)=>rakeRaySegmentClear(ax,az,bx,bz,.58));
  if(!actor.routeLine){
   const geometry=new THREE.BufferGeometry();
   const material=new THREE.LineBasicMaterial({color:0xff4b35,transparent:true,opacity:.9,depthWrite:false});
