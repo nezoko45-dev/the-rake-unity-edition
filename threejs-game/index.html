@@ -164,9 +164,12 @@ function rakeRayFirstBlocker(ax,az,bx,bz,radius=.58){
 function rakeRaySegmentClear(ax,az,bx,bz,radius=.58){
  return !rakeRayFirstBlocker(ax,az,bx,bz,radius);
 }
-function rakeRayWaypoint(actor,goal){
-  const p=actor.pos,blocker=rakeRayFirstBlocker(p.x,p.z,goal.x,goal.z,.58);
-  if(!blocker)return [{x:goal.x,z:goal.z,direct:true}];
+function rakeRayDetectTargetBlocker(actor,goal){
+  const p=actor.pos;
+  // The target ray only detects the first blocker; it does not choose or follow a detour.
+  return rakeRayFirstBlocker(p.x,p.z,goal.x,goal.z,.58);
+}
+function rakeBuildCurvedCandidateChain(actor,goal,blocker){
   const obstacle=blocker.obstacle,radius=obstacle.r+.82,ring=[];
   // Dense angular samples create a smooth curved chain around the blocker.
   // Movement advances through neighboring candidates in order, never across
@@ -190,7 +193,13 @@ function rakeRayWaypoint(actor,goal){
   }
   routes.sort((a,b)=>a.cost-b.cost);
   return routes[0]?.chain||[];
+}function rakeGetNavigationChain(actor,goal){
+  const blocker=rakeRayDetectTargetBlocker(actor,goal);
+  if(!blocker)return [{x:goal.x,z:goal.z,direct:true}];
+  // Candidate generation builds the curved route independently of ray detection.
+  return rakeBuildCurvedCandidateChain(actor,goal,blocker);
 }
+
 function movePath(actor,speed,dt){
   const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
   const p=actor.pos;
@@ -200,7 +209,7 @@ function movePath(actor,speed,dt){
   if(chain&&index<chain.length&&Math.hypot(chain[index].x-p.x,chain[index].z-p.z)<.5)index++;
   if(chain&&index<chain.length&&!rakeRaySegmentClear(p.x,p.z,chain[index].x,chain[index].z,.58)){chain=null;index=0}
   if(!chain||index>=chain.length){
-    chain=rakeRayWaypoint(actor,goal);if(!chain?.length)return false;
+    chain=rakeGetNavigationChain(actor,goal);if(!chain?.length)return false;
     index=0;actor.candidateChain=chain;
   }
   const waypoint=chain[index],dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
