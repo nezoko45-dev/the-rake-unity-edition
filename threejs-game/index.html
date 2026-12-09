@@ -150,48 +150,50 @@ function walkablePoint(x,z){return !blocked(x,z)}
 const rakeGroundRay=new THREE.Raycaster();const rakeGroundOrigin=new THREE.Vector3();const rakeGroundDown=new THREE.Vector3(0,-1,0);
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const x=actor.pos.x,z=actor.pos.z;rakeGroundOrigin.set(x,120,z);rakeGroundRay.set(rakeGroundOrigin,rakeGroundDown);rakeGroundRay.far=240;const hits=rakeGroundRay.intersectObject(ground,false);if(!hits.length)return;const targetY=hits[0].point.y+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
-function rakeCameraPointVisible(camera,x,y,z){
- const q=new THREE.Vector3(x,y,z).project(camera);
- return q.z>-1&&q.z<1&&Math.abs(q.x)<=1.08&&Math.abs(q.y)<=1.08;
-}
-function rakeCameraWaypoint(actor,goal){
- const p=actor.pos,ud=actor.userData||(actor.userData={});
- const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
- camera.position.set(p.x,1.35,p.z);
- camera.rotation.set(0,Math.atan2(goal.x-p.x,goal.z-p.z)+Math.PI,0);
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const candidates=[];
- // Try the direct route first; movement still validates it before stepping.
- if(rakeBridgeClear(p.x,p.z,goal.x,goal.z))candidates.push({x:goal.x,z:goal.z,direct:true,score:-1e6});
- // Visible obstacles each contribute 68 evenly spaced positions around their perimeter.
+function rakeRayFirstBlocker(ax,az,bx,bz,radius=.58){
+ const dx=bx-ax,dz=bz-az,lenSq=dx*dx+dz*dz;
+ if(lenSq<1e-8)return null;
+ let best=null;
  for(const obstacle of obstacles){
-  const d=Math.hypot(obstacle.x-p.x,obstacle.z-p.z);
-  if(d>22||!rakeCameraPointVisible(camera,obstacle.x,1.8,obstacle.z))continue;
-  const radius=obstacle.r+.78;
-  for(let i=0;i<18;i++){
-   const a=i*Math.PI*2/18,x=obstacle.x+Math.cos(a)*radius,z=obstacle.z+Math.sin(a)*radius;
-   if(blocked(x,z)||!rakeBridgeClear(p.x,p.z,x,z))continue;
-   const remaining=Math.hypot(goal.x-x,goal.z-z),travel=Math.hypot(x-p.x,z-p.z);
-   const heading=Math.atan2(x-p.x,z-p.z),facing=actor.group.rotation.y;
-   const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
-   const targetClear=rakeBridgeClear(x,z,goal.x,goal.z);
-   candidates.push({x,z,direct:false,score:travel*.22+remaining+turn*.9+(targetClear?-2.2:5),targetClear});
-  }
+  const t=THREE.MathUtils.clamp(((obstacle.x-ax)*dx+(obstacle.z-az)*dz)/lenSq,0,1);
+  const x=ax+dx*t,z=az+dz*t,clearance=obstacle.r+radius;
+  if(Math.hypot(x-obstacle.x,z-obstacle.z)<clearance&&(!best||t<best.t))best={obstacle,t};
+ }
+ return best;
+}
+function rakeRaySegmentClear(ax,az,bx,bz,radius=.58){
+ return !rakeRayFirstBlocker(ax,az,bx,bz,radius);
+}
+function rakeRayWaypoint(actor,goal){
+ const p=actor.pos;
+ // The single target ray decides whether the actor can move straight to its goal.
+ const blocker=rakeRayFirstBlocker(p.x,p.z,goal.x,goal.z,.58);
+ if(!blocker)return [{x:goal.x,z:goal.z,direct:true,score:-1e6}];
+ const obstacle=blocker.obstacle,radius=obstacle.r+.82,candidates=[];
+ // If the target ray is blocked, fan multiple candidate rays around that object.
+ for(let i=0;i<32;i++){
+  const angle=i*Math.PI*2/32,x=obstacle.x+Math.cos(angle)*radius,z=obstacle.z+Math.sin(angle)*radius;
+  if(blocked(x,z)||!rakeRaySegmentClear(p.x,p.z,x,z,.58))continue;
+  const targetRayClear=rakeRaySegmentClear(x,z,goal.x,goal.z,.58);
+  const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(goal.x-x,goal.z-z);
+  const heading=Math.atan2(x-p.x,z-p.z),facing=actor.group.rotation.y;
+  const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
+  candidates.push({x,z,direct:false,targetRayClear,score:travel*.18+remaining+turn*.55+(targetRayClear?-3.5:3.5)});
  }
  candidates.sort((a,b)=>a.score-b.score);
- // Preserve ranked alternatives so a blocked first choice never stalls movement.
  const unique=[];for(const c of candidates)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.35))unique.push(c);
  return unique;
 }
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
  const p=actor.pos,dist=Math.hypot(goal.x-p.x,goal.z-p.z);if(dist<.5)return false;
- const choices=rakeCameraWaypoint(actor,goal);if(!choices?.length)return false;
+ const choices=rakeRayWaypoint(actor,goal);if(!choices?.length)return false;
+ // Try ranked candidates in order. A failed candidate ray never stalls the actor.
  for(const choice of choices){
   const dx=choice.x-p.x,dz=choice.z-p.z,len=Math.hypot(dx,dz)||1;
   const step=Math.min(Math.max(0,speed*dt),len);
   const nx=p.x+dx/len*step,nz=p.z+dz/len*step;
-  if(!rakeBridgeClear(p.x,p.z,nx,nz))continue;
+  if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58))continue;
   p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
   actor.group.rotation.y=Math.atan2(dx,dz);return true;
  }
