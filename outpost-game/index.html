@@ -117,6 +117,7 @@ function rakeLineBlocked(actor,goal){
  }
  return false;
 }
+function rakeFootHeight(group){const offset=Number.isFinite(group?.userData?.firetowerGroundOffset)?group.userData.firetowerGroundOffset:0;return (group?.position?.y||0)-offset;}
 const RAKE_CANDIDATE_CONFIG={candidateLimit:68,cornerSamples:12,cornerPadding:.58,replanSeconds:.22,targetReplanDistance:.65};
 let rakeCandidateGizmosVisible=false;
 const rakeCandidateGizmoGroup=new THREE.Group();rakeCandidateGizmoGroup.name='Rake Steering Candidates';scene.add(rakeCandidateGizmoGroup);
