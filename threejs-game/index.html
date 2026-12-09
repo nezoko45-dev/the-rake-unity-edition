@@ -168,16 +168,17 @@ function rakeRayWaypoint(actor,goal){
   const p=actor.pos,blocker=rakeRayFirstBlocker(p.x,p.z,goal.x,goal.z,.58);
   if(!blocker)return [{x:goal.x,z:goal.z,direct:true}];
   const obstacle=blocker.obstacle,radius=obstacle.r+.82,ring=[];
-  // Keep all 32 perimeter samples in angular order so the detour is a
-  // continuous curved chain around the blocking object.
-  for(let i=0;i<32;i++){const angle=i*Math.PI*2/32;ring.push({x:obstacle.x+Math.cos(angle)*radius,z:obstacle.z+Math.sin(angle)*radius,index:i})}
+  // Dense angular samples create a smooth curved chain around the blocker.
+  // Movement advances through neighboring candidates in order, never across
+  // the circle's interior or straight to a later candidate.
+  for(let i=0;i<64;i++){const angle=i*Math.PI*2/64;ring.push({x:obstacle.x+Math.cos(angle)*radius,z:obstacle.z+Math.sin(angle)*radius,index:i})}
   const valid=ring.map(c=>!blocked(c.x,c.z)),routes=[];
-  for(let start=0;start<32;start++){
+  for(let start=0;start<64;start++){
     if(!valid[start]||!rakeRaySegmentClear(p.x,p.z,ring[start].x,ring[start].z,.58))continue;
     for(const dir of [1,-1]){
       const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
-      for(let step=0;step<32;step++){
-        const index=(start+dir*step+64)%32,c=ring[index];
+      for(let step=0;step<64;step++){
+        const index=(start+dir*step+128)%64,c=ring[index];
         if(!valid[index]||!rakeRaySegmentClear(previous.x,previous.z,c.x,c.z,.58)){ok=false;break}
         chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
         if(rakeRaySegmentClear(c.x,c.z,goal.x,goal.z,.58)){
