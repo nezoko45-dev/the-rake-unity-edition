@@ -88,7 +88,7 @@ function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.f
    footprints; no navmesh, raycasts, triangle graph, or portal routing. */
 // Two-ray steering: a target ray checks the direct chase line, while a
 // wall ray finds the nearest obstacle and guides the Rake along its edge.
-/* Multi-step visible-corner candidate steering over continuous JSON ground cutouts. */
+/* Generate reachable obstacle candidates and steer directly toward the best one. */
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding;
  const minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
@@ -323,7 +323,7 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat){rakeToggleCandidateGizmos();notice(rakeCandidateGizmosVisible?'CANDIDATE GIZMOS · ON':'BEAM SEARCH GIZMOS · OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat){rakeToggleCandidateGizmos();notice(rakeCandidateGizmosVisible?'CANDIDATE GIZMOS · ON':'CANDIDATE GIZMOS · OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
