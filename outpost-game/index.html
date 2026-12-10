@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · Steering-vector candidate navigation<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: 9-section camera depth<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -27,12 +27,13 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  const p=actorRoot.position;
  camera.position.set(p.x,p.y+eyeHeight,p.z);
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
- const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear;
+ const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear,oldBackground=scene.background,oldClearColor=renderer.getClearColor(new THREE.Color()),oldClearAlpha=renderer.getClearAlpha();
  let sections=null;
  try{
   actorRoot.visible=false;
   scene.updateMatrixWorld(true);
   scene.overrideMaterial=aiDepthMaterial;
+  scene.background=null;renderer.setClearColor(0xffffff,1);
   renderer.autoClear=true;
   renderer.setRenderTarget(aiDepthTarget);
   renderer.clear(true,true,true);
@@ -43,6 +44,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    const values=[];
    for(let py=0;py<ch;py+=1)for(let px=0;px<cw;px+=1){
     const x=col*cw+px,y=31-(row*ch+py),i=(y*48+x)*4;
+    if(aiDepthPixels[i]===255&&aiDepthPixels[i+1]===255&&aiDepthPixels[i+2]===255&&aiDepthPixels[i+3]===255)continue;
     const d=aiDepthPixels[i]/255+aiDepthPixels[i+1]/65025+aiDepthPixels[i+2]/16581375+aiDepthPixels[i+3]/4228250625;
     if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z))values.push(z)}
    }
@@ -55,7 +57,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
  finally{
   renderer.setRenderTarget(oldTarget);
-  scene.overrideMaterial=oldOverride;
+  scene.overrideMaterial=oldOverride;scene.background=oldBackground;renderer.setClearColor(oldClearColor,oldClearAlpha);
   renderer.autoClear=oldAutoClear;
   actorRoot.visible=wasVisible;
  }
