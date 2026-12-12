@@ -406,7 +406,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  if(visibleObstacle&&ud.rakeFovSteeringHold){ud.rakeFovSteeringHold.x=steerX;ud.rakeFovSteeringHold.z=steerZ;}
  let vectorYaw=Math.atan2(steerX,steerZ);
  // Commit to one heading for the complete obstacle/FOV episode.
- const fovEpisodeActive=pathBlocked||horizontalFov>30.5;
+ const fovEpisodeActive=horizontalFov>30.5;
  if(!fovEpisodeActive)ud.rakeFovDirectionLock=null;
  const directionLock=ud.rakeFovDirectionLock;
  const steeringArc=THREE.MathUtils.degToRad(horizontalFov);
