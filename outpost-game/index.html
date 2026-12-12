@@ -106,7 +106,7 @@ const treeDummy=new THREE.Object3D(),treeUp=new THREE.Vector3(0,1,0),treeDirecti
 const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d),greenC=new THREE.Color(0x203923);
 function pine(x,z,h,obs,foliage,trunks){
  const treeH=h*1.65,trunkH=treeH*.52;
- const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:1.2,clearance:0,meshes:[]};
+ const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.48,clearance:0,meshes:[]};
  treeDummy.position.set(x,trunkH/2,z);treeDummy.quaternion.identity();treeDummy.scale.set(1,trunkH,1);treeDummy.updateMatrix();
  trunks.setMatrixAt(trunks.userData.instanceCount++,treeDummy.matrix);
  let index=foliage.userData.instanceCount;
@@ -190,7 +190,7 @@ function rakeLineBlocked(actor,goal){
  for(const o of obstacles){
   const t=((o.x-actor.pos.x)*dx+(o.z-actor.pos.z)*dz)/lenSq;
   if(t<=.025||t>=.985)continue;
-  const px=actor.pos.x+dx*t,pz=actor.pos.z+dz*t,reach=rakeCutoutRadius(o,.92);
+  const px=actor.pos.x+dx*t,pz=actor.pos.z+dz*t,reach=rakeCutoutRadius(o,.55);
   const ox=o.x-px,oz=o.z-pz;
   if(ox*ox+oz*oz<reach*reach)return true;
  }
@@ -576,7 +576,7 @@ function updateRake(dt){
  if(!nightPhase){
   target=null;setHuntMusic(false);rake.userData.patrolGoal=null;
   const actor=rake.userData.motionActor||(rake.userData.motionActor={pos:rake.position,group:rake});actor.pos=rake.position;
-  if(Math.hypot(RAKE_SPAWN.x-rake.position.x,RAKE_SPAWN.z-rake.position.z)>1){if(scoreRakeDirection(actor,RAKE_SPAWN,dt,7,.92))playRake('retreat');else playRake('idle')}
+  if(Math.hypot(RAKE_SPAWN.x-rake.position.x,RAKE_SPAWN.z-rake.position.z)>1){if(scoreRakeDirection(actor,RAKE_SPAWN,dt,7,.55))playRake('retreat');else playRake('idle')}
   else playRake('idle');
   if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';return;
  }
@@ -620,7 +620,7 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7,.92);
+   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7,.55);
    if(chasingMoved)playRake(d<45?'run':'walk');
    else playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
@@ -636,7 +636,7 @@ function updateRake(dt){
   const a=Math.random()*Math.PI*2,r=12+Math.random()*16;
   patrol=rake.userData.patrolGoal={x:rake.position.x+Math.sin(a)*r,z:rake.position.z+Math.cos(a)*r,until:elapsed+4+Math.random()*3};
  }
- if(scoreRakeDirection(actor,patrol,dt,5.4,.92))playRake('walk');
+ if(scoreRakeDirection(actor,patrol,dt,5.4,.55))playRake('walk');
  else {rake.userData.patrolGoal=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
