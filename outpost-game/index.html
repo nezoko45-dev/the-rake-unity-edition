@@ -350,17 +350,20 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  // Shared adaptive horizontal FOV: 30 degrees at distance, widening smoothly
  // toward 179.5 degrees as the nearest forward obstacle approaches.
  let nearestFront=60;
+ const forwardX=Math.sin(heading),forwardZ=Math.cos(heading);
  for(const o of obstacles){
-  const ox=o.x-p.x,oz=o.z-p.z;
-  // FOV responds to obstacle distance alone, not whether the camera can see it.
-  nearestFront=Math.min(nearestFront,Math.hypot(ox,oz));
+  const ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
+  // Ignore obstacles behind the NPC. Only objects in its forward hemisphere
+  // can hold the adaptive FOV open; passing an obstacle lets the FOV close.
+  const forwardDistance=ox*forwardX+oz*forwardZ;
+  if(forwardDistance>0)nearestFront=Math.min(nearestFront,dist);
  }
  const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
  const desiredHorizontalFov=30+149.5*eased;
  const previousHorizontalFov=ud.screenHorizontalFov??30;
  // Open the view responsively near obstacles, but ease it back toward 30°
  // more slowly once nearby objects are no longer detected.
- const fovRate=nearestFront<60?4.5:1.1;
+ const fovRate=nearestFront<60?4.5:3.2;
  const fovBlend=1-Math.exp(-fovRate*frameDt);
  const smoothedHorizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*fovBlend;
  // Treat the view as fully reset once its desired width is effectively 30°.
