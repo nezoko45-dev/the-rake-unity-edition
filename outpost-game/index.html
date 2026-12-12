@@ -336,20 +336,13 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   // Stay in pursuit until the direct path is physically blocked.
   ud.rakeNavigationMode='direct-target';
  }else if(dominant){
-  const ox=dominant.object.x-p.x,oz=dominant.object.z-p.z;
-  const len=Math.hypot(ox,oz)||1,nx=ox/len,nz=oz/len;
-  const tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
   const screenX=THREE.MathUtils.clamp(Number.isFinite(dominant.centerX)?dominant.centerX:0,-1,1);
-  const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
-  const scoreA=tangentA.x*targetX+tangentA.z*targetZ;
-  const scoreB=tangentB.x*targetX+tangentB.z*targetZ;
-  let chosen=scoreA>=scoreB?tangentA:tangentB;
-  if(screenX>.08)chosen=tangentA.x*rightX+tangentA.z*rightZ>=tangentB.x*rightX+tangentB.z*rightZ?tangentA:tangentB;
-  else if(screenX<-.08)chosen=tangentA.x*rightX+tangentA.z*rightZ<=tangentB.x*rightX+tangentB.z*rightZ?tangentA:tangentB;
+  // Dodge toward the opposite screen lane, like a player moving around an obstacle.
+  const side=screenX<=0?1:-1,rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
   const area=THREE.MathUtils.clamp(dominant.area||0,0,1);
-  const blend=THREE.MathUtils.clamp(.22+area*.2,.22,.42);
-  steerX=targetX*(1-blend)+chosen.x*blend;
-  steerZ=targetZ*(1-blend)+chosen.z*blend;
+  const blend=THREE.MathUtils.clamp(.2+area*.22,.2,.42);
+  steerX=targetX*(1-blend)+rightX*side*blend;
+  steerZ=targetZ*(1-blend)+rightZ*side*blend;
   const lenOut=Math.hypot(steerX,steerZ)||1;
   steerX/=lenOut;steerZ/=lenOut;
   ud.screenAreaSnapshot={object:dominant.object,x:steerX,z:steerZ,startedAt:elapsed,expiresAt:elapsed+2+area*6};
