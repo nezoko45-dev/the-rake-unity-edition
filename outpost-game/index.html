@@ -281,65 +281,74 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
- // Keep the per-obstacle screen-area timers, but never let a stale camera
- // heading override a clear route toward the current target.
  const yaw=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
- const depthChoice=chooseNineDepthDirection(actor.group,goal.x,goal.z,1.35,yaw);
- const visible=depthChoice?.visibleObjects||[];
+ // Scan visible environment objects directly; target actors are never obstacles.
+ const sections=scanNineDepthSections(actor.group,1.35,yaw);
+ const visible=(sections?.visibleObjects||[]).filter(item=>{
+  const ox=item.object.x-p.x,oz=item.object.z-p.z;
+  return ox*Math.cos(yaw)-oz*Math.sin(yaw)>-.25;
+ });
  const timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
  for(const item of visible){
   const durationMs=2000+THREE.MathUtils.clamp(item.area||0,0,1)*6000;
   let timer=timers.get(item.object);
-  if(!timer)timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs};
+  if(!timer)timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs,x:0,z:0};
   else{timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);timer.durationMs=durationMs;timer.releaseAt=elapsed+durationMs/1000;}
-  timer.lastSeen=elapsed;timers.set(item.object,timer);
+  timer.lastSeen=elapsed;
+  if(!Number.isFinite(timer.x)||!Number.isFinite(timer.z)||Math.hypot(timer.x,timer.z)<.01){
+   // Snapshot a tangent-like detour away from the object's screen position.
+   const tx=dx/distance,tz=dz/distance;
+   const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
+   const side=(item.centerX||0)>=0?-1:1;
+   let sx=tx*.58+rightX*side*.92,sz=tz*.58+rightZ*side*.92,len=Math.hypot(sx,sz)||1;
+   sx/=len;sz/=len;
+   const step=Math.min(.9,Math.max(.45,speed*frameDt));
+   const nextY=firetowerGroundHeight(p.x+sx*step,p.z+sz*step);
+   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,p.x+sx*step,nextY,p.z+sz*step,agentRadius,obstacles)){
+    sx=tx*.58-rightX*side*.92;sz=tz*.58-rightZ*side*.92;len=Math.hypot(sx,sz)||1;sx/=len;sz/=len;
+   }
+   timer.x=sx;timer.z=sz;
+  }
+  timers.set(item.object,timer);
  }
  for(const [object,timer] of timers)if(!visible.some(item=>item.object===object)&&elapsed>=timer.releaseAt)timers.delete(object);
- // Direct pursuit always wins when the current target is reachable.
- const goalY=firetowerGroundHeight(goal.x,goal.z);
- const directClear=rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,goal.x,goalY,goal.z,agentRadius,obstacles);
+ // Keep the largest currently visible object's detour, then honor its timer
+ // after it leaves view. A clear path resumes direct pursuit after expiry.
+ let lock=ud.screenAreaSteeringLock;
+ if(lock&&(!timers.has(lock.object)||elapsed>=timers.get(lock.object).releaseAt)){ud.screenAreaSteeringLock=null;lock=null;}
+ if(!lock&&visible.length){
+  const item=visible[0],timer=timers.get(item.object);
+  if(timer)lock=ud.screenAreaSteeringLock={object:item.object,x:timer.x,z:timer.z};
+ }
  let steerX,steerZ,steerDistance;
- if(directClear){
-  ud.compoundEyeDirectionLock=null;
-  ud.compoundEyeStuckMs=0;
+ if(lock){
+  steerX=lock.x;steerZ=lock.z;steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
+  ud.rakeNavigationMode='screen-area-obstacle-detour';
+ }else{
   steerX=dx/distance;steerZ=dz/distance;steerDistance=distance;
   ud.rakeNavigationMode='direct-target';
- }else{
-  // Only detour when the target corridor is genuinely obstructed.
-  const generated=rakeGenerateSteeringCandidates(p.x,p.z,goal.x,goal.z,agentRadius);
-  const candidate=rakeChooseSteeringCandidate(actor,goal,generated.candidates,generated.local,agentRadius);
-  if(candidate){
-   const cdx=candidate.x-p.x,cdz=candidate.z-p.z,len=Math.hypot(cdx,cdz);
-   if(len<.45){
-    steerX=dx/distance;steerZ=dz/distance;steerDistance=distance;
-   }else{
-    steerX=cdx/len;steerZ=cdz/len;steerDistance=len;
-   }
-   ud.rakeNavigationMode='candidate-detour';
-   rakeUpdateCandidateGizmos(generated.candidates,candidate,actor);
-  }else if(depthChoice&&!depthChoice.turnOnly){
-   // Camera depth is a fallback suggestion only; reject directions that
-   // make no progress toward the live target.
-   const alignment=depthChoice.x*(dx/distance)+depthChoice.z*(dz/distance);
-   if(alignment<=.12){turnRakeToward(actor,dx,dz,frameDt,2.8);ud.rakeNavigationMode='reorient-to-target';return false;}
-   steerX=depthChoice.x;steerZ=depthChoice.z;steerDistance=Math.max(.35,Math.min(depthChoice.clearance||1,1.5));
-   ud.rakeNavigationMode='depth-detour-fallback';
-  }else{
-   turnRakeToward(actor,dx,dz,frameDt,2.8);ud.rakeNavigationMode='reorient-to-target';return false;
-  }
  }
+ // If the chosen side is blocked, try the opposite tangent before stopping.
  const step=Math.min(speed*frameDt,steerDistance);
+ const tryMove=(x,z)=>{
+  const nx=p.x+x*step,nz=p.z+z*step,ny=firetowerGroundHeight(nx,nz);
+  if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles))return false;
+  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;return true;
+ };
+ if(!tryMove(steerX,steerZ)){
+  if(lock){
+   const tx=dx/distance,tz=dz/distance,rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
+   const side=(visible.find(item=>item.object===lock.object)?.centerX||0)>=0?1:-1;
+   let ax=tx*.58+rightX*side*.92,az=tz*.58+rightZ*side*.92,len=Math.hypot(ax,az)||1;ax/=len;az/=len;
+   if(!tryMove(ax,az)){ud.rakeNavigationMode='obstacle-detour-blocked';return false;}
+   lock.x=ax;lock.z=az;
+  }else{ud.rakeNavigationMode='direct-route-blocked';return false;}
+ }
  const desired=Math.atan2(steerX,steerZ),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
  actor.heading=current+THREE.MathUtils.clamp(delta,-2.8*frameDt,2.8*frameDt);actor.group.rotation.y=actor.heading;
- const oldX=p.x,oldZ=p.z,nx=oldX+steerX*step,nz=oldZ+steerZ*step;
- const nextY=firetowerGroundHeight(nx,nz);
- if(!rakeSegmentClear3D(oldX,rakeFootHeight(actor.group),oldZ,nx,nextY,nz,agentRadius,obstacles)){
-  ud.rakeNavigationMode='detour-segment-blocked';return false;
- }
- p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
  actor.steerX=steerX;actor.steerZ=steerZ;
- return Math.hypot(nx-oldX,nz-oldZ)>.0001;
+ return true;
 }
 
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
