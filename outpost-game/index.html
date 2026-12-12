@@ -394,7 +394,19 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
  // Visibility is the entire steering memory: choose the nearest visible obstacle
  // afresh every frame, then release it immediately when it leaves the camera.
- const visibleObstacle=visible[0]||null;
+ let visibleObstacle=visible[0]||null;
+ // Retain the current obstacle briefly through camera-edge dropouts so steering
+ // cannot alternate between avoidance and direct pursuit on consecutive frames.
+ const steeringHold=ud.rakeFovSteeringHold;
+ if(visibleObstacle){
+  if(steeringHold?.obstacle===visibleObstacle.obstacle)steeringHold.lostTime=0;
+ }else if(steeringHold?.obstacle&&obstacles.includes(steeringHold.obstacle)){
+  steeringHold.lostTime=(steeringHold.lostTime||0)+frameDt;
+  if(steeringHold.lostTime<.4){
+   const heldDistance=Math.hypot(steeringHold.obstacle.x-p.x,steeringHold.obstacle.z-p.z);
+   visibleObstacle={obstacle:steeringHold.obstacle,distance:heldDistance,centerX:0,area:0};
+  }else ud.rakeFovSteeringHold=null;
+ }
  const targetYaw=Math.atan2(dx,dz);
  const closeUrgency=visibleObstacle?THREE.MathUtils.clamp((11-visibleObstacle.distance)/9,0,1):0;
  const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
@@ -415,7 +427,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  if(visibleObstacle){
   const held=ud.rakeFovSteeringHold;
   if(held?.obstacle===visibleObstacle.obstacle){steerX=held.x;steerZ=held.z;}
-  else ud.rakeFovSteeringHold={obstacle:visibleObstacle.obstacle,x:steerX,z:steerZ};
+  else ud.rakeFovSteeringHold={obstacle:visibleObstacle.obstacle,x:steerX,z:steerZ,lostTime:0};
  }else ud.rakeFovSteeringHold=null;
  const steerLength=Math.hypot(steerX,steerZ)||1;
  steerX/=steerLength;steerZ/=steerLength;
@@ -469,13 +481,19 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  // Once the obstacle leaves the camera, stop avoidance steering completely
  // and resume a straight, direct pursuit line to the target.
  if(!visibleObstacle){
-  const nx=p.x+targetDirX*step,nz=p.z+targetDirZ*step,ny=firetowerGroundHeight(nx,nz);
+  // Ease back toward the target heading instead of snapping instantly when
+  // the obstacle leaves view; use a continuous turn-rate limit.
+  const directDelta=Math.atan2(Math.sin(targetYaw-originalHeading),Math.cos(targetYaw-originalHeading));
+  const directHeading=originalHeading+THREE.MathUtils.clamp(directDelta,-4.5*frameDt,4.5*frameDt);
+  const directX=Math.sin(directHeading),directZ=Math.cos(directHeading);
+  const nx=p.x+directX*step,nz=p.z+directZ*step,ny=firetowerGroundHeight(nx,nz);
   if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
    ud.rakeNavigationMode='direct-pursuit-blocked';return false;
   }
   p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
-  actor.heading=targetYaw;actor.group.rotation.y=targetYaw;
-  actor.steerX=targetDirX;actor.steerZ=targetDirZ;
+  actor.heading=directHeading;actor.group.rotation.y=directHeading;
+  actor.steerX=directX;actor.steerZ=directZ;
+  ud.rakeVectorSteering={x:directX,z:directZ};
   ud.rakeNavigationMode='direct-target-pursuit';
   return true;
  }
