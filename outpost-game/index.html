@@ -21,8 +21,8 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  const ud=actorRoot.userData||(actorRoot.userData={}),now=performance.now();
  let state=ud.depthNavigation;
  if(state&&state.sections&&now<state.nextScan)return state.sections;
- const camera=state?.camera||new THREE.PerspectiveCamera(100,48/32,.12,32);
- camera.fov=100;camera.aspect=48/32;camera.near=.12;camera.far=32;camera.updateProjectionMatrix();
+ const camera=state?.camera||new THREE.PerspectiveCamera(60,48/32,.12,32);
+ camera.fov=60;camera.aspect=48/32;camera.near=.12;camera.far=32;camera.updateProjectionMatrix();
  const yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
  const p=actorRoot.position;
  camera.position.set(p.x,p.y+eyeHeight,p.z);
