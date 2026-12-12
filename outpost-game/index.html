@@ -432,7 +432,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
 
  // While an obstacle is visible, limit turn rate to prevent lane-switch snaps.
  const desiredDelta=Math.atan2(Math.sin(chosenHeading-originalHeading),Math.cos(chosenHeading-originalHeading));
- const maxTurn=(visibleObstacle?3.0:4.5)*frameDt;
+ const maxTurn=(visibleObstacle?4.2:5.5)*frameDt;
  const appliedDelta=THREE.MathUtils.clamp(desiredDelta,-maxTurn,maxTurn);
  const smoothedHeading=originalHeading+appliedDelta;
  const moveX=Math.sin(smoothedHeading),moveZ=Math.cos(smoothedHeading);
@@ -659,7 +659,7 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7,.55);
+   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,11,.55);
    if(chasingMoved)playRake(d<45?'run':'walk');
    else playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
