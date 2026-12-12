@@ -349,13 +349,22 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   timers.set(item.object,timer);
  }
  for(const [object,timer] of timers)if(!visible.some(item=>item.object===object)&&elapsed>=timer.releaseAt)timers.delete(object);
- // Keep the largest currently visible object's detour, then honor its timer
- // after it leaves view. A clear path resumes direct pursuit after expiry.
+ // A steering snapshot is immutable for its full screen-area timer.
+ // While its obstacle remains visible, extend only the expiry time; never
+ // replace its heading with another object's left/right choice mid-lock.
  let lock=ud.screenAreaSteeringLock;
- if(lock&&(!timers.has(lock.object)||elapsed>=timers.get(lock.object).releaseAt)){ud.screenAreaSteeringLock=null;lock=null;}
+ if(lock){
+  const current=visible.find(item=>item.object===lock.object);
+  const timer=timers.get(lock.object);
+  if(current&&timer)lock.releaseAt=timer.releaseAt;
+  if(elapsed>=lock.releaseAt){ud.screenAreaSteeringLock=null;lock=null;}
+ }
  if(!lock&&visible.length){
   const item=visible[0],timer=timers.get(item.object);
-  if(timer)lock=ud.screenAreaSteeringLock={object:item.object,x:timer.x,z:timer.z};
+  if(timer)lock=ud.screenAreaSteeringLock={
+   object:item.object,x:timer.x,z:timer.z,
+   releaseAt:timer.releaseAt,screenArea:item.area||0
+  };
  }
  let steerX,steerZ,steerDistance;
  if(stuckEscape){
