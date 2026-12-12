@@ -372,14 +372,19 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   }
   const normalLength=Math.hypot(normalX,normalZ)||1;
   normalX/=normalLength;normalZ/=normalLength;
-  const tangentAX=-normalZ,tangentAZ=normalX;
-  const tangentBX=normalZ,tangentBZ=-normalX;
-  const tangentX=ud.screenObstacleLock.side===1?tangentAX:tangentBX;
-  const tangentZ=ud.screenObstacleLock.side===1?tangentAZ:tangentBZ;
+  // Vector avoidance: push away from the expanded box while biasing
+  // consistently toward the one side selected when this obstacle appeared.
+  const tangentX=ud.screenObstacleLock.side===1?-normalZ:normalZ;
+  const tangentZ=ud.screenObstacleLock.side===1?normalX:-normalX;
   const boxDistance=Math.hypot(p.x-closestX,p.z-closestZ);
   const influence=THREE.MathUtils.clamp((5-boxDistance)/3,.25,.88);
-  steerX=tangentX*influence+targetX*(1-influence);
-  steerZ=tangentZ*influence+targetZ*(1-influence);
+  const sideBias=.72;
+  const avoidX=normalX*(1-sideBias)+tangentX*sideBias;
+  const avoidZ=normalZ*(1-sideBias)+tangentZ*sideBias;
+  const avoidLength=Math.hypot(avoidX,avoidZ)||1;
+  const avoidanceX=avoidX/avoidLength,avoidanceZ=avoidZ/avoidLength;
+  steerX=targetX*(1-influence)+avoidanceX*influence;
+  steerZ=targetZ*(1-influence)+avoidanceZ*influence;
   const steerLength=Math.hypot(steerX,steerZ)||1;
   steerX/=steerLength;steerZ/=steerLength;
   steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
