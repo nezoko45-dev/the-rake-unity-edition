@@ -525,19 +525,9 @@ function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
 }
 function moveRakeDirect(actor,goal,dt,speed){
- const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt)return false;
- const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,d=Math.hypot(dx,dz);if(d<.12)return false;
- const desiredX=dx/d,desiredZ=dz/d;
- // Rotate smoothly toward the target; no ray probes or remembered obstacle steering.
- const heading=turnRakeToward(actor,desiredX,desiredZ,frameDt,2.15);
- const vx=heading.x,vz=heading.z;
- // Movement is true speed × delta-time; no arbitrary per-frame distance cap.
- const step=Math.min(speed*frameDt,d);
- let nx=actor.pos.x+vx*step,nz=actor.pos.z+vz*step;
- if(!obstacleClear(nx,nz,.92))return false;
- actor.pos.x=nx;actor.pos.z=nz;
- actor.group.position.set(nx,actor.group.position.y,nz);
- return true;
+ // The hunter now uses the same per-actor adaptive perspective camera and
+ // FOV-scaled steering arcs as survivors; segment collision remains authoritative.
+ return scoreRakeDirection(actor,goal,dt,speed,.92,false);
 }
 function updateRake(dt){
  if(!rake)return;
