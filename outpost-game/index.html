@@ -282,21 +282,30 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  ud.screenFovActive=nearestFront<60;
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- // Distance-only obstacle sensing: every obstacle inside the 26-unit
- // steering radius can influence movement, regardless of camera visibility.
+ // Only obstacles inside this NPC camera's live perspective frustum can
+ // steer it. Distance controls the adaptive FOV width above; the actual
+ // camera view (left/right AND top/bottom) decides which objects are sensed.
  const nearby=[];
+ const halfHorizontal=Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5));
+ const halfVertical=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
  for(const o of obstacles){
   const ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
-  if(dist>=26)continue;
-  const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y,o.z));
-  const influence=THREE.MathUtils.clamp((26-dist)/22,0,1);
+  if(dist>=camera.far)continue;
+  const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y+Math.max(.35,o.height||.8)*.5,o.z));
+  const depth=-local.z;
+  if(depth<=camera.near)continue;
+  // Include an obstacle only when its projected center is inside the
+  // camera's current horizontal and vertical FOV.
+  if(Math.abs(local.x)>depth*halfHorizontal)continue;
+  if(Math.abs(local.y)>depth*halfVertical)continue;
+  const influence=THREE.MathUtils.clamp((camera.far-dist)/(camera.far-6),0,1);
   nearby.push({obstacle:o,area:influence,centerX:local.x,distance:dist});
  }
  nearby.sort((a,b)=>a.distance-b.distance);
  const fovExpansion=THREE.MathUtils.clamp((horizontalFov-30)/149.5,0,1);
  const fovSteering=.75+.65*fovExpansion;
  const wideTurn=fovExpansion*fovExpansion*(3-2*fovExpansion);
- // Select and retain the nearest obstacle by distance, never by visibility.
+ // Select and retain the nearest obstacle that is actually inside the camera view.
  let visibleObstacle=nearby[0]||null;
  const steeringHold=ud.rakeFovSteeringHold;
  if(visibleObstacle){
@@ -323,7 +332,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const awayX=ox/dist,awayZ=oz/dist;
   const side=item.centerX>=0?-1:1;
   const sideX=-Math.cos(heading)*side,sideZ=Math.sin(heading)*side;
-  const urgency=THREE.MathUtils.clamp((26-dist)/22,0,1);
+  const urgency=THREE.MathUtils.clamp((camera.far-dist)/(camera.far-6),0,1);
   // Keep avoidance proportional to actual proximity. FOV widens the response
   // gradually, but nearby scenery must not overpower target pursuit and create
   // huge, unnecessary sweeping arcs.
