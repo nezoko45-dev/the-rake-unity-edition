@@ -264,49 +264,49 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  if(distance<.12)return false;
  const targetYaw=Math.atan2(dx,dz);
  let camera=ud.screenSteeringCamera;
- if(!camera){camera=new THREE.PerspectiveCamera(30,1.5,.1,60);ud.screenSteeringCamera=camera;}
- camera.aspect=1.5;camera.near=.1;camera.far=60;
+ if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.1,60);ud.screenSteeringCamera=camera;}
+ camera.aspect=1.5;camera.fov=60;camera.near=.1;camera.far=60;
  const heading=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  camera.position.set(p.x,actor.group.position.y+1.35,p.z);
  camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- // A close object in the camera's forward view snaps FOV to 157.5°.
- let closeObstacle=null,closest=11;
- const forwardX=Math.sin(heading),forwardZ=Math.cos(heading);
+ const horizontalHalf=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
+ const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
+ const targetScreen=Math.tan(targetDelta)/Math.tan(horizontalHalf);
+ // Project obstacles into screen space. Each object occupies a horizontal
+ // interval; candidate steering lanes inside that interval are unavailable.
+ const blocked=[];
  for(const o of obstacles){
-  const ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
-  if(dist>=closest)continue;
-  if(ox*forwardX+oz*forwardZ<=0)continue;
   const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y+Math.max(.35,o.height||.8)*.5,o.z));
   const depth=-local.z;
-  if(depth<=0||Math.abs(local.x)>depth*Math.tan(THREE.MathUtils.degToRad(157.5*.5)))continue;
-  closest=dist;closeObstacle={centerX:local.x};
+  if(depth<=.15||Math.abs(local.x)>depth*Math.tan(horizontalHalf)+Math.max(.1,o.r||o.radius||.35))continue;
+  const screenX=local.x/(depth*Math.tan(horizontalHalf));
+  const radius=Math.max(.18,o.r||o.radius||.35);
+  const halfWidth=radius/(depth*Math.tan(horizontalHalf));
+  blocked.push({min:screenX-halfWidth,max:screenX+halfWidth,depth});
  }
- const previousFov=ud.screenHorizontalFov??30;
- // Close immediately to 157.5°; otherwise return smoothly to 30°.
- const horizontalFov=closeObstacle?157.5:Math.max(30,previousFov-54*frameDt);
- ud.screenHorizontalFov=horizontalFov;
- ud.screenFovActive=horizontalFov>30;
- camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- if(horizontalFov===30)ud.rakeLockedDirection=null;
- // Start with a direction away from the obstacle, then continuously bend
- // that direction into an arc while FOV is above 30 degrees.
- if(horizontalFov>30&&!ud.rakeLockedDirection&&closeObstacle){
-  const side=closeObstacle.centerX>=0?-1:1;
-  const arcYaw=targetYaw+side*THREE.MathUtils.degToRad(42);
-  ud.rakeLockedDirection={x:Math.sin(arcYaw),z:Math.cos(arcYaw)};
-  ud.rakeArcSide=side;
+ let chosenYaw=targetYaw,bestScore=Infinity,chosenScreen=THREE.MathUtils.clamp(targetScreen,-.95,.95);
+ const probeDistance=Math.min(4.2,Math.max(2.5,distance));
+ for(let lane=0;lane<13;lane++){
+  const screenX=-.9+lane*.15;
+  if(blocked.some(b=>screenX>=b.min-.035&&screenX<=b.max+.035))continue;
+  const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf));
+  const dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
+  const probeX=p.x+dirX*probeDistance,probeZ=p.z+dirZ*probeDistance,probeY=firetowerGroundHeight(probeX,probeZ);
+  if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,probeX,probeY,probeZ,agentRadius,obstacles))continue;
+  const targetPenalty=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95));
+  const sidePenalty=Math.abs(screenX)*.08;
+  const score=targetPenalty+sidePenalty;
+  if(score<bestScore){bestScore=score;chosenYaw=yaw;chosenScreen=screenX;}
  }
- if(horizontalFov>30&&ud.rakeLockedDirection){
-  const arcYaw=Math.atan2(ud.rakeLockedDirection.x,ud.rakeLockedDirection.z)
-   +(ud.rakeArcSide||1)*1.15*frameDt;
-  ud.rakeLockedDirection={x:Math.sin(arcYaw),z:Math.cos(arcYaw)};
- }
- if(horizontalFov===30){ud.rakeLockedDirection=null;ud.rakeArcSide=0;}
- const moveYaw=horizontalFov>30&&ud.rakeLockedDirection
-  ?Math.atan2(ud.rakeLockedDirection.x,ud.rakeLockedDirection.z):targetYaw;
- const turnRate=horizontalFov>30?3.2:4.5;
+ const hasScreenPath=bestScore<Infinity;
+ const moveYaw=hasScreenPath?chosenYaw:targetYaw;
+ ud.screenFovActive=false;
+ ud.screenHorizontalFov=30;
+ ud.rakeLockedDirection=null;
+ ud.rakeArcSide=0;
+ ud.rakeScreenLane=hasScreenPath?chosenScreen:null;
+ const turnRate=hasScreenPath?4.5:4.5;
  const delta=Math.atan2(Math.sin(moveYaw-heading),Math.cos(moveYaw-heading));
  const nextHeading=heading+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
  const step=Math.min(speed*frameDt,distance,1.1),moveX=Math.sin(nextHeading),moveZ=Math.cos(nextHeading);
@@ -318,7 +318,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
  actor.heading=nextHeading;actor.group.rotation.y=nextHeading;
  actor.steerX=moveX;actor.steerZ=moveZ;
- ud.rakeNavigationMode=horizontalFov>30?'camera-locked-direction':'direct-target-hunt';
+ ud.rakeNavigationMode=hasScreenPath?'screen-space-open-lane':'direct-target-hunt';
  return true;
 }
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
