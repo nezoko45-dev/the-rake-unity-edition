@@ -344,25 +344,16 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  }
  visible.sort((a,b)=>a.distance-b.distance);
  const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
- let lock=ud.screenLaneLock;
- if(lock&&!visible.some(v=>v.obstacle===lock.obstacle))lock=null;
- if(!lock&&visible.length){
-  const info=visible[0],side=info.centerX>=0?-1:1; // Right-side object -> left lane; left-side object -> right lane.
-  const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
-  const turnArc=.18+sharpTurn*1.12;
-  lock=ud.screenLaneLock={obstacle:info.obstacle,side,area:info.area,offset:side*Math.min(turnArc,turnArc*(.55+info.area*.7))};
- }else if(lock){
-  const info=visible.find(v=>v.obstacle===lock.obstacle);
-  if(info){
-   const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
-   const turnArc=.18+sharpTurn*1.12;
-   lock.area=info.area;lock.offset=lock.side*Math.min(turnArc,turnArc*(.55+info.area*.7));
-  }
- }
- const targetYaw=Math.atan2(dx,dz),offset=lock?.offset||0;
+ // Visibility is the entire steering memory: choose the nearest visible obstacle
+ // afresh every frame, then release it immediately when it leaves the camera.
+ const visibleObstacle=visible[0]||null;
+ const preferredSide=visibleObstacle?(visibleObstacle.centerX>=0?-1:1):0;
+ const targetYaw=Math.atan2(dx,dz);
+ const turnArc=.18+sharpTurn*1.12;
+ const areaStrength=visibleObstacle?THREE.MathUtils.clamp(.55+visibleObstacle.area*.7,.55,1.25):0;
+ const offset=preferredSide*turnArc*areaStrength;
  const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
- const preferredSide=lock?.side||0;
- const turnCandidates=lock?[offset,preferredSide*.42,preferredSide*.72,preferredSide*1.05,preferredSide*1.32,-preferredSide*.72,preferredSide*1.75,-preferredSide*1.75,preferredSide*2.35,-preferredSide*2.35,0]:[0,.55,-.55,1.1,-1.1,1.7,-1.7,2.35,-2.35,Math.PI];
+ const turnCandidates=visibleObstacle?[offset,preferredSide*.42,preferredSide*.72,preferredSide*1.05,preferredSide*1.32,-preferredSide*.42,-preferredSide*.72,-preferredSide*1.05,-preferredSide*1.32,preferredSide*1.75,-preferredSide*1.75,preferredSide*2.35,-preferredSide*2.35,0]:[0,.55,-.55,1.1,-1.1,1.7,-1.7,2.35,-2.35,Math.PI];
  const originalHeading=Number.isFinite(actor.heading)?actor.heading:heading;
  let chosenHeading=originalHeading,nextHeading=null,nx=p.x,nz=p.z,ny=footY,bestTurnScore=-Infinity;
  // Evaluate real swept segments from the same starting heading before moving.
@@ -374,7 +365,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))continue;
   const progress=(candidateHeading.x*dx+candidateHeading.z*dz)/(distance||1);
   const sideScore=preferredSide?((candidateHeading.x*Math.cos(heading)-candidateHeading.z*Math.sin(heading))*preferredSide):0;
-  const clearanceBias=lock?sideScore:0;const score=progress*1.4+clearanceBias*1.1-Math.abs(candidateOffset-offset)*.12;
+  const score=progress*1.4+sideScore*(visibleObstacle?1.1:0)-Math.abs(candidateOffset-offset)*.12;
   if(score>bestTurnScore){bestTurnScore=score;nextHeading=candidateHeading;chosenHeading=actor.heading;nx=cx;nz=cz;ny=cy;}
  }
  if(!nextHeading){actor.heading=originalHeading;actor.group.rotation.y=originalHeading;ud.rakeNavigationMode='screen-lane-blocked';return false;}
@@ -382,7 +373,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
  actor.heading=nextHeading.heading??Math.atan2(nextHeading.x,nextHeading.z);actor.group.rotation.y=actor.heading;
  actor.steerX=nextHeading.x;actor.steerZ=nextHeading.z;
- ud.rakeNavigationMode=lock?'perspective-opposite-lane':'perspective-screen-pursuit';
+ ud.rakeNavigationMode=visibleObstacle?'perspective-visible-obstacle-avoidance':'perspective-screen-pursuit';
  return true;
 }
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
