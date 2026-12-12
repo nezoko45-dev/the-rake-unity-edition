@@ -433,8 +433,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  }
  if(visibleObstacle){
   const held=ud.rakeFovSteeringHold;
-  if(held?.obstacle===visibleObstacle.obstacle){steerX=held.x;steerZ=held.z;}
-  else ud.rakeFovSteeringHold={obstacle:visibleObstacle.obstacle,x:steerX,z:steerZ,lostTime:0};
+  // Hold obstacle identity/lane continuity, not a frozen movement vector.
+  // Recompute steering from the live target every frame so the Rake keeps chasing.
+  if(held?.obstacle!==visibleObstacle.obstacle)ud.rakeFovSteeringHold={obstacle:visibleObstacle.obstacle,lostTime:0};
  }else ud.rakeFovSteeringHold=null;
  const steerLength=Math.hypot(steerX,steerZ)||1;
  steerX/=steerLength;steerZ/=steerLength;
@@ -447,7 +448,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const length=Math.hypot(vx,vz)||1;steerX=vx/length;steerZ=vz/length;
  }
  ud.rakeVectorSteering={x:steerX,z:steerZ};
- if(visibleObstacle&&ud.rakeFovSteeringHold){ud.rakeFovSteeringHold.x=steerX;ud.rakeFovSteeringHold.z=steerZ;}
+ // Do not cache the steering vector: it must keep tracking the target.
  let vectorYaw=Math.atan2(steerX,steerZ);
  // Commit to one heading for the complete obstacle/FOV episode.
  const fovEpisodeActive=horizontalFov>30;
@@ -476,7 +477,13 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   return true;
  }
  const turnCandidates=(!fovEpisodeActive||directionLock)?[0]:visibleObstacle?Array.from({length:25},(_,i)=>(i-12)*(steeringArc/12)):[0];
- if(directionLock&&fovEpisodeActive)vectorYaw=directionLock.heading;
+ if(directionLock&&fovEpisodeActive){
+  // Preserve the committed avoidance lane while allowing the live target
+  // direction to pull the heading toward a moving target inside the FOV.
+  const lockX=Math.sin(directionLock.heading),lockZ=Math.cos(directionLock.heading);
+  const chaseWeight=.72,lockWeight=.28;
+  vectorYaw=Math.atan2(steerX*chaseWeight+lockX*lockWeight,steerZ*chaseWeight+lockZ*lockWeight);
+ }
  let chosenHeading=originalHeading,nextHeading=null,bestTurnScore=-Infinity;
  // Prefer nearby headings so changing screen detections cannot flip the NPC
  // between opposite lanes from one frame to the next.
