@@ -53,7 +53,12 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    const localX=(col-1)*.78,localZ=[1.35,.95,.58][row];
    cells.push({row,col,localX,localZ,distance,angle:Math.atan2(localX,localZ)});
   }
-  sections=cells;
+  const visibleObjects=[];camera.updateMatrixWorld(true);const projected=new THREE.Vector3();
+  for(const o of obstacles){if(Math.hypot(o.x-p.x,o.z-p.z)>34)continue;const radius=rakeCutoutRadius(o,0),baseY=firetowerGroundHeight(o.x,o.z);let left=1,top=1,right=-1,bottom=-1,visible=false;
+   for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){projected.set(o.x+(xi?radius:-radius),baseY+(yi?4.6:.08),o.z+(zi?radius:-radius)).project(camera);if(projected.z>=-1&&projected.z<=1&&projected.x>=-1.25&&projected.x<=1.25&&projected.y>=-1.25&&projected.y<=1.25){visible=true;left=Math.min(left,projected.x);right=Math.max(right,projected.x);top=Math.max(top,projected.y);bottom=Math.min(bottom,projected.y)}}
+   if(visible){left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);const area=Math.max(0,(right-left)*(top-bottom)*.25);if(area>.00001)visibleObjects.push({object:o,area,centerX:(left+right)*.5})}
+  }
+  visibleObjects.sort((a,b)=>b.area-a.area);cells.visibleObjects=visibleObjects;sections=cells;
  }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
  finally{
   renderer.setRenderTarget(oldTarget);
@@ -85,7 +90,7 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
  const wx=Math.sin(yaw)*best.localZ+Math.cos(yaw)*best.localX;
  const wz=Math.cos(yaw)*best.localZ-Math.sin(yaw)*best.localX;
  const len=Math.hypot(wx,wz)||1;
- return {x:wx/len,z:wz/len,clearance:best.distance,section:best.row*3+best.col,angle:best.angle};
+ return {x:wx/len,z:wz/len,clearance:best.distance,section:best.row*3+best.col,angle:best.angle,visibleObjects:cells.visibleObjects||[]};
 }
 
 const controls=new PointerLockControls(camera,renderer.domElement);scene.add(controls.getObject());controls.getObject().position.set(0,2,14);
@@ -276,20 +281,23 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12)return false;
  const yaw=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
- const choice=chooseNineDepthDirection(actor.group,goal.x,goal.z,1.35,yaw);
- if(!choice||choice.turnOnly){
-  turnRakeToward(actor,dx,dz,frameDt,2.15);
-  const ud=actor.group.userData||(actor.group.userData={});ud.rakeNavigationMode='depth-reorienting';return false;
- }
+ let choice=chooseNineDepthDirection(actor.group,goal.x,goal.z,1.35,yaw);
+ const ud=actor.group.userData||(actor.group.userData={});
+ if(!choice||choice.turnOnly){turnRakeToward(actor,dx,dz,frameDt,2.15);ud.rakeNavigationMode='depth-reorienting';return false}
+ const visible=choice.visibleObjects||[],timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
+ for(const item of visible){let timer=timers.get(item.object);if(!timer)timer={visibleTime:0,lastSeen:elapsed};else timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);timer.lastSeen=elapsed;timer.releaseAfter=.002+THREE.MathUtils.clamp(item.area*.5,.001,.498);timers.set(item.object,timer)}
+ for(const [object,timer] of timers)if(!visible.some(item=>item.object===object)&&elapsed-timer.lastSeen>.001)timers.delete(object);
+ let lock=ud.compoundEyeDirectionLock;
+ if(lock&&!visible.some(item=>item.object===lock.object)){ud.compoundEyeDirectionLock=null;lock=null;ud.compoundEyeStuckMs=0}
+ if(!lock&&visible.length){const item=visible[0];lock={object:item.object,x:choice.x,z:choice.z,heading:Math.atan2(choice.x,choice.z),section:choice.section};ud.compoundEyeDirectionLock=lock}
+ if(lock)choice={...choice,x:lock.x,z:lock.z,section:lock.section};
  const step=Math.min(speed*frameDt,Math.max(0,choice.clearance-.9));
- if(step<.001){actor.group.userData.rakeNavigationMode='depth-section-blocked';return false}
+ if(step<.001){if(lock){ud.compoundEyeStuckMs=(ud.compoundEyeStuckMs||0)+frameDt*1000;if(ud.compoundEyeStuckMs>2){ud.compoundEyeDirectionLock=null;ud.compoundEyeStuckMs=0;ud.depthNavigation.nextScan=0;ud.depthNavigation.sections=null}}ud.rakeNavigationMode='depth-section-blocked';return false}
  const desired=Math.atan2(choice.x,choice.z),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y,delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
  actor.heading=current+THREE.MathUtils.clamp(delta,-2.35*frameDt,2.35*frameDt);actor.group.rotation.y=actor.heading;
- p.x+=choice.x*step;p.z+=choice.z*step;
- actor.group.position.x=p.x;actor.group.position.z=p.z;
- actor.steerX=choice.x;actor.steerZ=choice.z;
- const ud=actor.group.userData||(actor.group.userData={});ud.rakeNavigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance;
- return true;
+ const oldX=p.x,oldZ=p.z;p.x+=choice.x*step;p.z+=choice.z*step;actor.group.position.x=p.x;actor.group.position.z=p.z;
+ const actual=Math.hypot(p.x-oldX,p.z-oldZ);if(lock&&actual<.001){ud.compoundEyeStuckMs=(ud.compoundEyeStuckMs||0)+frameDt*1000;if(ud.compoundEyeStuckMs>2){ud.compoundEyeDirectionLock=null;ud.compoundEyeStuckMs=0;ud.depthNavigation.nextScan=0;ud.depthNavigation.sections=null}}else ud.compoundEyeStuckMs=0;
+ actor.steerX=choice.x;actor.steerZ=choice.z;ud.rakeNavigationMode='compound-eye-locked';ud.depthSection=choice.section;ud.depthClearance=choice.clearance;return true;
 }
 
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
