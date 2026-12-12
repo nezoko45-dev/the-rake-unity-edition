@@ -293,8 +293,8 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
    let bestEscape=-Infinity;
    for(const cell of sections||[]){
     if(cell.distance<1.05)continue;
-    const wx=Math.sin(yaw)*cell.localZ+Math.cos(yaw)*cell.localX;
-    const wz=Math.cos(yaw)*cell.localZ-Math.sin(yaw)*cell.localX;
+    const wx=Math.sin(yaw)*cell.localZ-Math.cos(yaw)*cell.localX;
+    const wz=Math.cos(yaw)*cell.localZ+Math.sin(yaw)*cell.localX;
     const len=Math.hypot(wx,wz)||1,x=wx/len,z=wz/len;
     const alignment=x*(dx/distance)+z*(dz/distance);
     if(alignment<-.35)continue;
@@ -311,7 +311,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const ox=item.object.x-p.x,oz=item.object.z-p.z;
   // The depth camera faces yaw + PI, so test visibility against that same
   // forward axis; screen centerX below supplies the deterministic side choice.
-  return -(ox*Math.sin(yaw)+oz*Math.cos(yaw))>-.25;
+  return ox*Math.sin(yaw)+oz*Math.cos(yaw)>-.25;
  });
  const timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
  for(const item of visible){
@@ -325,9 +325,10 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
    // side away from it. If that side is physically blocked, test the other
    // side once and keep the first clear, deterministic snapshot for this timer.
    const tx=dx/distance,tz=dz/distance;
+   // Screen-right for this camera (yaw + PI) is actor-left in world space.
    const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
    const screenX=THREE.MathUtils.clamp(Number.isFinite(item.centerX)?item.centerX:0,-1,1);
-   const preferredSide=screenX>=0?-1:1;
+   const preferredSide=screenX>=0?1:-1;
    const makeHeading=side=>{
     let sx=tx*.58+rightX*side*.92,sz=tz*.58+rightZ*side*.92;
     const len=Math.hypot(sx,sz)||1;
