@@ -409,6 +409,20 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   ud.screenObstacleLock=null;
   ud.rakeNavigationMode='direct-target';
  }
+ // Snapshot the selected screen-area steering vector and reuse it
+ // until its 2–8 second timer expires or a collision blocks that heading.
+ let areaSnapshot=ud.screenAreaSnapshot;
+ if(dominant){
+  if(areaSnapshot?.object===dominant.object&&elapsed<areaSnapshot.expiresAt){
+   const sx=areaSnapshot.x,sz=areaSnapshot.z,probe=.85;
+   if(rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,p.x+sx*probe,firetowerGroundHeight(p.x+sx*probe,p.z+sz*probe),p.z+sz*probe,agentRadius,obstacles)){steerX=sx;steerZ=sz;}
+   else areaSnapshot=null;
+  }
+  if(!areaSnapshot||areaSnapshot.object!==dominant.object||elapsed>=areaSnapshot.expiresAt){
+   const len=Math.hypot(steerX,steerZ)||1,area=THREE.MathUtils.clamp(dominant.area||0,0,1);
+   areaSnapshot=ud.screenAreaSnapshot={object:dominant.object,x:steerX/len,z:steerZ/len,startedAt:elapsed,expiresAt:elapsed+2+area*6};
+  }
+ }else{ud.screenAreaSnapshot=null;areaSnapshot=null}
  let step=Math.min(speed*frameDt,steerDistance);
  let nx=p.x+steerX*step,nz=p.z+steerZ*step,ny=firetowerGroundHeight(nx,nz);
  if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles)){
@@ -443,6 +457,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   }
   steerX=fallback.x;steerZ=fallback.z;
   nx=fallback.nx;nz=fallback.nz;ny=fallback.ny;step=fallbackStep;
+  if(dominant){const len=Math.hypot(steerX,steerZ)||1,area=THREE.MathUtils.clamp(dominant.area||0,0,1);ud.screenAreaSnapshot={object:dominant.object,x:steerX/len,z:steerZ/len,startedAt:elapsed,expiresAt:elapsed+2+area*6};}
   ud.rakeNavigationMode='collision-checked-fallback';
  }
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
