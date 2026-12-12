@@ -300,45 +300,70 @@ function rakeChooseSteeringCandidate(actor,goal,candidates,local,agentRadius){
 function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRadius,showGizmos=true){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
- const ud=actor.group.userData||(actor.group.userData={}),movedGoal=Math.hypot(goal.x-(ud.raycastTarget?.x??goal.x),goal.z-(ud.raycastTarget?.z??goal.z));
- if(movedGoal>1.2){ud.raycastTarget={x:goal.x,z:goal.z};ud.raycastWaypoint=null;ud.raycastVisited=[]}
- const footY=rakeFootHeight(actor.group);
- const findEdge=()=>{
-  const lenSq=dx*dx+dz*dz;let blocker=null,first=Infinity;
-  for(const o of obstacles){
-   const reach=rakeCutoutRadius(o,agentRadius),ox=p.x-o.x,oz=p.z-o.z;
-   const b=ox*dx+oz*dz,c=ox*ox+oz*oz-reach*reach,disc=b*b-lenSq*c;
-   if(disc<0)continue;
-   const t=(-b-Math.sqrt(disc))/Math.max(lenSq,1e-9);
-   if(t>=0&&t<=1&&t<first){first=t;blocker={o,reach}}
+ const ud=actor.group.userData||(actor.group.userData={});
+ // Each NPC projects nearby obstacle bounds through its own perspective camera.
+ // Far objects occupy fewer screen pixels; nearby objects occupy more and demand
+ // a wider opposite-lane steering offset.
+ let camera=ud.screenSteeringCamera;
+ if(!camera){camera=new THREE.PerspectiveCamera(76,1.5,.1,60);ud.screenSteeringCamera=camera;}
+ const heading=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+ camera.position.set(p.x,actor.group.position.y+1.35,p.z);
+ camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ const visible=[];
+ for(const o of obstacles){
+  const radius=rakeCutoutRadius(o,0),height=Math.max(3.2,o.height||o.h||radius*3.2);
+  const minX=o.x-radius,maxX=o.x+radius,minZ=o.z-radius,maxZ=o.z+radius;
+  let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity,front=false;
+  for(const x of [minX,maxX])for(const y of [0,height])for(const z of [minZ,maxZ]){
+   const point=new THREE.Vector3(x,y,z),local=camera.worldToLocal(point.clone());
+   if(local.z>=-.05)continue;
+   const q=point.project(camera);if(q.z< -1||q.z>1)continue;
+   front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);top=Math.max(top,q.y);bottom=Math.min(bottom,q.y);
   }
-  if(!blocker)return null;
-  const candidates=[];
-  for(let i=0;i<48;i++){
-   const a=i*Math.PI*2/48,x=blocker.o.x+Math.cos(a)*(blocker.reach+.16),z=blocker.o.z+Math.sin(a)*(blocker.reach+.16),y=firetowerGroundHeight(x,z);
-   if(!rakeSegmentClear3D(p.x,footY,p.z,x,y,z,agentRadius,obstacles))continue;
-   if(ud.raycastVisited?.some(v=>Math.hypot(v.x-x,v.z-z)<.55))continue;
-   const travel=Math.hypot(x-p.x,z-p.z),remain=Math.hypot(goal.x-x,goal.z-z),progress=((x-p.x)*dx+(z-p.z)*dz)/(distance||1);
-   candidates.push({x,z,score:travel+remain-progress*.12});
+  if(!front||right< -1||left>1||top< -1||bottom>1)continue;
+  left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);
+  top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);
+  const area=Math.max(0,right-left)*Math.max(0,top-bottom)*.25;
+  const centerX=(left+right)*.5,dist=Math.hypot(o.x-p.x,o.z-p.z);
+  if(area>0&&dist<60)visible.push({obstacle:o,area,centerX,distance:dist});
+ }
+ visible.sort((a,b)=>a.distance-b.distance);
+ let lock=ud.screenLaneLock;
+ if(lock&&!visible.some(v=>v.obstacle===lock.obstacle))lock=null;
+ if(!lock&&visible.length){
+  const info=visible[0],side=info.centerX>=0?-1:1;
+  const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
+  lock=ud.screenLaneLock={obstacle:info.obstacle,side,area:info.area,offset:side*Math.min(halfFov*.78,halfFov*(.10+info.area*1.3))};
+ }else if(lock){
+  const info=visible.find(v=>v.obstacle===lock.obstacle);
+  if(info){
+   const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
+   lock.area=info.area;lock.offset=lock.side*Math.min(halfFov*.78,halfFov*(.10+info.area*1.3));
   }
-  candidates.sort((a,b)=>a.score-b.score);const best=candidates[0]||null;
-  if(best){ud.raycastVisited||(ud.raycastVisited=[]);ud.raycastVisited.push({x:best.x,z:best.z});if(ud.raycastVisited.length>8)ud.raycastVisited.shift()}
-  return best;
- };
- let waypoint=ud.raycastWaypoint;
- if(!waypoint||Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.32){waypoint=findEdge()||{x:goal.x,z:goal.z};ud.raycastWaypoint=waypoint.x===goal.x&&waypoint.z===goal.z?null:waypoint}
- let wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1,steerX=wx/wl,steerZ=wz/wl;
- let step=Math.min(speed*frameDt,wl,1.25),nx=p.x+steerX*step,nz=p.z+steerZ*step,ny=firetowerGroundHeight(nx,nz);
+ }
+ const targetYaw=Math.atan2(dx,dz),offset=lock?.offset||0;
+ let desiredX=Math.sin(targetYaw+offset),desiredZ=Math.cos(targetYaw+offset);
+ let nextHeading=turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8);
+ const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
+ let nx=p.x+nextHeading.x*step,nz=p.z+nextHeading.z*step,ny=firetowerGroundHeight(nx,nz);
+ if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)&&lock){
+  // If the chosen opposite lane is closed, try the other lane once and hold it.
+  const alternate=targetYaw-offset;
+  nextHeading=turnRakeToward(actor,Math.sin(alternate),Math.cos(alternate),frameDt,2.8);
+  nx=p.x+nextHeading.x*step;nz=p.z+nextHeading.z*step;ny=firetowerGroundHeight(nx,nz);
+  if(rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
+   lock.side*=-1;lock.offset*=-1;
+  }
+ }
  if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
-  const edge=findEdge();
-  if(!edge){ud.rakeNavigationMode='raycast-no-edge';return false}
-  ud.raycastWaypoint=edge;wx=edge.x-p.x;wz=edge.z-p.z;wl=Math.hypot(wx,wz)||1;steerX=wx/wl;steerZ=wz/wl;step=Math.min(speed*frameDt,wl,1.25);nx=p.x+steerX*step;nz=p.z+steerZ*step;ny=firetowerGroundHeight(nx,nz);
-  if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){ud.rakeNavigationMode='raycast-edge-blocked';return false}
+  ud.rakeNavigationMode='screen-lane-blocked';return false;
  }
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
- const desired=Math.atan2(steerX,steerZ),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y,delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
- actor.heading=current+THREE.MathUtils.clamp(delta,-2.8*frameDt,2.8*frameDt);actor.group.rotation.y=actor.heading;actor.steerX=steerX;actor.steerZ=steerZ;
- ud.raycastTarget={x:goal.x,z:goal.z};ud.rakeNavigationMode=ud.raycastWaypoint?'progressive-raycast-edge':'raycast-direct-pursuit';return true;
+ actor.heading=nextHeading.heading??Math.atan2(nextHeading.x,nextHeading.z);actor.group.rotation.y=actor.heading;
+ actor.steerX=nextHeading.x;actor.steerZ=nextHeading.z;
+ ud.rakeNavigationMode=lock?'perspective-opposite-lane':'perspective-screen-pursuit';
+ return true;
 }
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 
