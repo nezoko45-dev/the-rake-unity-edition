@@ -211,25 +211,41 @@ function rakeGetNavigationChain(actor,goal){
   return rakeSetRouteLine(actor,[{x:actor.pos.x,z:actor.pos.z},...chain]).slice(1);
 }
 
-function movePath(actor,speed,dt){
-  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
-  const p=actor.pos;
-  if(actor.candidateTarget&&Math.hypot(actor.candidateTarget.x-goal.x,actor.candidateTarget.z-goal.z)>2.2){actor.candidateChain=null;actor.candidateIndex=0}
-  actor.candidateTarget={x:goal.x,z:goal.z};
-  let chain=actor.candidateChain,index=actor.candidateIndex||0;
-  
-  if(chain&&index<chain.length&&Math.hypot(chain[index].x-p.x,chain[index].z-p.z)<.5)index++;
-  if(chain&&index<chain.length&&!rakeRaySegmentClear(p.x,p.z,chain[index].x,chain[index].z,.58)){chain=null;index=0}
-  if(!chain||index>=chain.length){
-    chain=rakeGetNavigationChain(actor,goal);if(!chain?.length)return false;
-    index=0;actor.candidateChain=chain;
+function rakeScreenGapDirection(actor,goal,step){
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,targetYaw=Math.atan2(dx,dz),camera=actor.screenSteeringCamera||(actor.screenSteeringCamera=new THREE.PerspectiveCamera(100,1.5,.12,42));
+ camera.aspect=1.5;camera.near=.12;camera.far=42;camera.position.set(p.x,(p.y||0)+1.25,p.z);camera.rotation.set(-.18,targetYaw+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ const intervals=[];
+ for(const o of obstacles){
+  const distance=Math.hypot(o.x-p.x,o.z-p.z);if(distance>24)continue;
+  const r=Math.max(.2,o.r||.5),left=Infinity;let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,front=false;
+  for(const x of [o.x-r,o.x+r])for(const y of [0,9])for(const z of [o.z-r,o.z+r]){
+   const point=new THREE.Vector3(x,y,z),local=camera.worldToLocal(point.clone());if(local.z>=-.05)continue;
+   const q=point.project(camera);if(q.z< -1||q.z>1)continue;front=true;minX=Math.min(minX,q.x);maxX=Math.max(maxX,q.x);minY=Math.min(minY,q.y);maxY=Math.max(maxY,q.y);
   }
-  const waypoint=chain[index],dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1;
-  if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){actor.candidateChain=null;actor.candidateIndex=0;return false}
-  const step=Math.min(Math.max(0,speed*dt),len),nx=p.x+dx/len*step,nz=p.z+dz/len*step;
-  if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58)){actor.candidateChain=null;actor.candidateIndex=0;return false}
-  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;actor.candidateIndex=index;
-  actor.group.rotation.y=Math.atan2(dx,dz);return true;
+  if(!front||maxY<-.95||minY>.95||maxX< -1||minX>1)continue;
+  const pad=THREE.MathUtils.clamp(.68/Math.max(.8,distance)/Math.max(.08,Math.tan(THREE.MathUtils.degToRad(50))),.025,.75);
+  intervals.push({min:THREE.MathUtils.clamp(minX-pad,-1,1),max:THREE.MathUtils.clamp(maxX+pad,-1,1),distance});
+ }
+ intervals.sort((a,b)=>a.min-b.min);
+ const merged=[];for(const q of intervals){const last=merged[merged.length-1];if(last&&q.min<=last.max+.012)last.max=Math.max(last.max,q.max);else merged.push({min:q.min,max:q.max})}
+ const gaps=[];let edge=-1;for(const q of merged){if(q.min-edge>.055)gaps.push({min:edge,max:q.min});edge=Math.max(edge,q.max)}if(1-edge>.055)gaps.push({min:edge,max:1});
+ const candidates=[];
+ const test=(yaw,gapWidth=0)=>{const dir={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+dir.x*2.8,z:p.z+dir.z*2.8};if(!rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58))return;const alignment=dir.x*(dx/(Math.hypot(dx,dz)||1))+dir.z*(dz/(Math.hypot(dx,dz)||1));candidates.push({dir,score:alignment*3+Math.min(gapWidth,.65)*2.4})};
+ for(const gap of gaps){const center=(gap.min+gap.max)*.5,offset=Math.atan(center*Math.tan(THREE.MathUtils.degToRad(50)));test(targetYaw+offset,gap.max-gap.min)}
+ if(!candidates.length)for(let deg=-180;deg<180;deg+=30)test(targetYaw+deg*Math.PI/180,0);
+ candidates.sort((a,b)=>b.score-a.score);return candidates[0]?.dir||null;
+}
+function movePath(actor,speed,dt){
+ const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
+ const p=actor.pos,step=Math.min(Math.max(0,speed*dt),Math.hypot(goal.x-p.x,goal.z-p.z),1.05);
+ if(step<=.0001)return false;
+ const direction=rakeScreenGapDirection(actor,goal,step);if(!direction)return false;
+ const nx=p.x+direction.x*step,nz=p.z+direction.z*step;
+ if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58))return false;
+ p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
+ actor.group.rotation.y=Math.atan2(direction.x,direction.z);
+ actor.candidateChain=null;actor.candidateIndex=0;actor.candidateTarget={x:goal.x,z:goal.z};
+ return true;
 }
 function setPath(actor,target){
  if(!actor?.pos||!target||![actor.pos.x,actor.pos.z,target.x,target.z].every(Number.isFinite)){if(actor){actor.pathGoal=null;actor.pathFailed=true}return}
