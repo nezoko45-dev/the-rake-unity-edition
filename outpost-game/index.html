@@ -350,16 +350,16 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  ud.rakeVectorSteering={x:steerX,z:steerZ};
  // Do not cache the steering vector: it must keep tracking the target.
  let vectorYaw=Math.atan2(steerX,steerZ);
- // Commit to one heading for the complete obstacle/FOV episode.
+ // Keep target pursuit live throughout the FOV episode. Never preserve a
+ // stale obstacle heading: that can make the Rake orbit a moving target.
  const fovEpisodeActive=horizontalFov!==30;
- if(!fovEpisodeActive)ud.rakeFovDirectionLock=null;
- // Once FOV rises above exactly 30°, retain a heading lock through the
- // entire expansion and cooldown. Do not fall back to direct chase until
- // the FOV has fully returned to exactly 30°.
- if(fovEpisodeActive&&!ud.rakeFovDirectionLock)ud.rakeFovDirectionLock={heading:vectorYaw};
- const directionLock=ud.rakeFovDirectionLock;
+ ud.rakeFovDirectionLock=null;
+ const directionLock=null;
  const originalHeading=Number.isFinite(actor.heading)?actor.heading:heading;
- const steeringArc=THREE.MathUtils.degToRad(30+149.5*wideTurn);
+ // Keep obstacle steering within a bounded cone around the live target.
+ const steeringArc=Math.min(THREE.MathUtils.degToRad(30+149.5*wideTurn),THREE.MathUtils.degToRad(65));
+ const vectorDelta=Math.atan2(Math.sin(vectorYaw-targetYaw),Math.cos(vectorYaw-targetYaw));
+ vectorYaw=targetYaw+THREE.MathUtils.clamp(vectorDelta,-steeringArc,steeringArc);
  // Before FOV expands beyond 30 degrees, follow the smoothed steering vector
  // directly instead of rescoring a candidate fan every frame. This prevents
  // early lane flips; the turn-rate limiter below eases the turn continuously.
@@ -382,14 +382,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   ud.rakeNavigationMode='direct-target-pursuit';
   return true;
  }
- const turnCandidates=(!visibleObstacle&&!fovEpisodeActive)||directionLock?[0]:visibleObstacle?Array.from({length:25},(_,i)=>(i-12)*(steeringArc/12)):[0];
- if(directionLock&&fovEpisodeActive){
-  // Preserve the committed avoidance lane while allowing the live target
-  // direction to pull the heading toward a moving target inside the FOV.
-  const lockX=Math.sin(directionLock.heading),lockZ=Math.cos(directionLock.heading);
-  const chaseWeight=.72,lockWeight=.28;
-  vectorYaw=Math.atan2(steerX*chaseWeight+lockX*lockWeight,steerZ*chaseWeight+lockZ*lockWeight);
- }
+ const turnCandidates=visibleObstacle?Array.from({length:25},(_,i)=>(i-12)*(steeringArc/12)):[0];
  let chosenHeading=originalHeading,nextHeading=null,bestTurnScore=-Infinity;
  // Prefer nearby headings so changing screen detections cannot flip the NPC
  // between opposite lanes from one frame to the next.
@@ -401,20 +394,11 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))continue;
   const targetProgress=candidateHeading.x*targetDirX+candidateHeading.z*targetDirZ;
   const vectorAlignment=candidateHeading.x*steerX+candidateHeading.z*steerZ;
-  const score=vectorAlignment*1.8+targetProgress*.45-Math.abs(candidateOffset)*.16-Math.abs(turnDelta)*.38;
+  const score=vectorAlignment*.65+targetProgress*2.8-Math.abs(candidateOffset)*.16-Math.abs(turnDelta)*.38;
   if(score>bestTurnScore){bestTurnScore=score;nextHeading=candidateHeading;chosenHeading=candidateYaw;}
  }
- if(!nextHeading&&directionLock&&fovEpisodeActive){
-  ud.rakeFovDirectionLock=null;
-  for(const candidateOffset of Array.from({length:25},(_,i)=>(i-12)*(steeringArc/12))){
-   const candidateYaw=vectorYaw+candidateOffset,candidateHeading={x:Math.sin(candidateYaw),z:Math.cos(candidateYaw),heading:candidateYaw};
-   const cx=p.x+candidateHeading.x*step,cz=p.z+candidateHeading.z*step,cy=firetowerGroundHeight(cx,cz);
-   if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))continue;
-   nextHeading=candidateHeading;chosenHeading=candidateYaw;break;
-  }
- }
  if(!nextHeading){actor.heading=originalHeading;actor.group.rotation.y=originalHeading;ud.rakeNavigationMode='screen-lane-blocked';return false;}
- if(fovEpisodeActive&&visibleObstacle&&!ud.rakeFovDirectionLock)ud.rakeFovDirectionLock={heading:chosenHeading};
+ ud.rakeFovDirectionLock=null;
  // Once the obstacle leaves the camera, stop avoidance steering completely
  // and resume a straight, direct pursuit line to the target.
 
