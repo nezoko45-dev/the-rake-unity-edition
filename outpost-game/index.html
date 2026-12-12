@@ -302,6 +302,40 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
+ // Stuck recovery: after 0.5 seconds without meaningful position change,
+ // temporarily bypass obstacle collision for this Rake only and reverse out.
+ const stuckSample=ud.rakeStuckSample||(ud.rakeStuckSample={x:p.x,z:p.z,time:0});
+ const recovery=ud.rakeCollisionBypassRecovery;
+ if(recovery){
+  const reverseStep=Math.min(recovery.remaining,Math.max(.01,speed)*frameDt);
+  p.x+=recovery.dirX*reverseStep;p.z+=recovery.dirZ*reverseStep;
+  actor.group.position.x=p.x;actor.group.position.z=p.z;
+  recovery.remaining-=reverseStep;
+  if(recovery.remaining<=.001){
+   ud.rakeCollisionBypassRecovery=null;
+   ud.rakeStuckSample={x:p.x,z:p.z,time:0};
+  }
+  ud.rakeNavigationMode='stuck-recovery-backup';
+  return true;
+ }
+ const actualMovement=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
+ if(actualMovement>.08){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
+ else stuckSample.time+=frameDt;
+ stuckSample.x=p.x;stuckSample.z=p.z;
+ if(stuckSample.time>=.5){
+  const currentHeading=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
+  ud.rakeCollisionBypassRecovery={dirX:-Math.sin(currentHeading),dirZ:-Math.cos(currentHeading),remaining:1.35};
+  ud.rakeFovDirectionLock=null;ud.rakeFovSteeringHold=null;
+  const reverseStep=Math.min(ud.rakeCollisionBypassRecovery.remaining,Math.max(.01,speed)*frameDt);
+  p.x+=ud.rakeCollisionBypassRecovery.dirX*reverseStep;p.z+=ud.rakeCollisionBypassRecovery.dirZ*reverseStep;
+  actor.group.position.x=p.x;actor.group.position.z=p.z;
+  ud.rakeCollisionBypassRecovery.remaining-=reverseStep;
+  if(ud.rakeCollisionBypassRecovery.remaining<=.001){
+   ud.rakeCollisionBypassRecovery=null;ud.rakeStuckSample={x:p.x,z:p.z,time:0};
+  }
+  ud.rakeNavigationMode='stuck-recovery-backup';
+  return true;
+ }
  // Each NPC projects nearby obstacle bounds through its own perspective camera.
  // Far objects occupy fewer screen pixels; nearby objects occupy more and demand
  // a wider opposite-lane steering offset.
