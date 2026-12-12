@@ -282,9 +282,10 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  if(distance<.12)return false;
  const ud=actor.group.userData||(actor.group.userData={});
  const yaw=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
- // Scan visible environment objects directly; target actors are never obstacles.
+ const targetX=dx/distance,targetZ=dz/distance;
+ // Scan visible environment objects; player and NPC targets are excluded by the scanner.
  const sections=scanNineDepthSections(actor.group,1.35,yaw);
- // Recover from a sustained stall by selecting another clear camera section.
+ // A sustained stall is the only event allowed to break an active vector lock.
  const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:elapsed});
  let stuckEscape=null;
  if(elapsed-stuckSample.at>=.65){
@@ -294,95 +295,97 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
    for(const cell of sections||[]){
     if(cell.distance<1.05)continue;
     const wx=Math.sin(yaw)*cell.localZ-Math.cos(yaw)*cell.localX;
-    const wz=Math.cos(yaw)*cell.localZ+Math.sin(yaw)*cell.localX;
+    const wz=Math.cos(yaw)*cell.localZ+Math.sin(yaw)*cell.localZ;
     const len=Math.hypot(wx,wz)||1,x=wx/len,z=wz/len;
-    const alignment=x*(dx/distance)+z*(dz/distance);
+    const alignment=x*targetX+z*targetZ;
     if(alignment<-.35)continue;
     const look=Math.min(1.1,Math.max(.5,cell.distance-.25));
     const ny=firetowerGroundHeight(p.x+x*look,p.z+z*look);
     if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,p.x+x*look,ny,p.z+z*look,agentRadius,obstacles))continue;
     const score=Math.min(cell.distance,12)*.7+alignment*2;
-    if(score>bestEscape){bestEscape=score;stuckEscape={x,z,section:cell.row*3+cell.col};}
+    if(score>bestEscape){bestEscape=score;stuckEscape={x,z};}
    }
   }
   stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=elapsed;
  }
  const visible=(sections?.visibleObjects||[]).filter(item=>{
   const ox=item.object.x-p.x,oz=item.object.z-p.z;
-  // The depth camera faces yaw + PI, so test visibility against that same
-  // forward axis; screen centerX below supplies the deterministic side choice.
   return ox*Math.sin(yaw)+oz*Math.cos(yaw)>-.25;
  });
  const timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
+ // Keep per-object screen-area timing, but calculate one combined avoidance vector.
  for(const item of visible){
   const durationMs=2+THREE.MathUtils.clamp(item.area||0,0,1)*498;
   let timer=timers.get(item.object);
-  // The screen-area duration is captured on first appearance. Do not keep
-  // extending it every frame or let later objects reset this snapshot.
-  if(!timer)timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs,x:NaN,z:NaN};
-  else timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);
-  timer.lastSeen=elapsed;
-  if(!Number.isFinite(timer.x)||!Number.isFinite(timer.z)||Math.hypot(timer.x,timer.z)<.01){
-   // Use the object's measured horizontal screen position to choose the
-   // side away from it. If that side is physically blocked, test the other
-   // side once and keep the first clear, deterministic snapshot for this timer.
-   const tx=dx/distance,tz=dz/distance;
-   // Screen-right for this camera (yaw + PI) is actor-left in world space.
-   const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
-   const screenX=THREE.MathUtils.clamp(Number.isFinite(item.centerX)?item.centerX:0,-1,1);
-   const preferredSide=screenX>=0?1:-1;
-   const makeHeading=side=>{
-    let sx=tx*.58+rightX*side*.92,sz=tz*.58+rightZ*side*.92;
-    const len=Math.hypot(sx,sz)||1;
-    return {x:sx/len,z:sz/len};
-   };
-   const step=Math.min(.9,Math.max(.45,speed*frameDt));
-   const isClear=heading=>{
-    const nx=p.x+heading.x*step,nz=p.z+heading.z*step,ny=firetowerGroundHeight(nx,nz);
-    return rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles);
-   };
-   let heading=makeHeading(preferredSide);
-   if(!isClear(heading)){
-    const other=makeHeading(-preferredSide);
-    if(isClear(other))heading=other;
-   }
-   timer.x=heading.x;timer.z=heading.z;
+  if(!timer||elapsed>=timer.releaseAt){
+   timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs};
+  }else{
+   timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);
+   timer.lastSeen=elapsed;
   }
   timers.set(item.object,timer);
  }
- for(const [object,timer] of timers)if(!visible.some(item=>item.object===object)&&elapsed>=timer.releaseAt)timers.delete(object);
- // Keep one committed screen-position heading for its captured screen-area
- // duration. New objects appearing during that interval cannot change it.
- // Only the explicit stuck-recovery path below may interrupt the heading.
- let lock=ud.screenAreaSteeringLock;
- if(lock&&elapsed>=lock.releaseAt){ud.screenAreaSteeringLock=null;lock=null;}
- if(!lock&&visible.length){
-  const item=visible[0],timer=timers.get(item.object);
-  if(timer)lock=ud.screenAreaSteeringLock={
-   object:item.object,x:timer.x,z:timer.z,
-   releaseAt:timer.releaseAt,screenArea:item.area||0
-  };
+ for(const [object,timer] of timers){
+  if(!visible.some(item=>item.object===object)&&elapsed>=timer.releaseAt)timers.delete(object);
  }
- let steerX,steerZ,steerDistance;
+ // Build a weighted screen-space avoidance vector. Objects nearer the screen
+ // center and occupying more pixels contribute more; their world positions
+ // determine the actual direction away from the obstruction.
+ let avoidX=0,avoidZ=0,totalWeight=0,lockDuration=0,lockArea=0,lockObject=null;
+ for(const item of visible){
+  const ox=item.object.x-p.x,oz=item.object.z-p.z;
+  const objectDistance=Math.max(.35,Math.hypot(ox,oz));
+  const screenX=THREE.MathUtils.clamp(Number.isFinite(item.centerX)?item.centerX:0,-1,1);
+  const screenSide=screenX>=0?1:-1;
+  const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
+  const awayX=-ox/objectDistance,awayZ=-oz/objectDistance;
+  // Screen position biases the repulsion sideways, avoiding straight-on impacts.
+  let vx=awayX*.72+rightX*screenSide*.58;
+  let vz=awayZ*.72+rightZ*screenSide*.58;
+  const vLen=Math.hypot(vx,vz)||1;vx/=vLen;vz/=vLen;
+  const area=THREE.MathUtils.clamp(item.area||0,0,1);
+  const weight=(.25+area*1.75)/(objectDistance*objectDistance*.18+1);
+  avoidX+=vx*weight;avoidZ+=vz*weight;totalWeight+=weight;
+  if(area>lockArea){lockArea=area;lockObject=item.object;}
+  const timer=timers.get(item.object);
+  if(timer)lockDuration=Math.max(lockDuration,timer.durationMs||0);
+ }
+ let lock=ud.screenAreaSteeringLock;
  if(stuckEscape){
   ud.screenAreaSteeringLock=null;lock=null;
-  steerX=stuckEscape.x;steerZ=stuckEscape.z;steerDistance=1.1;
-  ud.rakeNavigationMode='stuck-camera-clear-section';
+  lock={x:stuckEscape.x,z:stuckEscape.z,releaseAt:elapsed+.65,stuck:true};
+  ud.rakeNavigationMode='stuck-vector-recovery';
+ }else if(!lock&&visible.length&&totalWeight>0){
+  // Snapshot the blended target + avoidance vector once. New objects cannot
+  // overwrite it until its screen-area duration has elapsed.
+  const avLen=Math.hypot(avoidX,avoidZ)||1;
+  const avX=avoidX/avLen,avZ=avoidZ/avLen;
+  let blendX=targetX*.72+avX*1.15,blendZ=targetZ*.72+avZ*1.15;
+  let blendLen=Math.hypot(blendX,blendZ);
+  if(blendLen<.08){blendX=targetX;blendZ=targetZ;blendLen=1;}
+  const headingX=blendX/blendLen,headingZ=blendZ/blendLen;
+  const duration=Math.max(2,lockDuration||2);
+  lock=ud.screenAreaSteeringLock={
+   object:lockObject,x:headingX,z:headingZ,
+   releaseAt:elapsed+duration/1000,screenArea:lockArea,stuck:false
+  };
  }
+ // An expired lock returns to target pursuit; it is never replaced while active.
+ if(lock&&!lock.stuck&&elapsed>=lock.releaseAt){
+  ud.screenAreaSteeringLock=null;lock=null;
+ }
+ let steerX=targetX,steerZ=targetZ,steerDistance=distance;
  if(lock){
-  steerX=lock.x;steerZ=lock.z;steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
-  ud.rakeNavigationMode='screen-area-obstacle-detour';
+  steerX=lock.x;steerZ=lock.z;
+  steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
+  ud.rakeNavigationMode=lock.stuck?'stuck-vector-recovery':'screen-area-vector-lock';
  }else{
-  steerX=dx/distance;steerZ=dz/distance;steerDistance=distance;
   ud.rakeNavigationMode='direct-target';
  }
- // A screen-area snapshot is a committed heading: never alternate sides
- // frame-to-frame when that heading meets collision geometry. Keep the same
- // snapshot for this object's timer; stuck recovery may replace it deliberately.
  const step=Math.min(speed*frameDt,steerDistance);
  const nx=p.x+steerX*step,nz=p.z+steerZ*step,ny=firetowerGroundHeight(nx,nz);
  if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles)){
-  ud.rakeNavigationMode=lock?'screen-area-direction-blocked':'direct-route-blocked';
+  ud.rakeNavigationMode=lock?'screen-area-vector-blocked':'direct-route-blocked';
   return false;
  }
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
@@ -392,7 +395,6 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  actor.steerX=steerX;actor.steerZ=steerZ;
  return true;
 }
-
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 
 // Modular firetower: visible structural beams, collidable supports, a real stair run,
