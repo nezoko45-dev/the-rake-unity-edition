@@ -271,13 +271,16 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const previousHorizontalFov=ud.screenHorizontalFov??30;
  // Open the view responsively near obstacles, but ease it back toward 30°
  // more slowly once nearby objects are no longer detected.
- const fovRate=nearestFront<60?4.5:3.2;
- const fovBlend=1-Math.exp(-fovRate*frameDt);
- const smoothedHorizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*fovBlend;
- // Treat the view as fully reset once its desired width is effectively 30°.
- // This removes the exponential tail that could leave a tiny hidden FOV excess
- // (and therefore keep the direction lock engaged while the HUD reads 30°).
- const horizontalFov=desiredHorizontalFov<=30.5?30:smoothedHorizontalFov;
+ // Expand responsively near obstacles. When the obstacle clears, close the
+ // horizontal FOV at a fixed 54 degrees per second instead of a slow easing tail.
+ const openingRate=4.5;
+ const openingBlend=1-Math.exp(-openingRate*frameDt);
+ const closingStep=54*frameDt;
+ const smoothedHorizontalFov=desiredHorizontalFov<previousHorizontalFov
+  ?Math.max(desiredHorizontalFov,previousHorizontalFov-closingStep)
+  :previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*openingBlend;
+ // Snap the final fraction to exactly 30° so direction locks release cleanly.
+ const horizontalFov=smoothedHorizontalFov<=30.25?30:smoothedHorizontalFov;
  ud.screenHorizontalFov=horizontalFov;
  ud.screenFovActive=nearestFront<60;
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
