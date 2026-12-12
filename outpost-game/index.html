@@ -396,23 +396,44 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const vectorYaw=Math.atan2(steerX,steerZ);
  const turnCandidates=visibleObstacle?[0,-.22,.22,-.48,.48,-.78,.78,-1.12,1.12,-1.55,1.55]:[0];
  const originalHeading=Number.isFinite(actor.heading)?actor.heading:heading;
- let chosenHeading=originalHeading,nextHeading=null,nx=p.x,nz=p.z,ny=footY,bestTurnScore=-Infinity;
- // Test the combined target-plus-avoidance vector and nearby escape arcs.
+ let chosenHeading=originalHeading,nextHeading=null,bestTurnScore=-Infinity;
+ // Prefer nearby headings so changing screen detections cannot flip the NPC
+ // between opposite lanes from one frame to the next.
  for(const candidateOffset of turnCandidates){
   const candidateYaw=vectorYaw+candidateOffset;
   const candidateHeading={x:Math.sin(candidateYaw),z:Math.cos(candidateYaw),heading:candidateYaw};
+  const turnDelta=Math.atan2(Math.sin(candidateYaw-originalHeading),Math.cos(candidateYaw-originalHeading));
   const cx=p.x+candidateHeading.x*step,cz=p.z+candidateHeading.z*step,cy=firetowerGroundHeight(cx,cz);
   if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))continue;
   const targetProgress=candidateHeading.x*targetDirX+candidateHeading.z*targetDirZ;
   const vectorAlignment=candidateHeading.x*steerX+candidateHeading.z*steerZ;
-  const score=vectorAlignment*1.8+targetProgress*.45-Math.abs(candidateOffset)*.16;
-  if(score>bestTurnScore){bestTurnScore=score;nextHeading=candidateHeading;chosenHeading=candidateYaw;nx=cx;nz=cz;ny=cy;}
+  const score=vectorAlignment*1.8+targetProgress*.45-Math.abs(candidateOffset)*.16-Math.abs(turnDelta)*.38;
+  if(score>bestTurnScore){bestTurnScore=score;nextHeading=candidateHeading;chosenHeading=candidateYaw;}
  }
  if(!nextHeading){actor.heading=originalHeading;actor.group.rotation.y=originalHeading;ud.rakeNavigationMode='screen-lane-blocked';return false;}
- actor.heading=chosenHeading;actor.group.rotation.y=chosenHeading;
- p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
- actor.heading=nextHeading.heading??Math.atan2(nextHeading.x,nextHeading.z);actor.group.rotation.y=actor.heading;
- actor.steerX=nextHeading.x;actor.steerZ=nextHeading.z;
+ // Turn at a bounded angular speed instead of snapping to the new vector.
+ const desiredDelta=Math.atan2(Math.sin(chosenHeading-originalHeading),Math.cos(chosenHeading-originalHeading));
+ const maxTurn=(visibleObstacle?3.0:4.5)*frameDt;
+ const appliedDelta=THREE.MathUtils.clamp(desiredDelta,-maxTurn,maxTurn);
+ const smoothedHeading=originalHeading+appliedDelta;
+ const moveX=Math.sin(smoothedHeading),moveZ=Math.cos(smoothedHeading);
+ const nx=p.x+moveX*step,nz=p.z+moveZ*step,ny=firetowerGroundHeight(nx,nz);
+ // The smoothed movement still has to pass the same collision test.
+ if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
+  // If smoothing would clip an obstacle, use the already-validated safe arc.
+  const fallbackX=p.x+nextHeading.x*step,fallbackZ=p.z+nextHeading.z*step;
+  const fallbackY=firetowerGroundHeight(fallbackX,fallbackZ);
+  if(!rakeSegmentClear3D(p.x,footY,p.z,fallbackX,fallbackY,fallbackZ,agentRadius,obstacles)){
+   ud.rakeNavigationMode='screen-lane-blocked';return false;
+  }
+  p.x=fallbackX;p.z=fallbackZ;actor.group.position.x=fallbackX;actor.group.position.z=fallbackZ;
+  actor.heading=nextHeading.heading;actor.group.rotation.y=actor.heading;
+  actor.steerX=nextHeading.x;actor.steerZ=nextHeading.z;
+ }else{
+  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
+  actor.heading=smoothedHeading;actor.group.rotation.y=smoothedHeading;
+  actor.steerX=moveX;actor.steerZ=moveZ;
+ }
  ud.rakeNavigationMode=visibleObstacle?'perspective-visible-obstacle-avoidance':'perspective-screen-pursuit';
  return true;
 }
