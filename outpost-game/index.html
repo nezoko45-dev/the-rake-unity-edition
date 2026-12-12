@@ -317,8 +317,10 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  for(const item of visible){
   const durationMs=2+THREE.MathUtils.clamp(item.area||0,0,1)*498;
   let timer=timers.get(item.object);
-  if(!timer)timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs,x:0,z:0};
-  else{timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);timer.durationMs=durationMs;timer.releaseAt=elapsed+durationMs/1000;}
+  // The screen-area duration is captured on first appearance. Do not keep
+  // extending it every frame or let later objects reset this snapshot.
+  if(!timer)timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs,x:NaN,z:NaN};
+  else timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);
   timer.lastSeen=elapsed;
   if(!Number.isFinite(timer.x)||!Number.isFinite(timer.z)||Math.hypot(timer.x,timer.z)<.01){
    // Use the object's measured horizontal screen position to choose the
@@ -349,16 +351,11 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   timers.set(item.object,timer);
  }
  for(const [object,timer] of timers)if(!visible.some(item=>item.object===object)&&elapsed>=timer.releaseAt)timers.delete(object);
- // A steering snapshot is immutable for its full screen-area timer.
- // While its obstacle remains visible, extend only the expiry time; never
- // replace its heading with another object's left/right choice mid-lock.
+ // Keep one committed screen-position heading for its captured screen-area
+ // duration. New objects appearing during that interval cannot change it.
+ // Only the explicit stuck-recovery path below may interrupt the heading.
  let lock=ud.screenAreaSteeringLock;
- if(lock){
-  const current=visible.find(item=>item.object===lock.object);
-  const timer=timers.get(lock.object);
-  if(current&&timer)lock.releaseAt=timer.releaseAt;
-  if(elapsed>=lock.releaseAt){ud.screenAreaSteeringLock=null;lock=null;}
- }
+ if(lock&&elapsed>=lock.releaseAt){ud.screenAreaSteeringLock=null;lock=null;}
  if(!lock&&visible.length){
   const item=visible[0],timer=timers.get(item.object);
   if(timer)lock=ud.screenAreaSteeringLock={
