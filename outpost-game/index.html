@@ -401,26 +401,41 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  if(fovEpisodeActive&&ud.rakeFovVectorLock){
   const locked=ud.rakeFovVectorLock,lockedYaw=Math.atan2(locked.x,locked.z);
   nextHeading=stepClear(lockedYaw);
-  if(nextHeading)chosenHeading=lockedYaw;
-  else ud.rakeFovVectorLock=null;
- }
- if(!nextHeading){nextHeading=stepClear(vectorYaw);if(nextHeading)chosenHeading=vectorYaw;}
- // A full-circle alternative is only an escape fallback when the steering
- // arc is physically blocked. There is no scored candidate fan.
- if(!nextHeading){
-  const increment=THREE.MathUtils.degToRad(15);
-  for(let ring=1;ring<=12&&!nextHeading;ring++){
-   for(const sign of [1,-1]){
-    const yaw=vectorYaw+sign*increment*ring,alternative=stepClear(yaw);
-    if(alternative){nextHeading=alternative;chosenHeading=yaw;break;}
+  chosenHeading=lockedYaw;
+  // If the committed lane is blocked, search around that same lane and
+  // immediately commit the first clear escape. Never re-anchor to a changing
+  // camera vector, which is what caused the left/right ping-pong.
+  if(!nextHeading){
+   const increment=THREE.MathUtils.degToRad(15);
+   for(let ring=1;ring<=12&&!nextHeading;ring++){
+    for(const sign of [1,-1]){
+     const yaw=lockedYaw+sign*increment*ring,alternative=stepClear(yaw);
+     if(alternative){nextHeading=alternative;chosenHeading=yaw;break;}
+    }
+   }
+   if(nextHeading){
+    const length=Math.hypot(nextHeading.x,nextHeading.z)||1;
+    ud.rakeFovVectorLock={x:nextHeading.x/length,z:nextHeading.z/length};
    }
   }
- }
- if(nextHeading&&fovEpisodeActive&&visibleObstacle&&!ud.rakeFovVectorLock){
-  // Snapshot the first safe travel direction once per FOV episode.
-  // Never replace it every frame as the obstacle crosses the camera center.
-  const length=Math.hypot(nextHeading.x,nextHeading.z)||1;
-  ud.rakeFovVectorLock={x:nextHeading.x/length,z:nextHeading.z/length};
+ }else{
+  nextHeading=stepClear(vectorYaw);
+  if(nextHeading)chosenHeading=vectorYaw;
+  // A full-circle alternative is only an escape fallback when the steering
+  // arc is physically blocked. There is no scored candidate fan.
+  if(!nextHeading){
+   const increment=THREE.MathUtils.degToRad(15);
+   for(let ring=1;ring<=12&&!nextHeading;ring++){
+    for(const sign of [1,-1]){
+     const yaw=vectorYaw+sign*increment*ring,alternative=stepClear(yaw);
+     if(alternative){nextHeading=alternative;chosenHeading=yaw;break;}
+    }
+   }
+  }
+  if(nextHeading&&fovEpisodeActive&&visibleObstacle){
+   const length=Math.hypot(nextHeading.x,nextHeading.z)||1;
+   ud.rakeFovVectorLock={x:nextHeading.x/length,z:nextHeading.z/length};
+  }
  }
  if(!nextHeading){
   const directDelta=Math.atan2(Math.sin(targetYaw-originalHeading),Math.cos(targetYaw-originalHeading));
@@ -651,6 +666,10 @@ function updateRake(dt){
    rake.userData.rakeFovLockTime=0;
    rake.userData.rakeFovLosTimer=0;
    rake.userData.rakeFovStuckTime=0;
+    rake.userData.rakeFovPositionLock=null;
+    rake.userData.rakeFovVectorLock=null;
+    rake.userData.rakeFovSteeringHold=null;
+    rake.userData.rakeVectorSteering=null;
   }
  }
  if(target&&target.alive&&targets.includes(target)){
