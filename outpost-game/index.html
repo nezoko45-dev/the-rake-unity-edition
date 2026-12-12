@@ -333,7 +333,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  // Keep the original gradual FOV expansion while a target-lane obstacle is
  // present, but collapse it immediately when the target path becomes clear.
  const horizontalFov=pathBlocked
-  ?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14
+  ?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.58
   :30;
  ud.screenHorizontalFov=horizontalFov;
  ud.screenFovActive=pathBlocked;
@@ -386,7 +386,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   // With a clear camera view, bypass gradual turning entirely: move on the
   // exact target vector so the hunter cannot orbit around a nearby target.
   const candidateHeading=visibleObstacle
-   ?turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2+closeUrgency*7.5)
+   ?{x:desiredX,z:desiredZ,heading:targetYaw+candidateOffset}
    :{x:desiredX,z:desiredZ,heading:targetYaw};
   if(!visibleObstacle){actor.heading=targetYaw;actor.group.rotation.y=targetYaw;}
   const cx=p.x+candidateHeading.x*step,cz=p.z+candidateHeading.z*step,cy=firetowerGroundHeight(cx,cz);
