@@ -360,7 +360,11 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
  const desiredHorizontalFov=30+149.5*eased;
  const previousHorizontalFov=ud.screenHorizontalFov??30;
- const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.58;
+ // Open the view responsively near obstacles, but ease it back toward 30°
+ // more slowly once nearby objects are no longer detected.
+ const fovRate=nearestFront<60?4.5:1.1;
+ const fovBlend=1-Math.exp(-fovRate*frameDt);
+ const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*fovBlend;
  ud.screenHorizontalFov=horizontalFov;
  ud.screenFovActive=nearestFront<60;
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
