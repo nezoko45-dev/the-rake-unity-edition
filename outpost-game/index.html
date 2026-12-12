@@ -111,7 +111,8 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,bounds:null};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}const TREE_LEAF_COUNT=112;
+const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,bounds:null};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}
+function rakeObstacleAvoidRadius(o,agentRadius=0){const padding=Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding;const boundsRadius=Number.isFinite(o.halfX)&&Number.isFinite(o.halfZ)?Math.hypot(o.halfX,o.halfZ):0;return Math.max(o.r||.7,boundsRadius)+padding+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}const TREE_LEAF_COUNT=112;
 const treeBeamGeometry=new THREE.CylinderGeometry(.045,.105,1,5);
 const treeBeamMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.94});
 const treeTrunkGeometry=new THREE.CylinderGeometry(.28,.48,1,6);
@@ -221,7 +222,7 @@ function rakeSegmentClear3D(ax,ay,az,bx,by,bz,radius=rakeNavMesh.agentRadius,obs
    if(Math.abs(y-firetowerGroundHeight(x,z))>.9)return false;
    // Stair-ramp shortcut must still respect world obstacles and tower beams.
    for(const o of obstacleList){
-    const reach=rakeCutoutRadius(o,radius),ox=x-o.x,oz=z-o.z;
+    const reach=rakeObstacleAvoidRadius(o,radius),ox=x-o.x,oz=z-o.z;
     if(ox*ox+oz*oz<reach*reach)return false;
    }
    if(firetowerBeamBlocks(x,z,y,radius,1.9))return false;
@@ -230,7 +231,7 @@ function rakeSegmentClear3D(ax,ay,az,bx,by,bz,radius=rakeNavMesh.agentRadius,obs
  }
  const lenSq=dx*dx+dz*dz;
  for(const o of obstacleList){
-  const reach=rakeCutoutRadius(o,radius),sx=ax-o.x,sz=az-o.z,ex=bx-o.x,ez=bz-o.z;
+  const reach=rakeObstacleAvoidRadius(o,radius),sx=ax-o.x,sz=az-o.z,ex=bx-o.x,ez=bz-o.z;
   const startDist=Math.hypot(sx,sz),endDist=Math.hypot(ex,ez);
   if(startDist<reach){
    const outward=sx*dx+sz*dz;
@@ -318,7 +319,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  for(const o of obstacles){
   const ox=o.x-p.x,oz=o.z-p.z,along=ox*targetDirX+oz*targetDirZ;
   const lateral=Math.abs(ox*targetDirZ-oz*targetDirX);
-  const radius=rakeCutoutRadius(o,0);
+  const radius=rakeObstacleAvoidRadius(o,0);
   // Only obstacles in the actual target corridor may widen the FOV.
   // Side scenery must not trigger a sharper avoidance arc.
   if(along< -radius||along>distance+radius||lateral>radius+agentRadius+.65)continue;
@@ -340,8 +341,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const visible=[];
  for(const o of obstacles){
-  const radius=rakeCutoutRadius(o,0),height=Math.max(3.2,o.height||o.h||radius*3.2);
-  const minX=o.x-radius,maxX=o.x+radius,minZ=o.z-radius,maxZ=o.z+radius;
+  const radius=rakeObstacleAvoidRadius(o,0),height=Math.max(3.2,o.height||o.h||radius*3.2);
+  const halfX=Math.max(radius,Number.isFinite(o.halfX)?o.halfX:radius),halfZ=Math.max(radius,Number.isFinite(o.halfZ)?o.halfZ:radius);
+  const minX=o.x-halfX,maxX=o.x+halfX,minZ=o.z-halfZ,maxZ=o.z+halfZ;
   let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity,front=false;
   for(const x of [minX,maxX])for(const y of [0,height])for(const z of [minZ,maxZ]){
    const point=new THREE.Vector3(x,y,z),local=camera.worldToLocal(point.clone());
@@ -369,8 +371,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const visibleObstacle=visible[0]||null;
  const preferredSide=visibleObstacle?(visibleObstacle.centerX>=0?-1:1):0;
  const targetYaw=Math.atan2(dx,dz);
- const turnArc=.18+sharpTurn*1.12;
- const areaStrength=visibleObstacle?THREE.MathUtils.clamp(.55+visibleObstacle.area*.7,.55,1.25):0;
+ const closeUrgency=visibleObstacle?THREE.MathUtils.clamp((11-visibleObstacle.distance)/9,0,1):0;
+ const turnArc=.18+sharpTurn*1.12+closeUrgency*.62;
+ const areaStrength=visibleObstacle?THREE.MathUtils.clamp(.7+visibleObstacle.area*.8+closeUrgency*.3,.7,1.55):0;
  const offset=preferredSide*turnArc*areaStrength;
  const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
  const turnCandidates=visibleObstacle?[offset,preferredSide*.42,preferredSide*.72,preferredSide*1.05,preferredSide*1.32,-preferredSide*.42,-preferredSide*.72,-preferredSide*1.05,-preferredSide*1.32,preferredSide*1.75,-preferredSide*1.75,preferredSide*2.35,-preferredSide*2.35,0]:[0];
@@ -383,7 +386,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   // With a clear camera view, bypass gradual turning entirely: move on the
   // exact target vector so the hunter cannot orbit around a nearby target.
   const candidateHeading=visibleObstacle
-   ?turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2)
+   ?turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2+closeUrgency*7.5)
    :{x:desiredX,z:desiredZ,heading:targetYaw};
   if(!visibleObstacle){actor.heading=targetYaw;actor.group.rotation.y=targetYaw;}
   const cx=p.x+candidateHeading.x*step,cz=p.z+candidateHeading.z*step,cy=firetowerGroundHeight(cx,cz);
