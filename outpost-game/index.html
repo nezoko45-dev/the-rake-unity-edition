@@ -369,7 +369,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const heading=makeBlendedVector();
   lock=ud.screenAreaSteeringLock={
    object:lockObject,x:heading.x,z:heading.z,
-   nextUpdateAt:elapsed+2,screenArea:lockArea,stuck:false
+   nextUpdateAt:elapsed+.5,screenArea:lockArea,stuck:false
   };
  }else if(lock&&!lock.stuck&&visible.length&&totalWeight>0&&elapsed>=lock.nextUpdateAt){
   // Smoothly blend each new screen-area snapshot into the committed vector.
@@ -378,7 +378,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const nextLen=Math.hypot(nextX,nextZ)||1;
   lock.x=nextX/nextLen;lock.z=nextZ/nextLen;
   lock.object=lockObject;lock.screenArea=lockArea;
-  lock.nextUpdateAt=elapsed+2;
+  lock.nextUpdateAt=elapsed+.5;
  }
  // Keep the vector while obstacles remain visible. Clear view returns to pursuit.
  if(lock&&!lock.stuck&&visible.length===0){
