@@ -303,6 +303,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  }
  nearby.sort((a,b)=>a.distance-b.distance);
  const fovExpansion=THREE.MathUtils.clamp((horizontalFov-30)/149.5,0,1);
+ // Steering reach grows with the camera's actual FOV width: a narrow view
+ // makes short corrections, while a wide view produces longer lateral arcs.
+ const steeringLength=1+fovExpansion*4;
  const fovSteering=.75+.65*fovExpansion;
  const wideTurn=fovExpansion*fovExpansion*(3-2*fovExpansion);
  // Select and retain the nearest obstacle that is actually inside the camera view.
@@ -337,8 +340,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   // gradually, but nearby scenery must not overpower target pursuit and create
   // huge, unnecessary sweeping arcs.
   const strength=urgency*(.28+item.area*.85)*fovScale*(1+closeUrgency*.35);
-  steerX+=(sideX*.65+awayX*.35)*strength;
-  steerZ+=(sideZ*.65+awayZ*.35)*strength;
+  const steeringReach=strength*steeringLength;
+  steerX+=(sideX*.65+awayX*.35)*steeringReach;
+  steerZ+=(sideZ*.65+awayZ*.35)*steeringReach;
  }
  if(visibleObstacle){
   const held=ud.rakeFovSteeringHold;
