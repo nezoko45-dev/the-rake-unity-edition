@@ -404,11 +404,14 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const steerLength=Math.hypot(steerX,steerZ)||1;
  steerX/=steerLength;steerZ/=steerLength;
  if(visibleObstacle&&ud.rakeFovSteeringHold){ud.rakeFovSteeringHold.x=steerX;ud.rakeFovSteeringHold.z=steerZ;}
- const vectorYaw=Math.atan2(steerX,steerZ);
- // The steering fan grows with the actual camera FOV; there is no fixed
- // small-angle candidate cap that prevents wide circles around tree groups.
+ let vectorYaw=Math.atan2(steerX,steerZ);
+ // Commit to one heading for the complete obstacle/FOV episode.
+ const fovEpisodeActive=pathBlocked||horizontalFov>30.5;
+ if(!fovEpisodeActive)ud.rakeFovDirectionLock=null;
+ const directionLock=ud.rakeFovDirectionLock;
  const steeringArc=THREE.MathUtils.degToRad(horizontalFov);
- const turnCandidates=visibleObstacle?Array.from({length:25},(_,i)=>(i-12)*(steeringArc/12)): [0];
+ const turnCandidates=directionLock&&fovEpisodeActive?[0]:visibleObstacle?Array.from({length:25},(_,i)=>(i-12)*(steeringArc/12)): [0];
+ if(directionLock&&fovEpisodeActive)vectorYaw=directionLock.heading;
  const originalHeading=Number.isFinite(actor.heading)?actor.heading:heading;
  let chosenHeading=originalHeading,nextHeading=null,bestTurnScore=-Infinity;
  // Prefer nearby headings so changing screen detections cannot flip the NPC
@@ -424,7 +427,17 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const score=vectorAlignment*1.8+targetProgress*.45-Math.abs(candidateOffset)*.16-Math.abs(turnDelta)*.38;
   if(score>bestTurnScore){bestTurnScore=score;nextHeading=candidateHeading;chosenHeading=candidateYaw;}
  }
+ if(!nextHeading&&directionLock&&fovEpisodeActive){
+  ud.rakeFovDirectionLock=null;
+  for(const candidateOffset of Array.from({length:25},(_,i)=>(i-12)*(steeringArc/12))){
+   const candidateYaw=vectorYaw+candidateOffset,candidateHeading={x:Math.sin(candidateYaw),z:Math.cos(candidateYaw),heading:candidateYaw};
+   const cx=p.x+candidateHeading.x*step,cz=p.z+candidateHeading.z*step,cy=firetowerGroundHeight(cx,cz);
+   if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))continue;
+   nextHeading=candidateHeading;chosenHeading=candidateYaw;break;
+  }
+ }
  if(!nextHeading){actor.heading=originalHeading;actor.group.rotation.y=originalHeading;ud.rakeNavigationMode='screen-lane-blocked';return false;}
+ if(fovEpisodeActive&&!ud.rakeFovDirectionLock)ud.rakeFovDirectionLock={heading:chosenHeading};
  // Once the obstacle leaves the camera, stop avoidance steering completely
  // and resume a straight, direct pursuit line to the target.
  if(!visibleObstacle){
