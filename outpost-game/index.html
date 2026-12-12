@@ -423,8 +423,11 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const awayX=ox/dist,awayZ=oz/dist;
   const side=item.centerX>=0?-1:1;
   const sideX=-Math.cos(heading)*side,sideZ=Math.sin(heading)*side;
-  const urgency=THREE.MathUtils.clamp((16-dist)/14,0,1);
-  const strength=urgency*(.65+item.area*3.2)*fovScale*(1.0+closeUrgency*.65);
+  const urgency=THREE.MathUtils.clamp((26-dist)/22,0,1);
+  // Begin the lateral avoidance arc earlier and make the camera's opposite-screen
+  // direction stronger than target attraction, so a visible obstacle cannot be
+  // outweighed by the straight chase vector.
+  const strength=urgency*(.65+item.area*3.2)*fovScale*(2.4+closeUrgency*.8);
   steerX+=(sideX*.9+awayX*.35)*strength;
   steerZ+=(sideZ*.9+awayZ*.35)*strength;
  }
@@ -498,7 +501,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   }
  }
  if(!nextHeading){actor.heading=originalHeading;actor.group.rotation.y=originalHeading;ud.rakeNavigationMode='screen-lane-blocked';return false;}
- if(fovEpisodeActive&&!ud.rakeFovDirectionLock)ud.rakeFovDirectionLock={heading:chosenHeading};
+ if(fovEpisodeActive&&visibleObstacle&&!ud.rakeFovDirectionLock)ud.rakeFovDirectionLock={heading:chosenHeading};
  // Once the obstacle leaves the camera, stop avoidance steering completely
  // and resume a straight, direct pursuit line to the target.
 
