@@ -348,29 +348,20 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  // Shared adaptive horizontal FOV: 30 degrees at distance, widening smoothly
  // toward 179.5 degrees as the nearest forward obstacle approaches.
- const targetDirX=dx/distance,targetDirZ=dz/distance;
  let nearestFront=60;
  for(const o of obstacles){
-  const ox=o.x-p.x,oz=o.z-p.z,along=ox*targetDirX+oz*targetDirZ;
-  const lateral=Math.abs(ox*targetDirZ-oz*targetDirX);
-  const radius=rakeObstacleAvoidRadius(o,0);
-  // Only obstacles in the actual target corridor may widen the FOV.
-  // Side scenery must not trigger a sharper avoidance arc.
-  if(along< -radius||along>distance+radius||lateral>radius+agentRadius+.65)continue;
+  const ox=o.x-p.x,oz=o.z-p.z;
   const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y,o.z));
+  // Any nearby object in front of the NPC camera affects FOV, even when it
+  // is outside the direct target corridor.
   if(local.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(ox,oz));
  }
- const pathBlocked=nearestFront<60;
  const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=pathBlocked?30+149.5*eased:30;
+ const desiredHorizontalFov=30+149.5*eased;
  const previousHorizontalFov=ud.screenHorizontalFov??30;
- // Keep the original gradual FOV expansion while a target-lane obstacle is
- // present, but collapse it immediately when the target path becomes clear.
- const horizontalFov=pathBlocked
-  ?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.58
-  :30;
+ const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.58;
  ud.screenHorizontalFov=horizontalFov;
- ud.screenFovActive=pathBlocked;
+ ud.screenFovActive=nearestFront<60;
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const visible=[];
