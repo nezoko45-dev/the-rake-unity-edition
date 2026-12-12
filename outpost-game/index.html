@@ -344,8 +344,8 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   ud.rakeNavigationMode='stuck-vector-recovery';
  }else if(visible.length&&totalWeight>0){
   // Recompute directly from current screen positions every frame; no steering timers or locks.
-  const heading=makeBlendedVector();
-  steerX=heading.x;steerZ=heading.z;
+  const headingLength=Math.hypot(aroundX,aroundZ)||1;
+   steerX=aroundX/headingLength;steerZ=aroundZ/headingLength;
   steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
   ud.rakeNavigationMode='live-screen-position-tangent';
  }else{
