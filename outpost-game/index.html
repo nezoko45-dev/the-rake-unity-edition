@@ -54,7 +54,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    cells.push({row,col,localX,localZ,distance,angle:Math.atan2(localX,localZ)});
   }
   const visibleObjects=[];camera.updateMatrixWorld(true);const projected=new THREE.Vector3();
-  for(const o of obstacles){if(Math.hypot(o.x-p.x,o.z-p.z)>1.9)continue;const radius=rakeCutoutRadius(o,0),baseY=firetowerGroundHeight(o.x,o.z);let left=1,top=1,right=-1,bottom=-1,visible=false;
+  for(const o of obstacles){if(Math.hypot(o.x-p.x,o.z-p.z)>5)continue;const radius=rakeCutoutRadius(o,0),baseY=firetowerGroundHeight(o.x,o.z);let left=1,top=1,right=-1,bottom=-1,visible=false;
    for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){projected.set(o.x+(xi?radius:-radius),baseY+(yi?4.6:.08),o.z+(zi?radius:-radius)).project(camera);if(projected.z>=-1&&projected.z<=1&&projected.x>=-1.25&&projected.x<=1.25&&projected.y>=-1.25&&projected.y<=1.25){visible=true;left=Math.min(left,projected.x);right=Math.max(right,projected.x);top=Math.max(top,projected.y);bottom=Math.min(bottom,projected.y)}}
    if(visible){left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);const area=Math.max(0,(right-left)*(top-bottom)*.25);if(area>.00001)visibleObjects.push({object:o,area,centerX:(left+right)*.5})}
   }
@@ -310,7 +310,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  }
  const visible=(sections?.visibleObjects||[]).filter(item=>{
   const ox=item.object.x-p.x,oz=item.object.z-p.z;
-  return Math.hypot(ox,oz)<=1.9&&ox*Math.sin(yaw)+oz*Math.cos(yaw)>-.25;
+  return Math.hypot(ox,oz)<=5&&ox*Math.sin(yaw)+oz*Math.cos(yaw)>-.25;
  });
  // Build a weighted screen-position tangent field. Each visible obstacle
  // steers the actor around its side instead of pushing directly away from it.
