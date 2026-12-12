@@ -295,7 +295,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
    for(const cell of sections||[]){
     if(cell.distance<1.05)continue;
     const wx=Math.sin(yaw)*cell.localZ-Math.cos(yaw)*cell.localX;
-    const wz=Math.cos(yaw)*cell.localZ+Math.sin(yaw)*cell.localZ;
+    const wz=Math.cos(yaw)*cell.localZ+Math.sin(yaw)*cell.localX;
     const len=Math.hypot(wx,wz)||1,x=wx/len,z=wz/len;
     const alignment=x*targetX+z*targetZ;
     if(alignment<-.35)continue;
