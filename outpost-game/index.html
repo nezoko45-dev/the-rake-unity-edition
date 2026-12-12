@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: 9-section camera depth<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: distance-based adaptive FOV steering<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -14,98 +14,6 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);camera.position.set(0,2,14);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.15));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
-const aiDepthTarget=new THREE.WebGLRenderTarget(48,32,{format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true,stencilBuffer:false});
-const aiDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
-const aiDepthPixels=new Uint8Array(48*32*4);
-function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
- const ud=actorRoot.userData||(actorRoot.userData={}),now=performance.now();
- let state=ud.depthNavigation;
- if(state&&state.sections&&now<state.nextScan)return state.sections;
- const camera=state?.camera||new THREE.PerspectiveCamera(60,48/32,.12,32);
- camera.fov=60;camera.aspect=48/32;camera.near=.12;camera.far=32;camera.updateProjectionMatrix();
- const yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
- const p=actorRoot.position;
- camera.position.set(p.x,p.y+eyeHeight,p.z);
- camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
- const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear,oldBackground=scene.background,oldClearColor=renderer.getClearColor(new THREE.Color()),oldClearAlpha=renderer.getClearAlpha();
- let sections=null;
- try{
-  actorRoot.visible=false;
-  scene.updateMatrixWorld(true);
-  scene.overrideMaterial=aiDepthMaterial;
-  scene.background=null;renderer.setClearColor(0xffffff,1);
-  renderer.autoClear=true;
-  renderer.setRenderTarget(aiDepthTarget);
-  renderer.clear(true,true,true);
-  renderer.render(scene,camera);
-  renderer.readRenderTargetPixels(aiDepthTarget,0,0,48,32,aiDepthPixels);
-  const cells=[],cw=16,ch=10,near=.12,far=32;
-  for(let row=0;row<3;row++)for(let col=0;col<3;col++){
-   const values=[];
-   for(let py=0;py<ch;py+=1)for(let px=0;px<cw;px+=1){
-    const x=col*cw+px,y=31-(row*ch+py),i=(y*48+x)*4;
-    if(aiDepthPixels[i]===255&&aiDepthPixels[i+1]===255&&aiDepthPixels[i+2]===255&&aiDepthPixels[i+3]===255)continue;
-    const d=aiDepthPixels[i]/255+aiDepthPixels[i+1]/65025+aiDepthPixels[i+2]/16581375+aiDepthPixels[i+3]/4228250625;
-    if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z))values.push(z)}
-   }
-   values.sort((a,b)=>a-b);
-   const distance=values.length?values[Math.floor((values.length-1)*.38)]:far;
-   const localX=(col-1)*.78,localZ=[1.35,.95,.58][row];
-   cells.push({row,col,localX,localZ,distance,angle:Math.atan2(localX,localZ)});
-  }
-  const visibleObjects=[];camera.updateMatrixWorld(true);const projected=new THREE.Vector3();
-  for(const o of obstacles){if(Math.hypot(o.x-p.x,o.z-p.z)>9)continue;
-   // Project the obstacle's actual world-space bounds, not a small center-radius proxy.
-   const radius=rakeCutoutRadius(o,0),halfX=Math.max(radius,Number.isFinite(o.halfX)?o.halfX:radius),halfZ=Math.max(radius,Number.isFinite(o.halfZ)?o.halfZ:radius);
-   const baseY=firetowerGroundHeight(o.x,o.z),topY=baseY+(Number.isFinite(o.height)?o.height:4.6);
-   let left=1,top=1,right=-1,bottom=-1,visible=false;
-   for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){
-    projected.set(o.x+(xi?halfX:-halfX),yi?topY:baseY+.08,o.z+(zi?halfZ:-halfZ)).project(camera);
-    if(projected.z>=-1&&projected.z<=1&&projected.x>=-1&&projected.x<=1&&projected.y>=-1&&projected.y<=1){
-     visible=true;left=Math.min(left,projected.x);right=Math.max(right,projected.x);top=Math.max(top,projected.y);bottom=Math.min(bottom,projected.y);
-    }
-   }
-   if(visible){
-    left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);
-    const area=Math.max(0,(right-left)*(top-bottom)*.25);
-    if(area>.00001)visibleObjects.push({object:o,area,left,right,top,bottom,centerX:(left+right)*.5,centerY:(top+bottom)*.5,screenWidth:right-left,screenHeight:top-bottom});
-   }
-  }
-  visibleObjects.sort((a,b)=>b.area-a.area);cells.visibleObjects=visibleObjects;sections=cells;
- }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
- finally{
-  renderer.setRenderTarget(oldTarget);
-  scene.overrideMaterial=oldOverride;scene.background=oldBackground;renderer.setClearColor(oldClearColor,oldClearAlpha);
-  renderer.autoClear=oldAutoClear;
-  actorRoot.visible=wasVisible;
- }
- ud.depthNavigation={camera,sections,nextScan:now+145};
- return sections;
-}
-function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOverride=null){
- const p=actorRoot.position,yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
- const dx=targetX-p.x,dz=targetZ-p.z,distance=Math.hypot(dx,dz);
- if(distance<.001)return null;
- const targetAngle=Math.atan2(dx,dz)-yaw;
- const wrapped=Math.atan2(Math.sin(targetAngle),Math.cos(targetAngle));
- if(Math.cos(wrapped)<.12)return {turnOnly:true,dx,dz};
- const cells=scanNineDepthSections(actorRoot,eyeHeight,yaw);
- if(!cells)return null;
- let best=null,bestScore=-Infinity;
- for(const cell of cells){
-  if(cell.distance<1.35)continue;
-  const alignment=Math.cos(wrapped-cell.angle);
-  const centerBonus=cell.row===1&&cell.col===1?.22:0;
-  const score=Math.min(cell.distance,14)*.24+alignment*2.5-Math.abs(cell.angle)*.22+centerBonus;
-  if(score>bestScore){bestScore=score;best=cell}
- }
- if(!best)return null;
- const wx=Math.sin(yaw)*best.localZ+Math.cos(yaw)*best.localX;
- const wz=Math.cos(yaw)*best.localZ-Math.sin(yaw)*best.localX;
- const len=Math.hypot(wx,wz)||1;
- return {x:wx/len,z:wz/len,clearance:best.distance,section:best.row*3+best.col,angle:best.angle,visibleObjects:cells.visibleObjects||[]};
-}
-
 const controls=new PointerLockControls(camera,renderer.domElement);scene.add(controls.getObject());controls.getObject().position.set(0,2,14);
 const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,2);sun.position.set(-20,35,12);scene.add(sun);
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
