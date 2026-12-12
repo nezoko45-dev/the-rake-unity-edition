@@ -290,7 +290,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  });
  const timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
  for(const item of visible){
-  const durationMs=2000+THREE.MathUtils.clamp(item.area||0,0,1)*6000;
+  const durationMs=2+THREE.MathUtils.clamp(item.area||0,0,1)*498;
   let timer=timers.get(item.object);
   if(!timer)timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs,x:0,z:0};
   else{timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);timer.durationMs=durationMs;timer.releaseAt=elapsed+durationMs/1000;}
