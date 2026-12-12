@@ -290,12 +290,20 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  if(horizontalFov===30)ud.rakeLockedDirection=null;
- // Choose the direction away from the obstacle once and lock it until FOV=30.
+ // Start with a direction away from the obstacle, then continuously bend
+ // that direction into an arc while FOV is above 30 degrees.
  if(horizontalFov>30&&!ud.rakeLockedDirection&&closeObstacle){
   const side=closeObstacle.centerX>=0?-1:1;
-  const lockedYaw=targetYaw+side*THREE.MathUtils.degToRad(42);
-  ud.rakeLockedDirection={x:Math.sin(lockedYaw),z:Math.cos(lockedYaw)};
+  const arcYaw=targetYaw+side*THREE.MathUtils.degToRad(42);
+  ud.rakeLockedDirection={x:Math.sin(arcYaw),z:Math.cos(arcYaw)};
+  ud.rakeArcSide=side;
  }
+ if(horizontalFov>30&&ud.rakeLockedDirection){
+  const arcYaw=Math.atan2(ud.rakeLockedDirection.x,ud.rakeLockedDirection.z)
+   +(ud.rakeArcSide||1)*1.15*frameDt;
+  ud.rakeLockedDirection={x:Math.sin(arcYaw),z:Math.cos(arcYaw)};
+ }
+ if(horizontalFov===30){ud.rakeLockedDirection=null;ud.rakeArcSide=0;}
  const moveYaw=horizontalFov>30&&ud.rakeLockedDirection
   ?Math.atan2(ud.rakeLockedDirection.x,ud.rakeLockedDirection.z):targetYaw;
  const turnRate=horizontalFov>30?3.2:4.5;
