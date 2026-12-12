@@ -315,7 +315,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
  // Keep per-object screen-area timing, but calculate one combined avoidance vector.
  for(const item of visible){
-  const durationMs=2+THREE.MathUtils.clamp(item.area||0,0,1)*498;
+  const durationMs=2000+THREE.MathUtils.clamp(item.area||0,0,1)*6000;
   let timer=timers.get(item.object);
   if(!timer){
    timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs};
