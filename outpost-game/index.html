@@ -305,166 +305,106 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const ud=actor.group.userData||(actor.group.userData={});
  const yaw=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const targetX=dx/distance,targetZ=dz/distance;
- // Scan visible environment objects; player and NPC targets are excluded by the scanner.
+ // Start fresh: only camera-visible screen-area objects influence steering.
  const sections=scanNineDepthSections(actor.group,1.35,yaw);
- // Only run stuck recovery after a sustained stall. A 2 ms threshold
- // re-ran the full 360-degree escape sweep almost every frame, making the
- // Rake repeatedly replace its steering direction and jitter.
- const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:elapsed});
- let stuckEscape=null;
- if(elapsed-stuckSample.at>=.35){
-  const progress=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
-  if(progress<.025&&distance>.9){
-   let bestEscape=-Infinity;
-   const look=Math.min(1.35,Math.max(.85,speed*.22));
-   for(let degree=0;degree<360;degree++){
-    const angle=degree*Math.PI/180,x=Math.sin(angle),z=Math.cos(angle);
-    const alignment=x*targetX+z*targetZ;
-    if(alignment>-.08)continue;
-    const ex=p.x+x*look,ez=p.z+z*look,ny=firetowerGroundHeight(ex,ez);
-    if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,ex,ny,ez,agentRadius,obstacles))continue;
-    let clearance=look;
-    for(const o of obstacles){
-     const ox=ex-o.x,oz=ez-o.z,reach=rakeCutoutRadius(o,agentRadius);
-     clearance=Math.min(clearance,Math.max(0,Math.hypot(ox,oz)-reach));
-    }
-    const score=clearance*3-alignment*1.5;
-    if(score>bestEscape){bestEscape=score;stuckEscape={x,z};}
-   }
-  }
-  stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=elapsed;
- }
  const visible=(sections?.visibleObjects||[]).filter(item=>{
   const ox=item.object.x-p.x,oz=item.object.z-p.z;
   return Math.hypot(ox,oz)<=9&&ox*Math.sin(yaw)+oz*Math.cos(yaw)>-.25;
  });
- // Hold the selected obstacle and tangent side until that obstacle
- // actually leaves the camera's visible-object list. No per-frame side flipping.
- let dominant=ud.screenObstacleLock
-  ?visible.find(item=>item.object===ud.screenObstacleLock.object)
-  :null;
- if(!dominant){
-  ud.screenObstacleLock=null;
-  let dominantWeight=0;
-  for(const item of visible){
-   const ox=item.object.x-p.x,oz=item.object.z-p.z;
-   const objectDistance=Math.max(.35,Math.hypot(ox,oz));
-   const area=THREE.MathUtils.clamp(item.area||0,0,1);
-   const weight=(.25+area*1.75)/(objectDistance*objectDistance*.18+1);
-   if(weight>dominantWeight){dominant=item;dominantWeight=weight;}
-  }
-  if(dominant){
+ let dominant=null,weightBest=0;
+ for(const item of visible){
+  const ox=item.object.x-p.x,oz=item.object.z-p.z;
+  const d=Math.max(.35,Math.hypot(ox,oz));
+  const area=THREE.MathUtils.clamp(item.area||0,0,1);
+  const weight=(.25+area*1.75)/(d*d*.18+1);
+  if(weight>weightBest){weightBest=weight;dominant=item;}
+ }
+ let steerX=targetX,steerZ=targetZ;
+ let steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
+ let snapshot=ud.screenAreaSnapshot;
+ if(dominant){
+  const sameObject=snapshot?.object===dominant.object;
+  const timerActive=sameObject&&elapsed<snapshot.expiresAt;
+  const probe=.85;
+  const savedClear=timerActive&&rakeSegmentClear3D(
+   p.x,rakeFootHeight(actor.group),p.z,
+   p.x+snapshot.x*probe,
+   firetowerGroundHeight(p.x+snapshot.x*probe,p.z+snapshot.z*probe),
+   p.z+snapshot.z*probe,agentRadius,obstacles
+  );
+  if(savedClear){
+   steerX=snapshot.x;steerZ=snapshot.z;
+  }else{
+   // Pick one direction around the object's screen-space side and snapshot it.
+   const ox=dominant.object.x-p.x,oz=dominant.object.z-p.z;
+   const len=Math.hypot(ox,oz)||1,nx=ox/len,nz=oz/len;
+   const tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
    const screenX=THREE.MathUtils.clamp(Number.isFinite(dominant.centerX)?dominant.centerX:0,-1,1);
    const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
-   const ox=dominant.object.x-p.x,oz=dominant.object.z-p.z;
-   const len=Math.max(.35,Math.hypot(ox,oz)),nx=ox/len,nz=oz/len;
-   const tangentAX=nz,tangentAZ=-nx,tangentBX=-nz,tangentBZ=nx;
-   const scoreA=tangentAX*rightX+tangentAZ*rightZ;
-   const scoreB=tangentBX*rightX+tangentBZ*rightZ;
-   const preferredSide=screenX>.08?-1:screenX<-.08?1:0;
-   const side=preferredSide===0?(scoreA>=scoreB?1:-1):(scoreA*preferredSide>=scoreB*preferredSide?1:-1);
-   ud.screenObstacleLock={object:dominant.object,side};
+   const scoreA=tangentA.x*targetX+tangentA.z*targetZ;
+   const scoreB=tangentB.x*targetX+tangentB.z*targetZ;
+   let chosen=scoreA>=scoreB?tangentA:tangentB;
+   if(screenX>.08)chosen=tangentA.x*rightX+tangentA.z*rightZ>=tangentB.x*rightX+tangentB.z*rightZ?tangentA:tangentB;
+   else if(screenX<-.08)chosen=tangentA.x*rightX+tangentA.z*rightZ<=tangentB.x*rightX+tangentB.z*rightZ?tangentA:tangentB;
+   // Blend around the obstacle while retaining forward progress.
+   const area=THREE.MathUtils.clamp(dominant.area||0,0,1);
+   const blend=THREE.MathUtils.clamp(.55+area*.3,.55,.85);
+   steerX=targetX*(1-blend)+chosen.x*blend;
+   steerZ=targetZ*(1-blend)+chosen.z*blend;
+   const lenOut=Math.hypot(steerX,steerZ)||1;
+   steerX/=lenOut;steerZ/=lenOut;
+   ud.screenAreaSnapshot={object:dominant.object,x:steerX,z:steerZ,startedAt:elapsed,expiresAt:elapsed+2+area*6};
   }
- }
- let steerX=targetX,steerZ=targetZ,steerDistance=distance;
- if(stuckEscape){
-  steerX=stuckEscape.x;steerZ=stuckEscape.z;
   steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
-  ud.rakeNavigationMode='stuck-vector-recovery';
- }else if(dominant&&ud.screenObstacleLock){
-  const obstacle=dominant.object;
-  // Steer along the expanded axis-aligned bounding box, not a tangent
-  // around the obstacle's center. Include the Rake's body clearance.
-  const padding=(Number.isFinite(obstacle.clearance)?obstacle.clearance:rakeNavMesh.obstaclePadding)+agentRadius;
-  const halfX=(Number.isFinite(obstacle.halfX)?obstacle.halfX:(obstacle.r||.7))+padding;
-  const halfZ=(Number.isFinite(obstacle.halfZ)?obstacle.halfZ:(obstacle.r||.7))+padding;
-  const minX=obstacle.x-halfX,maxX=obstacle.x+halfX;
-  const minZ=obstacle.z-halfZ,maxZ=obstacle.z+halfZ;
-  const closestX=THREE.MathUtils.clamp(p.x,minX,maxX);
-  const closestZ=THREE.MathUtils.clamp(p.z,minZ,maxZ);
-  let normalX=p.x-closestX,normalZ=p.z-closestZ;
-  if(Math.hypot(normalX,normalZ)<.001){
-   const faces=[{d:Math.abs(p.x-minX),x:-1,z:0},{d:Math.abs(maxX-p.x),x:1,z:0},{d:Math.abs(p.z-minZ),x:0,z:-1},{d:Math.abs(maxZ-p.z),x:0,z:1}].sort((a,b)=>a.d-b.d);
-   normalX=faces[0].x;normalZ=faces[0].z;
-  }
-  const normalLength=Math.hypot(normalX,normalZ)||1;
-  normalX/=normalLength;normalZ/=normalLength;
-  // Route around the expanded box using its projected screen position.
-  // Keep the selected side and travel along the obstacle edge toward the far side.
-  const tangentX=ud.screenObstacleLock.side===1?-normalZ:normalZ;
-  const tangentZ=ud.screenObstacleLock.side===1?normalX:-normalX;
-  const tangentAlignment=tangentX*targetX+tangentZ*targetZ;
-  const routeX=tangentAlignment>=0?tangentX:-tangentX;
-  const routeZ=tangentAlignment>=0?tangentZ:-tangentZ;
-  const boxDistance=Math.hypot(p.x-closestX,p.z-closestZ);
-  const influence=THREE.MathUtils.clamp((9-boxDistance)/5,.25,.88);
-  // Follow the screen-selected route around the object's side, then
-  // blend back toward the target after clearing the obstacle.
-  steerX=targetX*(1-influence*.82)+routeX*(influence*.82);
-  steerZ=targetZ*(1-influence*.82)+routeZ*(influence*.82);
-  const steerLength=Math.hypot(steerX,steerZ)||1;
-  steerX/=steerLength;steerZ/=steerLength;
-  steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
-  ud.rakeNavigationMode='screen-obstacle-side-held';
+  ud.rakeNavigationMode='screen-area-direction-lock';
  }else{
-  ud.screenObstacleLock=null;
+  ud.screenAreaSnapshot=null;
   ud.rakeNavigationMode='direct-target';
  }
- // Snapshot the selected screen-area steering vector and reuse it
- // until its 2–8 second timer expires or a collision blocks that heading.
- let areaSnapshot=ud.screenAreaSnapshot;
- if(dominant){
-  if(areaSnapshot?.object===dominant.object&&elapsed<areaSnapshot.expiresAt){
-   const sx=areaSnapshot.x,sz=areaSnapshot.z,probe=.85;
-   if(rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,p.x+sx*probe,firetowerGroundHeight(p.x+sx*probe,p.z+sz*probe),p.z+sz*probe,agentRadius,obstacles)){steerX=sx;steerZ=sz;}
-   else areaSnapshot=null;
+ // Stuck recovery is checked only once every 0.25 seconds.
+ const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:elapsed});
+ if(elapsed-stuckSample.at>=.25){
+  const progress=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
+  if(progress<.025&&distance>.9){
+   let best=null,bestScore=-Infinity;
+   const look=Math.min(1.25,Math.max(.85,speed*.22));
+   for(let degree=0;degree<360;degree+=5){
+    const angle=degree*Math.PI/180,cx=Math.sin(angle),cz=Math.cos(angle);
+    const ex=p.x+cx*look,ez=p.z+cz*look,ey=firetowerGroundHeight(ex,ez);
+    if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,ex,ey,ez,agentRadius,obstacles))continue;
+    const alignment=cx*targetX+cz*targetZ;
+    let clearance=look;
+    for(const o of obstacles){
+     const reach=rakeCutoutRadius(o,agentRadius);
+     clearance=Math.min(clearance,Math.max(0,Math.hypot(ex-o.x,ez-o.z)-reach));
+    }
+    const score=alignment*1.5+clearance*2;
+    if(score>bestScore){bestScore=score;best={x:cx,z:cz};}
+   }
+   if(best){
+    steerX=best.x;steerZ=best.z;steerDistance=look;
+    if(dominant){
+     const area=THREE.MathUtils.clamp(dominant.area||0,0,1);
+     ud.screenAreaSnapshot={object:dominant.object,x:steerX,z:steerZ,startedAt:elapsed,expiresAt:elapsed+2+area*6};
+    }
+    ud.rakeNavigationMode='stuck-recovery';
+   }
   }
-  if(!areaSnapshot||areaSnapshot.object!==dominant.object||elapsed>=areaSnapshot.expiresAt){
-   const len=Math.hypot(steerX,steerZ)||1,area=THREE.MathUtils.clamp(dominant.area||0,0,1);
-   areaSnapshot=ud.screenAreaSnapshot={object:dominant.object,x:steerX/len,z:steerZ/len,startedAt:elapsed,expiresAt:elapsed+2+area*6};
-  }
- }else{ud.screenAreaSnapshot=null;areaSnapshot=null}
+  stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.at=elapsed;
+ }
  let step=Math.min(speed*frameDt,steerDistance);
  let nx=p.x+steerX*step,nz=p.z+steerZ*step,ny=firetowerGroundHeight(nx,nz);
  if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles)){
-  // A blocked preferred route must not freeze the actor. Search nearby
-  // collision-checked movement vectors and take the safest one that still
-  // makes progress toward the target.
-  let fallback=null,bestFallback=-Infinity;
-  const fallbackStep=Math.max(.28,Math.min(step,.85));
-  const obstacle=dominant?.object||null;
-  for(let degree=0;degree<360;degree+=5){
-   const angle=degree*Math.PI/180,cx=Math.sin(angle),cz=Math.cos(angle);
-   const tx=p.x+cx*fallbackStep,tz=p.z+cz*fallbackStep,ty=firetowerGroundHeight(tx,tz);
-   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,tx,ty,tz,agentRadius,obstacles))continue;
-   const alignment=cx*targetX+cz*targetZ;
-   let clearance=2;
-   for(const o of obstacles){
-    const ox=tx-o.x,oz=tz-o.z,reach=rakeCutoutRadius(o,agentRadius);
-    clearance=Math.min(clearance,Math.max(0,Math.hypot(ox,oz)-reach));
-   }
-   let sideBonus=0;
-   if(obstacle&&ud.screenObstacleLock){
-    const ox=obstacle.x-p.x,oz=obstacle.z-p.z;
-    const before=ox*cz-oz*cx;
-    sideBonus=(before*ud.screenObstacleLock.side>0)?.18:0;
-   }
-   const score=alignment*4+Math.min(clearance,1.5)*.35+sideBonus;
-   if(score>bestFallback){bestFallback=score;fallback={x:cx,z:cz,nx:tx,nz:tz,ny:ty};}
-  }
-  if(!fallback){
-   ud.rakeNavigationMode='all-directions-blocked';
-   return false;
-  }
-  steerX=fallback.x;steerZ=fallback.z;
-  nx=fallback.nx;nz=fallback.nz;ny=fallback.ny;step=fallbackStep;
-  if(dominant){const len=Math.hypot(steerX,steerZ)||1,area=THREE.MathUtils.clamp(dominant.area||0,0,1);ud.screenAreaSnapshot={object:dominant.object,x:steerX/len,z:steerZ/len,startedAt:elapsed,expiresAt:elapsed+2+area*6};}
-  ud.rakeNavigationMode='collision-checked-fallback';
+  // If the saved heading is blocked, invalidate it and let the next camera scan choose a new snapshot.
+  ud.screenAreaSnapshot=null;
+  ud.rakeNavigationMode='screen-area-heading-blocked';
+  return false;
  }
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
  const desired=Math.atan2(steerX,steerZ),current=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  const delta=Math.atan2(Math.sin(desired-current),Math.cos(desired-current));
- actor.heading=current+THREE.MathUtils.clamp(delta,-2.8*frameDt,2.8*frameDt);actor.group.rotation.y=actor.heading;
+ actor.heading=current+THREE.MathUtils.clamp(delta,-2.8*frameDt,2.8*frameDt);
+ actor.group.rotation.y=actor.heading;
  actor.steerX=steerX;actor.steerZ=steerZ;
  return true;
 }
