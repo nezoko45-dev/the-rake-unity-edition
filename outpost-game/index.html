@@ -285,18 +285,21 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const halfWidth=radius/(depth*Math.tan(horizontalHalf));
   blocked.push({min:screenX-halfWidth,max:screenX+halfWidth,depth});
  }
+ const sorted=blocked.map(b=>({min:THREE.MathUtils.clamp(b.min,-1,1),max:THREE.MathUtils.clamp(b.max,-1,1)})).sort((a,b)=>a.min-b.min);
+ const merged=[];
+ for(const interval of sorted){const last=merged[merged.length-1];if(last&&interval.min<=last.max+.025)last.max=Math.max(last.max,interval.max);else merged.push({...interval});}
+ const gaps=[];let cursor=-1;
+ for(const interval of merged){if(interval.min-cursor>.06)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}
+ if(1-cursor>.06)gaps.push({min:cursor,max:1});
  let chosenYaw=targetYaw,bestScore=Infinity,chosenScreen=THREE.MathUtils.clamp(targetScreen,-.95,.95);
  const probeDistance=Math.min(4.2,Math.max(2.5,distance));
- for(let lane=0;lane<13;lane++){
-  const screenX=-.9+lane*.15;
-  if(blocked.some(b=>screenX>=b.min-.035&&screenX<=b.max+.035))continue;
-  const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf));
-  const dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
+ for(const gap of gaps){
+  const screenX=THREE.MathUtils.clamp(THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035),gap.min+.035,gap.max-.035);
+  const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf)),dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
   const probeX=p.x+dirX*probeDistance,probeZ=p.z+dirZ*probeDistance,probeY=firetowerGroundHeight(probeX,probeZ);
   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,probeX,probeY,probeZ,agentRadius,obstacles))continue;
-  const targetPenalty=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95));
-  const sidePenalty=Math.abs(screenX)*.08;
-  const score=targetPenalty+sidePenalty;
+  const gapWidth=gap.max-gap.min,targetPenalty=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95));
+  const score=targetPenalty-gapWidth*.16+Math.abs(screenX)*.025;
   if(score<bestScore){bestScore=score;chosenYaw=yaw;chosenScreen=screenX;}
  }
  const hasScreenPath=bestScore<Infinity;
