@@ -346,7 +346,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  let lock=ud.screenLaneLock;
  if(lock&&!visible.some(v=>v.obstacle===lock.obstacle))lock=null;
  if(!lock&&visible.length){
-  const info=visible[0],side=info.centerX>=0?-1:1;
+  const info=visible[0],side=info.centerX>=0?-1:1; // Right-side object -> left lane; left-side object -> right lane.
   const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
   lock=ud.screenLaneLock={obstacle:info.obstacle,side,area:info.area,offset:side*Math.min(halfFov*.78,halfFov*(.10+info.area*1.3))};
  }else if(lock){
