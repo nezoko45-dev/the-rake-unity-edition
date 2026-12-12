@@ -372,21 +372,19 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   }
   const normalLength=Math.hypot(normalX,normalZ)||1;
   normalX/=normalLength;normalZ/=normalLength;
-  // Vector avoidance: push away from the expanded box while biasing
-  // consistently toward the one side selected when this obstacle appeared.
+  // Route around the expanded box using its projected screen position.
+  // Keep the selected side and travel along the obstacle edge toward the far side.
   const tangentX=ud.screenObstacleLock.side===1?-normalZ:normalZ;
   const tangentZ=ud.screenObstacleLock.side===1?normalX:-normalX;
+  const tangentAlignment=tangentX*targetX+tangentZ*targetZ;
+  const routeX=tangentAlignment>=0?tangentX:-tangentX;
+  const routeZ=tangentAlignment>=0?tangentZ:-tangentZ;
   const boxDistance=Math.hypot(p.x-closestX,p.z-closestZ);
   const influence=THREE.MathUtils.clamp((5-boxDistance)/3,.25,.88);
-  // Favor clearance first, then travel along the already-selected side.
-  // This prevents the tangent component from pulling the Rake into a trunk.
-  const sideBias=.48;
-  const avoidX=normalX*(1-sideBias)+tangentX*sideBias;
-  const avoidZ=normalZ*(1-sideBias)+tangentZ*sideBias;
-  const avoidLength=Math.hypot(avoidX,avoidZ)||1;
-  const avoidanceX=avoidX/avoidLength,avoidanceZ=avoidZ/avoidLength;
-  steerX=targetX*(1-influence)+avoidanceX*influence;
-  steerZ=targetZ*(1-influence)+avoidanceZ*influence;
+  // Follow the screen-selected route around the object's side, then
+  // blend back toward the target after clearing the obstacle.
+  steerX=targetX*(1-influence*.82)+routeX*(influence*.82);
+  steerZ=targetZ*(1-influence*.82)+routeZ*(influence*.82);
   const steerLength=Math.hypot(steerX,steerZ)||1;
   steerX/=steerLength;steerZ/=steerLength;
   steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
