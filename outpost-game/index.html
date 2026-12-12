@@ -411,7 +411,20 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   if(score>bestTurnScore){bestTurnScore=score;nextHeading=candidateHeading;chosenHeading=candidateYaw;}
  }
  if(!nextHeading){actor.heading=originalHeading;actor.group.rotation.y=originalHeading;ud.rakeNavigationMode='screen-lane-blocked';return false;}
- // Turn at a bounded angular speed instead of snapping to the new vector.
+ // Once the obstacle leaves the camera, stop avoidance steering completely
+ // and resume a straight, direct pursuit line to the target.
+ if(!visibleObstacle){
+  const nx=p.x+targetDirX*step,nz=p.z+targetDirZ*step,ny=firetowerGroundHeight(nx,nz);
+  if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
+   ud.rakeNavigationMode='direct-pursuit-blocked';return false;
+  }
+  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
+  actor.heading=targetYaw;actor.group.rotation.y=targetYaw;
+  actor.steerX=targetDirX;actor.steerZ=targetDirZ;
+  ud.rakeNavigationMode='direct-target-pursuit';
+  return true;
+ }
+ // While an obstacle is visible, limit turn rate to prevent lane-switch snaps.
  const desiredDelta=Math.atan2(Math.sin(chosenHeading-originalHeading),Math.cos(chosenHeading-originalHeading));
  const maxTurn=(visibleObstacle?3.0:4.5)*frameDt;
  const appliedDelta=THREE.MathUtils.clamp(desiredDelta,-maxTurn,maxTurn);
