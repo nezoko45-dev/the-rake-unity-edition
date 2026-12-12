@@ -343,12 +343,12 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   if(area>0&&dist<60)visible.push({obstacle:o,area,centerX,distance:dist});
  }
  visible.sort((a,b)=>a.distance-b.distance);
+ const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
  let lock=ud.screenLaneLock;
  if(lock&&!visible.some(v=>v.obstacle===lock.obstacle))lock=null;
  if(!lock&&visible.length){
   const info=visible[0],side=info.centerX>=0?-1:1; // Right-side object -> left lane; left-side object -> right lane.
   const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
-  const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
   const turnArc=.18+sharpTurn*1.12;
   lock=ud.screenLaneLock={obstacle:info.obstacle,side,area:info.area,offset:side*Math.min(turnArc,turnArc*(.55+info.area*.7))};
  }else if(lock){
