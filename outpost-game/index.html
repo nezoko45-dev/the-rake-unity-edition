@@ -406,29 +406,19 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const targetYaw=Math.atan2(dx,dz);
  const closeUrgency=visibleObstacle?THREE.MathUtils.clamp((11-visibleObstacle.distance)/9,0,1):0;
  const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
- // Orbit steering: bend around visible obstacles instead of pushing directly
- // away from them. The screen side selects the orbit direction; FOV scales
- // the tangent force and the available steering arc continuously.
- let steerX=targetDirX,steerZ=targetDirZ,orbitX=0,orbitZ=0,totalOrbit=0;
+ // Persistent vector steering: keep target attraction, then add a smooth
+ // screen-side avoidance vector and obstacle repulsion. No tangential orbiting.
+ let steerX=targetDirX,steerZ=targetDirZ;
  const fovScale=horizontalFov/30;
  for(const item of visible){
   const ox=p.x-item.obstacle.x,oz=p.z-item.obstacle.z,dist=Math.max(.05,item.distance);
   const awayX=ox/dist,awayZ=oz/dist;
   const side=item.centerX>=0?-1:1;
   const sideX=-Math.cos(heading)*side,sideZ=Math.sin(heading)*side;
-  // Pick the tangent that curves around the obstacle toward the selected screen lane.
-  let tangentX=-awayZ,tangentZ=awayX;
-  if(tangentX*sideX+tangentZ*sideZ<0){tangentX=-tangentX;tangentZ=-tangentZ;}
   const urgency=THREE.MathUtils.clamp((16-dist)/14,0,1);
-  const strength=urgency*(.65+item.area*3.2);
-  orbitX+=(tangentX*.9+awayX*.12)*strength;
-  orbitZ+=(tangentZ*.9+awayZ*.12)*strength;
-  totalOrbit+=strength;
- }
- if(totalOrbit>0){
-  const orbitGain=fovScale*(1.0+closeUrgency*.65);
-  steerX+=orbitX*orbitGain/Math.max(1,Math.sqrt(totalOrbit));
-  steerZ+=orbitZ*orbitGain/Math.max(1,Math.sqrt(totalOrbit));
+  const strength=urgency*(.65+item.area*3.2)*fovScale*(1.0+closeUrgency*.65);
+  steerX+=(sideX*.9+awayX*.35)*strength;
+  steerZ+=(sideZ*.9+awayZ*.35)*strength;
  }
  if(visibleObstacle){
   const held=ud.rakeFovSteeringHold;
