@@ -437,6 +437,15 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  }else ud.rakeFovSteeringHold=null;
  const steerLength=Math.hypot(steerX,steerZ)||1;
  steerX/=steerLength;steerZ/=steerLength;
+ // Blend the camera/orbit result with each NPC's previous movement vector.
+ // This damps tiny frame-to-frame steering changes without bypassing collision checks.
+ const previousVector=ud.rakeVectorSteering;
+ if(visibleObstacle&&previousVector&&Number.isFinite(previousVector.x)&&Number.isFinite(previousVector.z)){
+  const blend=1-Math.exp(-frameDt*4.2);
+  let vx=previousVector.x+(steerX-previousVector.x)*blend,vz=previousVector.z+(steerZ-previousVector.z)*blend;
+  const length=Math.hypot(vx,vz)||1;steerX=vx/length;steerZ=vz/length;
+ }
+ ud.rakeVectorSteering={x:steerX,z:steerZ};
  if(visibleObstacle&&ud.rakeFovSteeringHold){ud.rakeFovSteeringHold.x=steerX;ud.rakeFovSteeringHold.z=steerZ;}
  let vectorYaw=Math.atan2(steerX,steerZ);
  // Commit to one heading for the complete obstacle/FOV episode.
