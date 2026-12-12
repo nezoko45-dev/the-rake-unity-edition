@@ -106,7 +106,7 @@ const treeDummy=new THREE.Object3D(),treeUp=new THREE.Vector3(0,1,0),treeDirecti
 const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d),greenC=new THREE.Color(0x203923);
 function pine(x,z,h,obs,foliage,trunks){
  const treeH=h*1.65,trunkH=treeH*.52;
- const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.72,clearance:0,meshes:[]};
+ const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:1.2,clearance:0,meshes:[]};
  treeDummy.position.set(x,trunkH/2,z);treeDummy.quaternion.identity();treeDummy.scale.set(1,trunkH,1);treeDummy.updateMatrix();
  trunks.setMatrixAt(trunks.userData.instanceCount++,treeDummy.matrix);
  let index=foliage.userData.instanceCount;
@@ -378,7 +378,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const tangentZ=ud.screenObstacleLock.side===1?normalX:-normalX;
   const boxDistance=Math.hypot(p.x-closestX,p.z-closestZ);
   const influence=THREE.MathUtils.clamp((5-boxDistance)/3,.25,.88);
-  const sideBias=.72;
+  // Favor clearance first, then travel along the already-selected side.
+  // This prevents the tangent component from pulling the Rake into a trunk.
+  const sideBias=.48;
   const avoidX=normalX*(1-sideBias)+tangentX*sideBias;
   const avoidZ=normalZ*(1-sideBias)+tangentZ*sideBias;
   const avoidLength=Math.hypot(avoidX,avoidZ)||1;
