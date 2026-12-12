@@ -452,9 +452,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  // Before FOV expands beyond 30 degrees, follow the smoothed steering vector
  // directly instead of rescoring a candidate fan every frame. This prevents
  // early lane flips; the turn-rate limiter below eases the turn continuously.
- if(horizontalFov===30&&!visibleObstacle){
-  // Direct chase is permitted only at exactly 30° with no nearby obstacle.
-  // Any FOV expansion or cooldown above 30° stays in locked steering mode.
+ if(horizontalFov===30){
+  // At exactly 30°, disable obstacle steering entirely and pursue the target
+  // directly. Obstacle steering and direction locking are active only above 30°.
   const directDelta=Math.atan2(Math.sin(targetYaw-originalHeading),Math.cos(targetYaw-originalHeading));
   const directHeading=originalHeading+THREE.MathUtils.clamp(directDelta,-4.5*frameDt,4.5*frameDt);
   const directX=Math.sin(directHeading),directZ=Math.cos(directHeading);
