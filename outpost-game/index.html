@@ -257,14 +257,14 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  // Shared adaptive horizontal FOV: 30 degrees at distance, widening smoothly
  // toward 179.5 degrees as the nearest forward obstacle approaches.
- let nearestFront=60;
+ let nearestFront=60,nearestForwardObstacle=null;
  const forwardX=Math.sin(heading),forwardZ=Math.cos(heading);
  for(const o of obstacles){
   const ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
   // Ignore obstacles behind the NPC. Only objects in its forward hemisphere
   // can hold the adaptive FOV open; passing an obstacle lets the FOV close.
   const forwardDistance=ox*forwardX+oz*forwardZ;
-  if(forwardDistance>0)nearestFront=Math.min(nearestFront,dist);
+  if(forwardDistance>0&&dist<nearestFront){nearestFront=dist;nearestForwardObstacle=o;}
  }
  const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
  const desiredHorizontalFov=30+149.5*eased;
@@ -310,7 +310,14 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const wideTurn=fovExpansion*fovExpansion*(3-2*fovExpansion);
  // Use the live camera view to calculate steering. The persistent lock
  // below stores the selected movement vector, never an obstacle position.
- const visibleObstacle=nearby[0]||null;
+ let visibleObstacle=nearby[0]||null;
+ // Start steering as soon as a forward obstacle is detected by distance,
+ // even while the camera is still easing out from its 30° starting FOV.
+ // This lets the Rake turn first; the vector is captured only after FOV opens.
+ if(!visibleObstacle&&nearestForwardObstacle){
+  const local=camera.worldToLocal(new THREE.Vector3(nearestForwardObstacle.x,actor.group.position.y+Math.max(.35,nearestForwardObstacle.height||.8)*.5,nearestForwardObstacle.z));
+  visibleObstacle={obstacle:nearestForwardObstacle,area:THREE.MathUtils.clamp((camera.far-nearestFront)/(camera.far-6),0,1),centerX:local.x,distance:nearestFront};
+ }
  if(horizontalFov===30){
   ud.rakeFovPositionLock=null;ud.rakeFovVectorLock=null;
   ud.rakeFovSteeringHold=null;ud.rakeVectorSteering=null;
@@ -363,9 +370,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  // Before FOV expands beyond 30 degrees, follow the smoothed steering vector
  // directly instead of rescoring a candidate fan every frame. This prevents
  // early lane flips; the turn-rate limiter below eases the turn continuously.
- if(horizontalFov===30){
-  // At exactly 30°, disable obstacle steering entirely and pursue the target
-  // directly. Obstacle steering and direction locking are active only above 30°.
+ if(horizontalFov===30&&!visibleObstacle){
+  // With no forward obstacle, pursue the target directly. If distance
+  // detection has found an obstacle, steer around it before FOV opens.
   const directDelta=Math.atan2(Math.sin(targetYaw-originalHeading),Math.cos(targetYaw-originalHeading));
   const directHeading=originalHeading+THREE.MathUtils.clamp(directDelta,-4.5*frameDt,4.5*frameDt);
   const directX=Math.sin(directHeading),directZ=Math.cos(directHeading);
