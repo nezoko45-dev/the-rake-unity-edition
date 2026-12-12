@@ -309,7 +309,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  }
  const visible=(sections?.visibleObjects||[]).filter(item=>{
   const ox=item.object.x-p.x,oz=item.object.z-p.z;
-  return ox*Math.cos(yaw)-oz*Math.sin(yaw)>-.25;
+  // The depth camera faces yaw + PI, so test visibility against that same
+  // forward axis; screen centerX below supplies the deterministic side choice.
+  return -(ox*Math.sin(yaw)+oz*Math.cos(yaw))>-.25;
  });
  const timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
  for(const item of visible){
@@ -319,18 +321,29 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   else{timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);timer.durationMs=durationMs;timer.releaseAt=elapsed+durationMs/1000;}
   timer.lastSeen=elapsed;
   if(!Number.isFinite(timer.x)||!Number.isFinite(timer.z)||Math.hypot(timer.x,timer.z)<.01){
-   // Snapshot a tangent-like detour away from the object's screen position.
+   // Use the object's measured horizontal screen position to choose the
+   // side away from it. If that side is physically blocked, test the other
+   // side once and keep the first clear, deterministic snapshot for this timer.
    const tx=dx/distance,tz=dz/distance;
    const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
-   const side=(item.centerX||0)>=0?-1:1;
-   let sx=tx*.58+rightX*side*.92,sz=tz*.58+rightZ*side*.92,len=Math.hypot(sx,sz)||1;
-   sx/=len;sz/=len;
+   const screenX=THREE.MathUtils.clamp(Number.isFinite(item.centerX)?item.centerX:0,-1,1);
+   const preferredSide=screenX>=0?-1:1;
+   const makeHeading=side=>{
+    let sx=tx*.58+rightX*side*.92,sz=tz*.58+rightZ*side*.92;
+    const len=Math.hypot(sx,sz)||1;
+    return {x:sx/len,z:sz/len};
+   };
    const step=Math.min(.9,Math.max(.45,speed*frameDt));
-   const nextY=firetowerGroundHeight(p.x+sx*step,p.z+sz*step);
-   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,p.x+sx*step,nextY,p.z+sz*step,agentRadius,obstacles)){
-    sx=tx*.58-rightX*side*.92;sz=tz*.58-rightZ*side*.92;len=Math.hypot(sx,sz)||1;sx/=len;sz/=len;
+   const isClear=heading=>{
+    const nx=p.x+heading.x*step,nz=p.z+heading.z*step,ny=firetowerGroundHeight(nx,nz);
+    return rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles);
+   };
+   let heading=makeHeading(preferredSide);
+   if(!isClear(heading)){
+    const other=makeHeading(-preferredSide);
+    if(isClear(other))heading=other;
    }
-   timer.x=sx;timer.z=sz;
+   timer.x=heading.x;timer.z=heading.z;
   }
   timers.set(item.object,timer);
  }
