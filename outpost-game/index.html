@@ -54,9 +54,22 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    cells.push({row,col,localX,localZ,distance,angle:Math.atan2(localX,localZ)});
   }
   const visibleObjects=[];camera.updateMatrixWorld(true);const projected=new THREE.Vector3();
-  for(const o of obstacles){if(Math.hypot(o.x-p.x,o.z-p.z)>9)continue;const radius=rakeCutoutRadius(o,0),baseY=firetowerGroundHeight(o.x,o.z);let left=1,top=1,right=-1,bottom=-1,visible=false;
-   for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){projected.set(o.x+(xi?radius:-radius),baseY+(yi?4.6:.08),o.z+(zi?radius:-radius)).project(camera);if(projected.z>=-1&&projected.z<=1&&projected.x>=-1&&projected.x<=1&&projected.y>=-1&&projected.y<=1){visible=true;left=Math.min(left,projected.x);right=Math.max(right,projected.x);top=Math.max(top,projected.y);bottom=Math.min(bottom,projected.y)}}
-   if(visible){left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);const area=Math.max(0,(right-left)*(top-bottom)*.25);if(area>.00001)visibleObjects.push({object:o,area,centerX:(left+right)*.5})}
+  for(const o of obstacles){if(Math.hypot(o.x-p.x,o.z-p.z)>9)continue;
+   // Project the obstacle's actual world-space bounds, not a small center-radius proxy.
+   const radius=rakeCutoutRadius(o,0),halfX=Math.max(radius,Number.isFinite(o.halfX)?o.halfX:radius),halfZ=Math.max(radius,Number.isFinite(o.halfZ)?o.halfZ:radius);
+   const baseY=firetowerGroundHeight(o.x,o.z),topY=baseY+(Number.isFinite(o.height)?o.height:4.6);
+   let left=1,top=1,right=-1,bottom=-1,visible=false;
+   for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){
+    projected.set(o.x+(xi?halfX:-halfX),yi?topY:baseY+.08,o.z+(zi?halfZ:-halfZ)).project(camera);
+    if(projected.z>=-1&&projected.z<=1&&projected.x>=-1&&projected.x<=1&&projected.y>=-1&&projected.y<=1){
+     visible=true;left=Math.min(left,projected.x);right=Math.max(right,projected.x);top=Math.max(top,projected.y);bottom=Math.min(bottom,projected.y);
+    }
+   }
+   if(visible){
+    left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);
+    const area=Math.max(0,(right-left)*(top-bottom)*.25);
+    if(area>.00001)visibleObjects.push({object:o,area,left,right,top,bottom,centerX:(left+right)*.5,centerY:(top+bottom)*.5,screenWidth:right-left,screenHeight:top-bottom});
+   }
   }
   visibleObjects.sort((a,b)=>b.area-a.area);cells.visibleObjects=visibleObjects;sections=cells;
  }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
@@ -106,7 +119,7 @@ const treeDummy=new THREE.Object3D(),treeUp=new THREE.Vector3(0,1,0),treeDirecti
 const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d),greenC=new THREE.Color(0x203923);
 function pine(x,z,h,obs,foliage,trunks){
  const treeH=h*1.65,trunkH=treeH*.52;
- const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.48,clearance:0,meshes:[]};
+ const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.48,halfX:1.25,halfZ:1.25,height:treeH,clearance:0,meshes:[]};
  treeDummy.position.set(x,trunkH/2,z);treeDummy.quaternion.identity();treeDummy.scale.set(1,trunkH,1);treeDummy.updateMatrix();
  trunks.setMatrixAt(trunks.userData.instanceCount++,treeDummy.matrix);
  let index=foliage.userData.instanceCount;
