@@ -382,13 +382,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);
   const area=Math.max(0,right-left)*Math.max(0,top-bottom)*.25;
   const centerX=(left+right)*.5,ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
-  const along=ox*targetDirX+oz*targetDirZ;
-  const lateral=Math.abs(ox*targetDirZ-oz*targetDirX);
-  // Screen visibility alone is not enough: require the obstacle to overlap
-  // the corridor from this NPC to its current target.
-  const pathHalfWidth=radius+agentRadius+.65;
-  const onTargetPath=along>=-radius&&along<=distance+radius&&lateral<=pathHalfWidth;
-  if(area>0&&dist<60&&onTargetPath)visible.push({obstacle:o,area,centerX,distance:dist,along,lateral});
+  // Any visible obstacle within the camera's distance range can influence
+  // steering; it does not need to intersect the direct target corridor.
+  if(area>0&&dist<60)visible.push({obstacle:o,area,centerX,distance:dist});
  }
  visible.sort((a,b)=>a.distance-b.distance);
  const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
