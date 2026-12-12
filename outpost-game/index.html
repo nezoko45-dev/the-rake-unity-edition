@@ -301,6 +301,7 @@ function rakeChooseSteeringCandidate(actor,goal,candidates,local,agentRadius){
 function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRadius,showGizmos=true){
  const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
+ const targetDirX=dx/distance,targetDirZ=dz/distance;
  const ud=actor.group.userData||(actor.group.userData={});
  // Stuck recovery: after 0.5 seconds without meaningful position change,
  // temporarily bypass obstacle collision for this Rake only and reverse out.
