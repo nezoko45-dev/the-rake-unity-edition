@@ -347,7 +347,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   if(screenX>.08)chosen=tangentA.x*rightX+tangentA.z*rightZ>=tangentB.x*rightX+tangentB.z*rightZ?tangentA:tangentB;
   else if(screenX<-.08)chosen=tangentA.x*rightX+tangentA.z*rightZ<=tangentB.x*rightX+tangentB.z*rightZ?tangentA:tangentB;
   const area=THREE.MathUtils.clamp(dominant.area||0,0,1);
-  const blend=THREE.MathUtils.clamp(.55+area*.3,.55,.85);
+  const blend=THREE.MathUtils.clamp(.22+area*.2,.22,.42);
   steerX=targetX*(1-blend)+chosen.x*blend;
   steerZ=targetZ*(1-blend)+chosen.z*blend;
   const lenOut=Math.hypot(steerX,steerZ)||1;
@@ -375,7 +375,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
      const reach=rakeCutoutRadius(o,agentRadius);
      clearance=Math.min(clearance,Math.max(0,Math.hypot(ex-o.x,ez-o.z)-reach));
     }
-    const score=alignment*1.5+clearance*2;
+    const score=alignment*4+clearance*.8;
     if(score>bestScore){bestScore=score;best={x:cx,z:cz};}
    }
    if(best){
@@ -406,7 +406,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
     const reach=rakeCutoutRadius(o,agentRadius);
     clearance=Math.min(clearance,Math.max(0,Math.hypot(ex-o.x,ez-o.z)-reach));
    }
-   const score=alignment*1.5+clearance*2;
+   const score=alignment*4+clearance*.8;
    if(score>bestScore){bestScore=score;best={x:cx,z:cz};}
   }
   if(best){
