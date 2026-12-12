@@ -321,44 +321,54 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const ox=item.object.x-p.x,oz=item.object.z-p.z;
   return Math.hypot(ox,oz)<=5&&ox*Math.sin(yaw)+oz*Math.cos(yaw)>-.25;
  });
- // Use one dominant visible obstacle per frame. Combining tangents from
- // several objects made opposing screen-space forces cancel and fight each other.
- let dominant=null,dominantWeight=0;
- for(const item of visible){
-  const ox=item.object.x-p.x,oz=item.object.z-p.z;
-  const objectDistance=Math.max(.35,Math.hypot(ox,oz));
-  const area=THREE.MathUtils.clamp(item.area||0,0,1);
-  const weight=(.25+area*1.75)/(objectDistance*objectDistance*.18+1);
-  if(weight>dominantWeight){dominant=item;dominantWeight=weight;}
+ // Hold the selected obstacle and tangent side until that obstacle
+ // actually leaves the camera's visible-object list. No per-frame side flipping.
+ let dominant=ud.screenObstacleLock
+  ?visible.find(item=>item.object===ud.screenObstacleLock.object)
+  :null;
+ if(!dominant){
+  ud.screenObstacleLock=null;
+  let dominantWeight=0;
+  for(const item of visible){
+   const ox=item.object.x-p.x,oz=item.object.z-p.z;
+   const objectDistance=Math.max(.35,Math.hypot(ox,oz));
+   const area=THREE.MathUtils.clamp(item.area||0,0,1);
+   const weight=(.25+area*1.75)/(objectDistance*objectDistance*.18+1);
+   if(weight>dominantWeight){dominant=item;dominantWeight=weight;}
+  }
+  if(dominant){
+   const screenX=THREE.MathUtils.clamp(Number.isFinite(dominant.centerX)?dominant.centerX:0,-1,1);
+   const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
+   const ox=dominant.object.x-p.x,oz=dominant.object.z-p.z;
+   const len=Math.max(.35,Math.hypot(ox,oz)),nx=ox/len,nz=oz/len;
+   const tangentAX=nz,tangentAZ=-nx,tangentBX=-nz,tangentBZ=nx;
+   const scoreA=tangentAX*rightX+tangentAZ*rightZ;
+   const scoreB=tangentBX*rightX+tangentBZ*rightZ;
+   const preferredSide=screenX>.08?-1:screenX<-.08?1:0;
+   const side=preferredSide===0?(scoreA>=scoreB?1:-1):(scoreA*preferredSide>=scoreB*preferredSide?1:-1);
+   ud.screenObstacleLock={object:dominant.object,side};
+  }
  }
  let steerX=targetX,steerZ=targetZ,steerDistance=distance;
  if(stuckEscape){
   steerX=stuckEscape.x;steerZ=stuckEscape.z;
   steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
   ud.rakeNavigationMode='stuck-vector-recovery';
- }else if(dominant){
+ }else if(dominant&&ud.screenObstacleLock){
   const ox=dominant.object.x-p.x,oz=dominant.object.z-p.z;
   const objectDistance=Math.max(.35,Math.hypot(ox,oz));
   const nx=ox/objectDistance,nz=oz/objectDistance;
-  const screenX=THREE.MathUtils.clamp(Number.isFinite(dominant.centerX)?dominant.centerX:0,-1,1);
-  const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
-  // Choose one tangent from the obstacle's screen side and keep target pull modest.
-  const preferredSide=screenX>.08?-1:screenX<-.08?1:0;
-  const tangentAX=nz,tangentAZ=-nx,tangentBX=-nz,tangentBZ=nx;
-  const scoreA=tangentAX*rightX+tangentAZ*rightZ;
-  const scoreB=tangentBX*rightX+tangentBZ*rightZ;
-  const side=preferredSide===0?(scoreA>=scoreB?1:-1):(scoreA*preferredSide>=scoreB*preferredSide?1:-1);
-  const tangentX=side===1?tangentAX:tangentBX;
-  const tangentZ=side===1?tangentAZ:tangentBZ;
+  const tangentX=ud.screenObstacleLock.side===1?nz:-nz;
+  const tangentZ=ud.screenObstacleLock.side===1?-nx:nx;
   const influence=THREE.MathUtils.clamp((5-objectDistance)/3,.25,.82);
   steerX=tangentX*influence+targetX*(1-influence);
   steerZ=tangentZ*influence+targetZ*(1-influence);
   const steerLength=Math.hypot(steerX,steerZ)||1;
   steerX/=steerLength;steerZ/=steerLength;
   steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
-  ud.rakeNavigationMode='single-obstacle-screen-tangent';
+  ud.rakeNavigationMode='screen-obstacle-side-held';
  }else{
-  ud.screenAreaSteeringLock=null;
+  ud.screenObstacleLock=null;
   ud.rakeNavigationMode='direct-target';
  }
  const step=Math.min(speed*frameDt,steerDistance);
