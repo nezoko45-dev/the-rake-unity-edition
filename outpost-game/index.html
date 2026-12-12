@@ -305,10 +305,24 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  // Far objects occupy fewer screen pixels; nearby objects occupy more and demand
  // a wider opposite-lane steering offset.
  let camera=ud.screenSteeringCamera;
- if(!camera){camera=new THREE.PerspectiveCamera(76,1.5,.1,60);ud.screenSteeringCamera=camera;}
+ if(!camera){camera=new THREE.PerspectiveCamera(30,1.5,.1,60);ud.screenSteeringCamera=camera;}
+ camera.aspect=1.5;camera.near=.1;camera.far=60;
  const heading=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
  camera.position.set(p.x,actor.group.position.y+1.35,p.z);
  camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ // Shared adaptive horizontal FOV: 30 degrees at distance, widening smoothly
+ // toward 179.5 degrees as the nearest forward obstacle approaches.
+ let nearestFront=60;
+ for(const o of obstacles){
+  const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y,o.z));
+  if(local.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(o.x-p.x,o.z-p.z));
+ }
+ const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
+ const desiredHorizontalFov=30+149.5*eased,previousHorizontalFov=ud.screenHorizontalFov??30;
+ const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14;
+ ud.screenHorizontalFov=horizontalFov;
+ camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const visible=[];
  for(const o of obstacles){
