@@ -396,8 +396,14 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   steerX+=orbitX*orbitGain/Math.max(1,Math.sqrt(totalOrbit));
   steerZ+=orbitZ*orbitGain/Math.max(1,Math.sqrt(totalOrbit));
  }
+ if(visibleObstacle){
+  const held=ud.rakeFovSteeringHold;
+  if(held?.obstacle===visibleObstacle.obstacle){steerX=held.x;steerZ=held.z;}
+  else ud.rakeFovSteeringHold={obstacle:visibleObstacle.obstacle,x:steerX,z:steerZ};
+ }else ud.rakeFovSteeringHold=null;
  const steerLength=Math.hypot(steerX,steerZ)||1;
  steerX/=steerLength;steerZ/=steerLength;
+ if(visibleObstacle&&ud.rakeFovSteeringHold){ud.rakeFovSteeringHold.x=steerX;ud.rakeFovSteeringHold.z=steerZ;}
  const vectorYaw=Math.atan2(steerX,steerZ);
  // The steering fan grows with the actual camera FOV; there is no fixed
  // small-angle candidate cap that prevents wide circles around tree groups.
