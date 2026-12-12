@@ -325,10 +325,17 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y,o.z));
   if(local.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(ox,oz));
  }
+ const pathBlocked=nearestFront<60;
  const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=30+149.5*eased,previousHorizontalFov=ud.screenHorizontalFov??30;
- const horizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14;
+ const desiredHorizontalFov=pathBlocked?30+149.5*eased:30;
+ const previousHorizontalFov=ud.screenHorizontalFov??30;
+ // Keep the original gradual FOV expansion while a target-lane obstacle is
+ // present, but collapse it immediately when the target path becomes clear.
+ const horizontalFov=pathBlocked
+  ?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14
+  :30;
  ud.screenHorizontalFov=horizontalFov;
+ ud.screenFovActive=pathBlocked;
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const visible=[];
