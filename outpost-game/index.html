@@ -313,7 +313,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   return ox*Math.sin(yaw)+oz*Math.cos(yaw)>-.25;
  });
  const timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
- // Keep per-object screen-area timing, but calculate one combined avoidance vector.
+ // Keep per-object screen-area timing, but calculate one combined screen-position tangent direction.
  for(const item of visible){
   const durationMs=2000+THREE.MathUtils.clamp(item.area||0,0,1)*6000;
   let timer=timers.get(item.object);
@@ -328,24 +328,30 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  for(const [object,timer] of timers){
   if(!visible.some(item=>item.object===object)&&elapsed>=timer.releaseAt)timers.delete(object);
  }
- // Build a weighted screen-space avoidance vector. Objects nearer the screen
- // center and occupying more pixels contribute more; their world positions
- // determine the actual direction away from the obstruction.
- let avoidX=0,avoidZ=0,totalWeight=0,lockDuration=0,lockArea=0,lockObject=null;
+ // Build a weighted screen-position tangent field. Each visible obstacle
+ // steers the actor around its side instead of pushing directly away from it.
+ let aroundX=0,aroundZ=0,totalWeight=0,lockDuration=0,lockArea=0,lockObject=null;
  for(const item of visible){
   const ox=item.object.x-p.x,oz=item.object.z-p.z;
   const objectDistance=Math.max(.35,Math.hypot(ox,oz));
+  const nx=ox/objectDistance,nz=oz/objectDistance;
   const screenX=THREE.MathUtils.clamp(Number.isFinite(item.centerX)?item.centerX:0,-1,1);
-  const screenSide=screenX>=0?1:-1;
   const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
-  const awayX=-ox/objectDistance,awayZ=-oz/objectDistance;
-  // Screen position biases the repulsion sideways, avoiding straight-on impacts.
-  let vx=awayX*.72+rightX*screenSide*.58;
-  let vz=awayZ*.72+rightZ*screenSide*.58;
+  // An obstacle on the right of the image selects the left tangent, and vice versa.
+  const preferredSide=screenX>.08?-1:screenX<-.08?1:0;
+  const tangentAX=nz,tangentAZ=-nx;
+  const tangentBX=-nz,tangentBZ=nx;
+  const scoreA=tangentAX*rightX+tangentAZ*rightZ;
+  const scoreB=tangentBX*rightX+tangentBZ*rightZ;
+  const side=preferredSide===0?(scoreA>=scoreB?1:-1):(scoreA*preferredSide>=scoreB*preferredSide?1:-1);
+  let vx=side===1?tangentAX:tangentBX;
+  let vz=side===1?tangentAZ:tangentBZ;
+  // Keep a small forward component so the tangent carries the actor past the obstacle.
+  vx+=targetX*.32;vz+=targetZ*.32;
   const vLen=Math.hypot(vx,vz)||1;vx/=vLen;vz/=vLen;
   const area=THREE.MathUtils.clamp(item.area||0,0,1);
   const weight=(.25+area*1.75)/(objectDistance*objectDistance*.18+1);
-  avoidX+=vx*weight;avoidZ+=vz*weight;totalWeight+=weight;
+  aroundX+=vx*weight;aroundZ+=vz*weight;totalWeight+=weight;
   if(area>lockArea){lockArea=area;lockObject=item.object;}
   const timer=timers.get(item.object);
   if(timer)lockDuration=Math.max(lockDuration,timer.durationMs||0);
@@ -357,15 +363,15 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   ud.rakeNavigationMode='stuck-vector-recovery';
  }
  const makeBlendedVector=()=>{
-  const avLen=Math.hypot(avoidX,avoidZ)||1;
-  const avX=avoidX/avLen,avZ=avoidZ/avLen;
-  let blendX=targetX*.72+avX*1.15,blendZ=targetZ*.72+avZ*1.15;
+  const aroundLen=Math.hypot(aroundX,aroundZ)||1;
+  const aroundDirX=aroundX/aroundLen,aroundDirZ=aroundZ/aroundLen;
+  let blendX=targetX*.28+aroundDirX*.95,blendZ=targetZ*.28+aroundDirZ*.95;
   let blendLen=Math.hypot(blendX,blendZ);
   if(blendLen<.08){blendX=targetX;blendZ=targetZ;blendLen=1;}
   return {x:blendX/blendLen,z:blendZ/blendLen};
  };
  if(!lock&&visible.length&&totalWeight>0){
-  // Capture a vector and refresh it on a fixed two-second cadence.
+  // Capture a tangent-steering vector and refresh it on a fixed cadence.
   const heading=makeBlendedVector();
   lock=ud.screenAreaSteeringLock={
    object:lockObject,x:heading.x,z:heading.z,
