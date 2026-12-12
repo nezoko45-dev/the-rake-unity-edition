@@ -322,14 +322,20 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  let steerX=targetX,steerZ=targetZ;
  let steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
  let snapshot=ud.screenAreaSnapshot;
- // A direction lock belongs to its timer, not to whichever obstacle wins the
- // camera scan this frame. Brief visibility/object changes must not reset it.
- const snapshotActive=!!snapshot&&elapsed<snapshot.expiresAt;
+ const hadSnapshot=!!snapshot;
+ const snapshotActive=hadSnapshot&&elapsed<snapshot.expiresAt;
  if(snapshotActive){
   steerX=snapshot.x;steerZ=snapshot.z;
   ud.rakeNavigationMode='screen-area-direction-lock';
+ }else if(hadSnapshot){
+  // Timer expired: immediately switch to direct target pursuit.
+  ud.screenAreaSnapshot=null;
+  ud.screenAreaPursuing=true;
+  ud.rakeNavigationMode='direct-target';
+ }else if(ud.screenAreaPursuing){
+  // Stay in pursuit until the direct path is physically blocked.
+  ud.rakeNavigationMode='direct-target';
  }else if(dominant){
-  // Only choose a new heading when no saved heading is active.
   const ox=dominant.object.x-p.x,oz=dominant.object.z-p.z;
   const len=Math.hypot(ox,oz)||1,nx=ox/len,nz=oz/len;
   const tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
@@ -346,11 +352,10 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   steerZ=targetZ*(1-blend)+chosen.z*blend;
   const lenOut=Math.hypot(steerX,steerZ)||1;
   steerX/=lenOut;steerZ/=lenOut;
-  ud.screenAreaSnapshot={object:dominant?.object||null,x:steerX,z:steerZ,startedAt:elapsed,expiresAt:elapsed+2+area*6};
+  ud.screenAreaSnapshot={object:dominant.object,x:steerX,z:steerZ,startedAt:elapsed,expiresAt:elapsed+2+area*6};
+  ud.screenAreaPursuing=false;
   ud.rakeNavigationMode='screen-area-direction-lock';
- }else if(!snapshotActive){
-  // No screen-area obstacle and no active lock: pursue the target directly.
-  ud.screenAreaSnapshot=null;
+ }else{
   ud.rakeNavigationMode='direct-target';
  }
  // Stuck recovery is checked only once every 0.25 seconds.
@@ -387,7 +392,28 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  let step=Math.min(speed*frameDt,steerDistance);
  let nx=p.x+steerX*step,nz=p.z+steerZ*step,ny=firetowerGroundHeight(nx,nz);
  if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles)){
-  // Keep the blocked heading locked; the 0.25-second stuck recovery replaces it.
+  // A blocked pursuit or expired heading restarts the screen-area timer with
+  // one collision-checked escape direction; never alternate sides frame by frame.
+  let best=null,bestScore=-Infinity;
+  const look=Math.min(1.25,Math.max(.85,speed*.22));
+  for(let degree=0;degree<360;degree+=5){
+   const angle=degree*Math.PI/180,cx=Math.sin(angle),cz=Math.cos(angle);
+   const ex=p.x+cx*look,ez=p.z+cz*look,ey=firetowerGroundHeight(ex,ez);
+   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,ex,ey,ez,agentRadius,obstacles))continue;
+   const alignment=cx*targetX+cz*targetZ;
+   let clearance=look;
+   for(const o of obstacles){
+    const reach=rakeCutoutRadius(o,agentRadius);
+    clearance=Math.min(clearance,Math.max(0,Math.hypot(ex-o.x,ez-o.z)-reach));
+   }
+   const score=alignment*1.5+clearance*2;
+   if(score>bestScore){bestScore=score;best={x:cx,z:cz};}
+  }
+  if(best){
+   const area=THREE.MathUtils.clamp(dominant?.area||snapshot?.area||0,0,1);
+   ud.screenAreaSnapshot={object:dominant?.object||snapshot?.object||null,x:best.x,z:best.z,startedAt:elapsed,expiresAt:elapsed+2+area*6};
+   ud.screenAreaPursuing=false;
+  }
   ud.rakeNavigationMode='screen-area-heading-blocked';
   return false;
  }
