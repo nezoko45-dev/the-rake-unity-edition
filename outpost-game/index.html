@@ -355,12 +355,29 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   steerDistance=Math.min(1.25,Math.max(.45,speed*frameDt));
   ud.rakeNavigationMode='stuck-vector-recovery';
  }else if(dominant&&ud.screenObstacleLock){
-  const ox=dominant.object.x-p.x,oz=dominant.object.z-p.z;
-  const objectDistance=Math.max(.35,Math.hypot(ox,oz));
-  const nx=ox/objectDistance,nz=oz/objectDistance;
-  const tangentX=ud.screenObstacleLock.side===1?nz:-nz;
-  const tangentZ=ud.screenObstacleLock.side===1?-nx:nx;
-  const influence=THREE.MathUtils.clamp((5-objectDistance)/3,.25,.82);
+  const obstacle=dominant.object;
+  // Steer along the expanded axis-aligned bounding box, not a tangent
+  // around the obstacle's center. Include the Rake's body clearance.
+  const padding=(Number.isFinite(obstacle.clearance)?obstacle.clearance:rakeNavMesh.obstaclePadding)+agentRadius;
+  const halfX=(Number.isFinite(obstacle.halfX)?obstacle.halfX:(obstacle.r||.7))+padding;
+  const halfZ=(Number.isFinite(obstacle.halfZ)?obstacle.halfZ:(obstacle.r||.7))+padding;
+  const minX=obstacle.x-halfX,maxX=obstacle.x+halfX;
+  const minZ=obstacle.z-halfZ,maxZ=obstacle.z+halfZ;
+  const closestX=THREE.MathUtils.clamp(p.x,minX,maxX);
+  const closestZ=THREE.MathUtils.clamp(p.z,minZ,maxZ);
+  let normalX=p.x-closestX,normalZ=p.z-closestZ;
+  if(Math.hypot(normalX,normalZ)<.001){
+   const faces=[{d:Math.abs(p.x-minX),x:-1,z:0},{d:Math.abs(maxX-p.x),x:1,z:0},{d:Math.abs(p.z-minZ),x:0,z:-1},{d:Math.abs(maxZ-p.z),x:0,z:1}].sort((a,b)=>a.d-b.d);
+   normalX=faces[0].x;normalZ=faces[0].z;
+  }
+  const normalLength=Math.hypot(normalX,normalZ)||1;
+  normalX/=normalLength;normalZ/=normalLength;
+  const tangentAX=-normalZ,tangentAZ=normalX;
+  const tangentBX=normalZ,tangentBZ=-normalX;
+  const tangentX=ud.screenObstacleLock.side===1?tangentAX:tangentBX;
+  const tangentZ=ud.screenObstacleLock.side===1?tangentAZ:tangentBZ;
+  const boxDistance=Math.hypot(p.x-closestX,p.z-closestZ);
+  const influence=THREE.MathUtils.clamp((5-boxDistance)/3,.25,.88);
   steerX=tangentX*influence+targetX*(1-influence);
   steerZ=tangentZ*influence+targetZ*(1-influence);
   const steerLength=Math.hypot(steerX,steerZ)||1;
