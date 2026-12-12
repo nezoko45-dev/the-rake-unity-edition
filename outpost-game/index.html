@@ -383,7 +383,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  }
  nearby.sort((a,b)=>a.distance-b.distance);
  const fovExpansion=THREE.MathUtils.clamp((horizontalFov-30)/149.5,0,1);
- const fovSteering=1+4*fovExpansion;
+ const fovSteering=.75+.65*fovExpansion;
  const wideTurn=fovExpansion*fovExpansion*(3-2*fovExpansion);
  // Select and retain the nearest obstacle by distance, never by visibility.
  let visibleObstacle=nearby[0]||null;
@@ -413,12 +413,12 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const side=item.centerX>=0?-1:1;
   const sideX=-Math.cos(heading)*side,sideZ=Math.sin(heading)*side;
   const urgency=THREE.MathUtils.clamp((26-dist)/22,0,1);
-  // Begin the lateral avoidance arc earlier and make the camera's opposite-screen
-  // direction stronger than target attraction, so a visible obstacle cannot be
-  // outweighed by the straight chase vector.
-  const strength=urgency*(.65+item.area*3.2)*fovScale*(2.4+closeUrgency*.8);
-  steerX+=(sideX*.9+awayX*.35)*strength;
-  steerZ+=(sideZ*.9+awayZ*.35)*strength;
+  // Keep avoidance proportional to actual proximity. FOV widens the response
+  // gradually, but nearby scenery must not overpower target pursuit and create
+  // huge, unnecessary sweeping arcs.
+  const strength=urgency*(.28+item.area*.85)*fovScale*(1+closeUrgency*.35);
+  steerX+=(sideX*.65+awayX*.35)*strength;
+  steerZ+=(sideZ*.65+awayZ*.35)*strength;
  }
  if(visibleObstacle){
   const held=ud.rakeFovSteeringHold;
