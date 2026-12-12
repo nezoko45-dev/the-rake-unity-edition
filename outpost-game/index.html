@@ -375,9 +375,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  // Before FOV expands beyond 30 degrees, follow the smoothed steering vector
  // directly instead of rescoring a candidate fan every frame. This prevents
  // early lane flips; the turn-rate limiter below eases the turn continuously.
- if(horizontalFov===30&&!visibleObstacle){
-  // With no forward obstacle, pursue the target directly. If distance
-  // detection has found an obstacle, steer around it before FOV opens.
+ if(horizontalFov===30){
+  // At the neutral 30° FOV, release all avoidance steering and pursue
+  // the target directly. Collision checks still prevent walking through objects.
   const directDelta=Math.atan2(Math.sin(targetYaw-originalHeading),Math.cos(targetYaw-originalHeading));
   const directHeading=originalHeading+THREE.MathUtils.clamp(directDelta,-4.5*frameDt,4.5*frameDt);
   const directX=Math.sin(directHeading),directZ=Math.cos(directHeading);
@@ -416,7 +416,9 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
    }
   }
  }
- if(nextHeading&&fovEpisodeActive&&visibleObstacle){
+ if(nextHeading&&fovEpisodeActive&&visibleObstacle&&!ud.rakeFovVectorLock){
+  // Snapshot the first safe travel direction once per FOV episode.
+  // Never replace it every frame as the obstacle crosses the camera center.
   const length=Math.hypot(nextHeading.x,nextHeading.z)||1;
   ud.rakeFovVectorLock={x:nextHeading.x/length,z:nextHeading.z/length};
  }
@@ -432,7 +434,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
 
  // While an obstacle is visible, limit turn rate to prevent lane-switch snaps.
  const desiredDelta=Math.atan2(Math.sin(chosenHeading-originalHeading),Math.cos(chosenHeading-originalHeading));
- const maxTurn=(visibleObstacle?4.2:5.5)*frameDt;
+ const maxTurn=(visibleObstacle?3:4.5)*frameDt;
  const appliedDelta=THREE.MathUtils.clamp(desiredDelta,-maxTurn,maxTurn);
  const smoothedHeading=originalHeading+appliedDelta;
  const moveX=Math.sin(smoothedHeading),moveZ=Math.cos(smoothedHeading);
@@ -659,7 +661,7 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,11,.55);
+   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7,.55);
    if(chasingMoved)playRake(d<45?'run':'walk');
    else playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
