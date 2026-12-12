@@ -348,23 +348,26 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  if(!lock&&visible.length){
   const info=visible[0],side=info.centerX>=0?-1:1; // Right-side object -> left lane; left-side object -> right lane.
   const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
-  lock=ud.screenLaneLock={obstacle:info.obstacle,side,area:info.area,offset:side*Math.min(halfFov*.78,halfFov*(.10+info.area*1.3))};
+  const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
+  const turnArc=.18+sharpTurn*1.12;
+  lock=ud.screenLaneLock={obstacle:info.obstacle,side,area:info.area,offset:side*Math.min(turnArc,turnArc*(.55+info.area*.7))};
  }else if(lock){
   const info=visible.find(v=>v.obstacle===lock.obstacle);
   if(info){
-   const halfFov=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
-   lock.area=info.area;lock.offset=lock.side*Math.min(halfFov*.78,halfFov*(.10+info.area*1.3));
+   const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
+   const turnArc=.18+sharpTurn*1.12;
+   lock.area=info.area;lock.offset=lock.side*Math.min(turnArc,turnArc*(.55+info.area*.7));
   }
  }
  const targetYaw=Math.atan2(dx,dz),offset=lock?.offset||0;
  let desiredX=Math.sin(targetYaw+offset),desiredZ=Math.cos(targetYaw+offset);
- let nextHeading=turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8);
+ let nextHeading=turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2);
  const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
  let nx=p.x+nextHeading.x*step,nz=p.z+nextHeading.z*step,ny=firetowerGroundHeight(nx,nz);
  if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)&&lock){
   // If the chosen opposite lane is closed, try the other lane once and hold it.
   const alternate=targetYaw-offset;
-  nextHeading=turnRakeToward(actor,Math.sin(alternate),Math.cos(alternate),frameDt,2.8);
+  nextHeading=turnRakeToward(actor,Math.sin(alternate),Math.cos(alternate),frameDt,2.8+sharpTurn*5.2);
   nx=p.x+nextHeading.x*step;nz=p.z+nextHeading.z*step;ny=firetowerGroundHeight(nx,nz);
   if(rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
    lock.side*=-1;lock.offset*=-1;
