@@ -308,17 +308,25 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const steeringLength=1+fovExpansion*4;
  const fovSteering=.75+.65*fovExpansion;
  const wideTurn=fovExpansion*fovExpansion*(3-2*fovExpansion);
- // Select and retain the nearest obstacle that is actually inside the camera view.
+ // Snapshot the obstacle's screen position when FOV first opens above 30°.
+ // Keep that exact screen-side choice for the entire FOV episode, even if the
+ // obstacle shifts on screen or briefly leaves the frustum. Release at 30°.
  let visibleObstacle=nearby[0]||null;
- const steeringHold=ud.rakeFovSteeringHold;
- if(visibleObstacle){
-  if(steeringHold?.obstacle===visibleObstacle.obstacle)steeringHold.lostTime=0;
- }else if(steeringHold?.obstacle&&obstacles.includes(steeringHold.obstacle)){
-  steeringHold.lostTime=(steeringHold.lostTime||0)+frameDt;
-  if(steeringHold.lostTime<.4){
-   const heldDistance=Math.hypot(steeringHold.obstacle.x-p.x,steeringHold.obstacle.z-p.z);
-   visibleObstacle={obstacle:steeringHold.obstacle,distance:heldDistance,centerX:0,area:THREE.MathUtils.clamp((26-heldDistance)/22,0,1)};
-  }else ud.rakeFovSteeringHold=null;
+ if(horizontalFov===30){
+  ud.rakeFovPositionLock=null;
+  ud.rakeFovSteeringHold=null;
+  ud.rakeVectorSteering=null;
+ }else{
+  if(!ud.rakeFovPositionLock&&visibleObstacle){
+   ud.rakeFovPositionLock={obstacle:visibleObstacle.obstacle,screenX:visibleObstacle.centerX,side:visibleObstacle.centerX>=0?-1:1};
+  }
+  const positionLock=ud.rakeFovPositionLock;
+  if(positionLock?.obstacle&&obstacles.includes(positionLock.obstacle)){
+   const lockedDistance=Math.hypot(positionLock.obstacle.x-p.x,positionLock.obstacle.z-p.z);
+   visibleObstacle={obstacle:positionLock.obstacle,distance:lockedDistance,centerX:positionLock.screenX,area:THREE.MathUtils.clamp((camera.far-lockedDistance)/(camera.far-6),0,1),lockedSide:positionLock.side};
+  }else if(positionLock){
+   ud.rakeFovPositionLock=null;
+  }
  }
  const targetYaw=Math.atan2(dx,dz);
  const closeUrgency=visibleObstacle?THREE.MathUtils.clamp((11-visibleObstacle.distance)/9,0,1):0;
@@ -333,7 +341,8 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  for(const item of nearby){
   const ox=p.x-item.obstacle.x,oz=p.z-item.obstacle.z,dist=Math.max(.05,item.distance);
   const awayX=ox/dist,awayZ=oz/dist;
-  const side=item.centerX>=0?-1:1;
+  const lockedSide=ud.rakeFovPositionLock?.side;
+  const side=lockedSide??(item.centerX>=0?-1:1);
   const sideX=-Math.cos(heading)*side,sideZ=Math.sin(heading)*side;
   const urgency=THREE.MathUtils.clamp((camera.far-dist)/(camera.far-6),0,1);
   // Keep avoidance proportional to actual proximity. FOV widens the response
@@ -344,12 +353,8 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   steerX+=(sideX*.65+awayX*.35)*steeringReach;
   steerZ+=(sideZ*.65+awayZ*.35)*steeringReach;
  }
- if(visibleObstacle){
-  const held=ud.rakeFovSteeringHold;
-  // Hold obstacle identity/lane continuity, not a frozen movement vector.
-  // Recompute steering from the live target every frame so the Rake keeps chasing.
-  if(held?.obstacle!==visibleObstacle.obstacle)ud.rakeFovSteeringHold={obstacle:visibleObstacle.obstacle,lostTime:0};
- }else ud.rakeFovSteeringHold=null;
+ // The position lock, rather than a moving screen coordinate, owns the lane
+ // until the FOV has completely returned to exactly 30 degrees.
  const steerLength=Math.hypot(steerX,steerZ)||1;
  steerX/=steerLength;steerZ/=steerLength;
  // Blend the camera/orbit result with each NPC's previous movement vector.
