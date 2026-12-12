@@ -353,27 +353,35 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  let lock=ud.screenAreaSteeringLock;
  if(stuckEscape){
   ud.screenAreaSteeringLock=null;lock=null;
-  lock={x:stuckEscape.x,z:stuckEscape.z,releaseAt:elapsed+.65,stuck:true};
+  lock=ud.screenAreaSteeringLock={x:stuckEscape.x,z:stuckEscape.z,releaseAt:elapsed+.65,stuck:true};
   ud.rakeNavigationMode='stuck-vector-recovery';
- }else if(!lock&&visible.length&&totalWeight>0){
-  // Snapshot the blended target + avoidance vector once. New objects cannot
-  // overwrite it until its screen-area duration has elapsed.
+ }
+ const makeBlendedVector=()=>{
   const avLen=Math.hypot(avoidX,avoidZ)||1;
   const avX=avoidX/avLen,avZ=avoidZ/avLen;
   let blendX=targetX*.72+avX*1.15,blendZ=targetZ*.72+avZ*1.15;
   let blendLen=Math.hypot(blendX,blendZ);
   if(blendLen<.08){blendX=targetX;blendZ=targetZ;blendLen=1;}
-  const headingX=blendX/blendLen,headingZ=blendZ/blendLen;
-  const duration=Math.max(2,lockDuration||2);
+  return {x:blendX/blendLen,z:blendZ/blendLen};
+ };
+ if(!lock&&visible.length&&totalWeight>0){
+  // Capture a vector and refresh it on a fixed two-second cadence.
+  const heading=makeBlendedVector();
   lock=ud.screenAreaSteeringLock={
-   object:lockObject,x:headingX,z:headingZ,
-   releaseAt:elapsed+duration/1000,screenArea:lockArea,stuck:false
+   object:lockObject,x:heading.x,z:heading.z,
+   nextUpdateAt:elapsed+2,screenArea:lockArea,stuck:false
   };
+ }else if(lock&&!lock.stuck&&visible.length&&totalWeight>0&&elapsed>=lock.nextUpdateAt){
+  // Smoothly blend each new screen-area snapshot into the committed vector.
+  const heading=makeBlendedVector();
+  let nextX=lock.x*.55+heading.x*.45,nextZ=lock.z*.55+heading.z*.45;
+  const nextLen=Math.hypot(nextX,nextZ)||1;
+  lock.x=nextX/nextLen;lock.z=nextZ/nextLen;
+  lock.object=lockObject;lock.screenArea=lockArea;
+  lock.nextUpdateAt=elapsed+2;
  }
- // Keep the committed vector while any obstacle remains visible. The captured
- // screen-area timer is a minimum hold, not a frame-by-frame direction reset.
- // Release to target pursuit only after the view is clear and that timer elapsed.
- if(lock&&!lock.stuck&&elapsed>=lock.releaseAt&&visible.length===0){
+ // Keep the vector while obstacles remain visible. Clear view returns to pursuit.
+ if(lock&&!lock.stuck&&visible.length===0){
   ud.screenAreaSteeringLock=null;lock=null;
  }
  let steerX=targetX,steerZ=targetZ,steerDistance=distance;
