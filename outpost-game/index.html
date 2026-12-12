@@ -203,8 +203,17 @@ function rakeSegmentClear3D(ax,ay,az,bx,by,bz,radius=rakeNavMesh.agentRadius,obs
  const onStairs=Math.abs(ax)<=1.28&&Math.abs(bx)<=1.28&&az>=-39.2&&az<=-26.9&&bz>=-39.2&&bz<=-26.9;
  if(onStairs){
   const samples=Math.max(1,Math.ceil(horizontal/.18));
-  for(let i=0;i<=samples;i++){const t=i/samples,x=ax+dx*t,z=az+dz*t,y=ay+dy*t;if(Math.abs(y-firetowerGroundHeight(x,z))>.9)return false}
-  return true;
+  for(let i=0;i<=samples;i++){
+   const t=i/samples,x=ax+dx*t,z=az+dz*t,y=ay+dy*t;
+   if(Math.abs(y-firetowerGroundHeight(x,z))>.9)return false;
+   // Stair-ramp shortcut must still respect world obstacles and tower beams.
+   for(const o of obstacleList){
+    const reach=rakeCutoutRadius(o,radius),ox=x-o.x,oz=z-o.z;
+    if(ox*ox+oz*oz<reach*reach)return false;
+   }
+   if(firetowerBeamBlocks(x,z,y,radius,1.9))return false;
+  }
+  return groundPointWalkable(bx,bz);
  }
  const lenSq=dx*dx+dz*dz;
  for(const o of obstacleList){
@@ -532,7 +541,7 @@ function updateRake(dt){
  if(!nightPhase){
   target=null;setHuntMusic(false);rake.userData.patrolGoal=null;
   const actor=rake.userData.motionActor||(rake.userData.motionActor={pos:rake.position,group:rake});actor.pos=rake.position;
-  if(Math.hypot(RAKE_SPAWN.x-rake.position.x,RAKE_SPAWN.z-rake.position.z)>1){if(scoreRakeDirection(actor,RAKE_SPAWN,dt,7))playRake('retreat');else playRake('idle')}
+  if(Math.hypot(RAKE_SPAWN.x-rake.position.x,RAKE_SPAWN.z-rake.position.z)>1){if(scoreRakeDirection(actor,RAKE_SPAWN,dt,7,.92))playRake('retreat');else playRake('idle')}
   else playRake('idle');
   if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';return;
  }
@@ -576,7 +585,7 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7);
+   const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7,.92);
    if(chasingMoved)playRake(d<45?'run':'walk');
    else playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
@@ -592,7 +601,7 @@ function updateRake(dt){
   const a=Math.random()*Math.PI*2,r=12+Math.random()*16;
   patrol=rake.userData.patrolGoal={x:rake.position.x+Math.sin(a)*r,z:rake.position.z+Math.cos(a)*r,until:elapsed+4+Math.random()*3};
  }
- if(scoreRakeDirection(actor,patrol,dt,5.4))playRake('walk');
+ if(scoreRakeDirection(actor,patrol,dt,5.4,.92))playRake('walk');
  else {rake.userData.patrolGoal=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
