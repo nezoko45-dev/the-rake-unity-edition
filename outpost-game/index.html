@@ -294,24 +294,27 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const targetX=dx/distance,targetZ=dz/distance;
  // Scan visible environment objects; player and NPC targets are excluded by the scanner.
  const sections=scanNineDepthSections(actor.group,1.35,yaw);
- // A sustained stall is the only event allowed to break an active vector lock.
+ // If movement stalls for 2 ms, sweep a full 360 degrees and back out
+ // through the clearest collision-free direction, away from the target.
  const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:elapsed});
  let stuckEscape=null;
- if(elapsed-stuckSample.at>=.65){
+ if(elapsed-stuckSample.at>=.002){
   const progress=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
-  if(progress<.12&&distance>.9){
+  if(progress<.025&&distance>.9){
    let bestEscape=-Infinity;
-   for(const cell of sections||[]){
-    if(cell.distance<1.05)continue;
-    const wx=Math.sin(yaw)*cell.localZ-Math.cos(yaw)*cell.localX;
-    const wz=Math.cos(yaw)*cell.localZ+Math.sin(yaw)*cell.localX;
-    const len=Math.hypot(wx,wz)||1,x=wx/len,z=wz/len;
+   const look=Math.min(1.35,Math.max(.85,speed*.22));
+   for(let degree=0;degree<360;degree++){
+    const angle=degree*Math.PI/180,x=Math.sin(angle),z=Math.cos(angle);
     const alignment=x*targetX+z*targetZ;
-    if(alignment<-.35)continue;
-    const look=Math.min(1.1,Math.max(.5,cell.distance-.25));
-    const ny=firetowerGroundHeight(p.x+x*look,p.z+z*look);
-    if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,p.x+x*look,ny,p.z+z*look,agentRadius,obstacles))continue;
-    const score=Math.min(cell.distance,12)*.7+alignment*2;
+    if(alignment>-.08)continue;
+    const ex=p.x+x*look,ez=p.z+z*look,ny=firetowerGroundHeight(ex,ez);
+    if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,ex,ny,ez,agentRadius,obstacles))continue;
+    let clearance=look;
+    for(const o of obstacles){
+     const ox=ex-o.x,oz=ez-o.z,reach=rakeCutoutRadius(o,agentRadius);
+     clearance=Math.min(clearance,Math.max(0,Math.hypot(ox,oz)-reach));
+    }
+    const score=clearance*3-alignment*1.5;
     if(score>bestEscape){bestEscape=score;stuckEscape={x,z};}
    }
   }
