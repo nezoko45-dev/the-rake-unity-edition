@@ -360,7 +360,12 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  for(const candidateOffset of turnCandidates){
   actor.heading=originalHeading;actor.group.rotation.y=originalHeading;
   const desiredX=Math.sin(targetYaw+candidateOffset),desiredZ=Math.cos(targetYaw+candidateOffset);
-  const candidateHeading=turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2);
+  // With a clear camera view, bypass gradual turning entirely: move on the
+  // exact target vector so the hunter cannot orbit around a nearby target.
+  const candidateHeading=visibleObstacle
+   ?turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2)
+   :{x:desiredX,z:desiredZ,heading:targetYaw};
+  if(!visibleObstacle){actor.heading=targetYaw;actor.group.rotation.y=targetYaw;}
   const cx=p.x+candidateHeading.x*step,cz=p.z+candidateHeading.z*step,cy=firetowerGroundHeight(cx,cz);
   if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))continue;
   const progress=(candidateHeading.x*dx+candidateHeading.z*dz)/(distance||1);
