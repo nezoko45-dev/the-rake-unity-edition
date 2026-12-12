@@ -207,47 +207,11 @@ function rakeChooseSteeringCandidate(actor,goal,candidates,local,agentRadius){
  return best;
 }
 function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRadius,showGizmos=true){
- const frameDt=Math.max(0,Math.min(dt,.05));if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
- const targetDirX=dx/distance,targetDirZ=dz/distance;
- const ud=actor.group.userData||(actor.group.userData={});
- // Stuck recovery: after 0.5 seconds without meaningful position change,
- // temporarily bypass obstacle collision for this Rake only and reverse out.
- const stuckSample=ud.rakeStuckSample||(ud.rakeStuckSample={x:p.x,z:p.z,time:0});
- const recovery=ud.rakeCollisionBypassRecovery;
- if(recovery){
-  const reverseStep=Math.min(recovery.remaining,Math.max(.01,speed)*frameDt);
-  p.x+=recovery.dirX*reverseStep;p.z+=recovery.dirZ*reverseStep;
-  actor.group.position.x=p.x;actor.group.position.z=p.z;
-  recovery.remaining-=reverseStep;
-  if(recovery.remaining<=.001){
-   ud.rakeCollisionBypassRecovery=null;
-   ud.rakeStuckSample={x:p.x,z:p.z,time:0};
-  }
-  ud.rakeNavigationMode='stuck-recovery-backup';
-  return true;
- }
- const actualMovement=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
- if(actualMovement>.08){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
- else stuckSample.time+=frameDt;
- stuckSample.x=p.x;stuckSample.z=p.z;
- if(stuckSample.time>=.5){
-  const currentHeading=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
-  ud.rakeCollisionBypassRecovery={dirX:-Math.sin(currentHeading),dirZ:-Math.cos(currentHeading),remaining:1.35};
-  ud.rakeFovDirectionLock=null;ud.rakeFovSteeringHold=null;
-  const reverseStep=Math.min(ud.rakeCollisionBypassRecovery.remaining,Math.max(.01,speed)*frameDt);
-  p.x+=ud.rakeCollisionBypassRecovery.dirX*reverseStep;p.z+=ud.rakeCollisionBypassRecovery.dirZ*reverseStep;
-  actor.group.position.x=p.x;actor.group.position.z=p.z;
-  ud.rakeCollisionBypassRecovery.remaining-=reverseStep;
-  if(ud.rakeCollisionBypassRecovery.remaining<=.001){
-   ud.rakeCollisionBypassRecovery=null;ud.rakeStuckSample={x:p.x,z:p.z,time:0};
-  }
-  ud.rakeNavigationMode='stuck-recovery-backup';
-  return true;
- }
- // Each NPC projects nearby obstacle bounds through its own perspective camera.
- // Far objects occupy fewer screen pixels; nearby objects occupy more and demand
- // a wider opposite-lane steering offset.
+ const frameDt=Math.max(0,Math.min(dt,.05));
+ if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.12)return false;
+ const targetYaw=Math.atan2(dx,dz),ud=actor.group.userData||(actor.group.userData={});
  let camera=ud.screenSteeringCamera;
  if(!camera){camera=new THREE.PerspectiveCamera(30,1.5,.1,60);ud.screenSteeringCamera=camera;}
  camera.aspect=1.5;camera.near=.1;camera.far=60;
@@ -255,222 +219,47 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  camera.position.set(p.x,actor.group.position.y+1.35,p.z);
  camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- // Shared adaptive horizontal FOV: 30 degrees at distance, widening smoothly
- // toward 179.5 degrees as the nearest forward obstacle approaches.
- let nearestFront=60,nearestForwardObstacle=null;
+ // A close object in the camera's forward view snaps FOV to 157.5°.
+ let closeObstacle=null,closest=11;
  const forwardX=Math.sin(heading),forwardZ=Math.cos(heading);
  for(const o of obstacles){
   const ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
-  // Ignore obstacles behind the NPC. Only objects in its forward hemisphere
-  // can hold the adaptive FOV open; passing an obstacle lets the FOV close.
-  const forwardDistance=ox*forwardX+oz*forwardZ;
-  if(forwardDistance>0&&dist<nearestFront){nearestFront=dist;nearestForwardObstacle=o;}
- }
- const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=30+149.5*eased;
- const previousHorizontalFov=ud.screenHorizontalFov??30;
- // Open the view responsively near obstacles, but ease it back toward 30°
- // more slowly once nearby objects are no longer detected.
- // Expand responsively near obstacles. When the obstacle clears, close the
- // horizontal FOV at a fixed 54 degrees per second instead of a slow easing tail.
- const openingRate=4.5;
- const openingBlend=1-Math.exp(-openingRate*frameDt);
- const closingStep=54*frameDt;
- const smoothedHorizontalFov=desiredHorizontalFov<previousHorizontalFov
-  ?Math.max(desiredHorizontalFov,previousHorizontalFov-closingStep)
-  :previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*openingBlend;
- // Snap the final fraction to exactly 30° so direction locks release cleanly.
- const horizontalFov=smoothedHorizontalFov<=30.25?30:smoothedHorizontalFov;
- ud.screenHorizontalFov=horizontalFov;
- ud.screenFovActive=nearestFront<60;
- camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- // Only obstacles inside this NPC camera's live perspective frustum can
- // steer it. Distance controls the adaptive FOV width above; the actual
- // camera view (left/right AND top/bottom) decides which objects are sensed.
- const nearby=[];
- const halfHorizontal=Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5));
- const halfVertical=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
- for(const o of obstacles){
-  const ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
-  if(dist>=camera.far)continue;
+  if(dist>=closest)continue;
+  if(ox*forwardX+oz*forwardZ<=0)continue;
   const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y+Math.max(.35,o.height||.8)*.5,o.z));
   const depth=-local.z;
-  if(depth<=camera.near)continue;
-  // Include an obstacle only when its projected center is inside the
-  // camera's current horizontal and vertical FOV.
-  if(Math.abs(local.x)>depth*halfHorizontal)continue;
-  if(Math.abs(local.y)>depth*halfVertical)continue;
-  const influence=THREE.MathUtils.clamp((camera.far-dist)/(camera.far-6),0,1);
-  nearby.push({obstacle:o,area:influence,centerX:local.x,distance:dist});
+  if(depth<=0||Math.abs(local.x)>depth*Math.tan(THREE.MathUtils.degToRad(157.5*.5)))continue;
+  closest=dist;closeObstacle={centerX:local.x};
  }
- nearby.sort((a,b)=>a.distance-b.distance);
- const fovExpansion=THREE.MathUtils.clamp((horizontalFov-30)/149.5,0,1);
- // Steering reach grows with the camera's actual FOV width: a narrow view
- // makes short corrections, while a wide view produces longer lateral arcs.
- const steeringLength=1+fovExpansion*4;
- const fovSteering=.75+.65*fovExpansion;
- const wideTurn=fovExpansion*fovExpansion*(3-2*fovExpansion);
- // Use the live camera view to calculate steering. The persistent lock
- // below stores the selected movement vector, never an obstacle position.
- let visibleObstacle=nearby[0]||null;
- // Distance detection must feed the steering-vector calculation itself.
- // A fallback obstacle outside the narrow camera frustum still needs to
- // push the vector sideways; otherwise steering waits until contact.
- const steeringObstacles=nearby.slice();
- if(!visibleObstacle&&nearestForwardObstacle){
-  const local=camera.worldToLocal(new THREE.Vector3(nearestForwardObstacle.x,actor.group.position.y+Math.max(.35,nearestForwardObstacle.height||.8)*.5,nearestForwardObstacle.z));
-  visibleObstacle={obstacle:nearestForwardObstacle,area:THREE.MathUtils.clamp((camera.far-nearestFront)/(camera.far-6),0,1),centerX:local.x,distance:nearestFront};
-  steeringObstacles.push(visibleObstacle);
+ const previousFov=ud.screenHorizontalFov??30;
+ // Close immediately to 157.5°; otherwise return smoothly to 30°.
+ const horizontalFov=closeObstacle?157.5:Math.max(30,previousFov-54*frameDt);
+ ud.screenHorizontalFov=horizontalFov;
+ ud.screenFovActive=horizontalFov>30;
+ camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(horizontalFov*.5))/camera.aspect)*180/Math.PI;
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ if(horizontalFov===30)ud.rakeLockedDirection=null;
+ // Choose the direction away from the obstacle once and lock it until FOV=30.
+ if(horizontalFov>30&&!ud.rakeLockedDirection&&closeObstacle){
+  const side=closeObstacle.centerX>=0?-1:1;
+  const lockedYaw=targetYaw+side*THREE.MathUtils.degToRad(42);
+  ud.rakeLockedDirection={x:Math.sin(lockedYaw),z:Math.cos(lockedYaw)};
  }
- if(horizontalFov===30){
-  ud.rakeFovPositionLock=null;ud.rakeFovVectorLock=null;
-  ud.rakeFovSteeringHold=null;ud.rakeVectorSteering=null;
- }
- const targetYaw=Math.atan2(dx,dz);
- const closeUrgency=visibleObstacle?THREE.MathUtils.clamp((11-visibleObstacle.distance)/9,0,1):0;
- const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
- // Persistent vector steering: keep target attraction, then add a smooth
- // screen-side avoidance vector and obstacle repulsion. No tangential orbiting.
- let steerX=targetDirX,steerZ=targetDirZ;
- // Obstacle steering strength and turn arc are driven by the live FOV:
- // 30° keeps a small early avoidance response; widening FOV progressively
- // increases the lateral steering force and the available turn arc.
- const fovScale=fovSteering;
- for(const item of steeringObstacles){
-  const ox=p.x-item.obstacle.x,oz=p.z-item.obstacle.z,dist=Math.max(.05,item.distance);
-  const awayX=ox/dist,awayZ=oz/dist;
-  const side=item.centerX>=0?-1:1;
-  const sideX=-Math.cos(heading)*side,sideZ=Math.sin(heading)*side;
-  const urgency=THREE.MathUtils.clamp((camera.far-dist)/(camera.far-6),0,1);
-  // Keep avoidance proportional to actual proximity. FOV widens the response
-  // gradually, but nearby scenery must not overpower target pursuit and create
-  // huge, unnecessary sweeping arcs.
-  const strength=urgency*(.28+item.area*.85)*fovScale*(1+closeUrgency*.35);
-  const steeringReach=strength*steeringLength;
-  steerX+=(sideX*.65+awayX*.35)*steeringReach;
-  steerZ+=(sideZ*.65+awayZ*.35)*steeringReach;
- }
- // The obstacle reference keeps the same obstacle active, while the
- // steering-vector lock below preserves the actual movement direction.
- const steerLength=Math.hypot(steerX,steerZ)||1;
- steerX/=steerLength;steerZ/=steerLength;
- // Blend the camera/orbit result with each NPC's previous movement vector.
- // This damps tiny frame-to-frame steering changes without bypassing collision checks.
- const previousVector=ud.rakeVectorSteering;
- if(visibleObstacle&&previousVector&&Number.isFinite(previousVector.x)&&Number.isFinite(previousVector.z)){
-  const blend=1-Math.exp(-frameDt*4.2);
-  let vx=previousVector.x+(steerX-previousVector.x)*blend,vz=previousVector.z+(steerZ-previousVector.z)*blend;
-  const length=Math.hypot(vx,vz)||1;steerX=vx/length;steerZ=vz/length;
- }
- ud.rakeVectorSteering={x:steerX,z:steerZ};
- // Calculate a fresh steering vector, then lock the first safe direction
- // chosen during this FOV episode. This stores travel direction only.
- let vectorYaw=Math.atan2(steerX,steerZ);
- const fovEpisodeActive=horizontalFov!==30;
- const originalHeading=Number.isFinite(actor.heading)?actor.heading:heading;
- const steeringArc=Math.min(THREE.MathUtils.degToRad(30+149.5*wideTurn),THREE.MathUtils.degToRad(65));
- const vectorDelta=Math.atan2(Math.sin(vectorYaw-targetYaw),Math.cos(vectorYaw-targetYaw));
- vectorYaw=targetYaw+THREE.MathUtils.clamp(vectorDelta,-steeringArc,steeringArc);
- // Before FOV expands beyond 30 degrees, follow the smoothed steering vector
- // directly instead of rescoring a candidate fan every frame. This prevents
- // early lane flips; the turn-rate limiter below eases the turn continuously.
- if(horizontalFov===30){
-  // At the neutral 30° FOV, release all avoidance steering and pursue
-  // the target directly. Collision checks still prevent walking through objects.
-  const directDelta=Math.atan2(Math.sin(targetYaw-originalHeading),Math.cos(targetYaw-originalHeading));
-  const directHeading=originalHeading+THREE.MathUtils.clamp(directDelta,-4.5*frameDt,4.5*frameDt);
-  const directX=Math.sin(directHeading),directZ=Math.cos(directHeading);
-  // Keep the Rake locked onto its target even when the straight movement
-  // segment is collision-blocked. Collision prevents translation, not aiming.
-  actor.heading=directHeading;actor.group.rotation.y=directHeading;
-  actor.steerX=directX;actor.steerZ=directZ;
-  ud.rakeVectorSteering={x:directX,z:directZ};
-  const nx=p.x+directX*step,nz=p.z+directZ*step,ny=firetowerGroundHeight(nx,nz);
-  if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
-   ud.rakeNavigationMode='direct-pursuit-blocked';return false;
-  }
-  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
-  ud.rakeNavigationMode='direct-target-pursuit';
-  return true;
- }
- let chosenHeading=vectorYaw,nextHeading=null;
- const stepClear=(yaw)=>{const x=Math.sin(yaw),z=Math.cos(yaw),cx=p.x+x*step,cz=p.z+z*step,cy=firetowerGroundHeight(cx,cz);if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))return null;return {x,z,heading:yaw};};
- // Follow the actual steering arc first; retain its vector throughout the
- // widened-FOV obstacle episode.
- if(fovEpisodeActive&&ud.rakeFovVectorLock){
-  const locked=ud.rakeFovVectorLock,lockedYaw=Math.atan2(locked.x,locked.z);
-  nextHeading=stepClear(lockedYaw);
-  chosenHeading=lockedYaw;
-  // If the committed lane is blocked, search around that same lane and
-  // immediately commit the first clear escape. Never re-anchor to a changing
-  // camera vector, which is what caused the left/right ping-pong.
-  if(!nextHeading){
-   const increment=THREE.MathUtils.degToRad(15);
-   for(let ring=1;ring<=12&&!nextHeading;ring++){
-    for(const sign of [1,-1]){
-     const yaw=lockedYaw+sign*increment*ring,alternative=stepClear(yaw);
-     if(alternative){nextHeading=alternative;chosenHeading=yaw;break;}
-    }
-   }
-   if(nextHeading){
-    const length=Math.hypot(nextHeading.x,nextHeading.z)||1;
-    ud.rakeFovVectorLock={x:nextHeading.x/length,z:nextHeading.z/length};
-   }
-  }
- }else{
-  nextHeading=stepClear(vectorYaw);
-  if(nextHeading)chosenHeading=vectorYaw;
-  // A full-circle alternative is only an escape fallback when the steering
-  // arc is physically blocked. There is no scored candidate fan.
-  if(!nextHeading){
-   const increment=THREE.MathUtils.degToRad(15);
-   for(let ring=1;ring<=12&&!nextHeading;ring++){
-    for(const sign of [1,-1]){
-     const yaw=vectorYaw+sign*increment*ring,alternative=stepClear(yaw);
-     if(alternative){nextHeading=alternative;chosenHeading=yaw;break;}
-    }
-   }
-  }
-  if(nextHeading&&fovEpisodeActive&&visibleObstacle){
-   const length=Math.hypot(nextHeading.x,nextHeading.z)||1;
-   ud.rakeFovVectorLock={x:nextHeading.x/length,z:nextHeading.z/length};
-  }
- }
- if(!nextHeading){
-  const directDelta=Math.atan2(Math.sin(targetYaw-originalHeading),Math.cos(targetYaw-originalHeading));
-  actor.heading=originalHeading+THREE.MathUtils.clamp(directDelta,-4.5*frameDt,4.5*frameDt);
-  actor.group.rotation.y=actor.heading;
-  ud.rakeNavigationMode='pursuit-retry-blocked';
-  return false;
- }
- // Once the obstacle leaves the camera, stop avoidance steering completely
- // and resume a straight, direct pursuit line to the target.
-
- // While an obstacle is visible, limit turn rate to prevent lane-switch snaps.
- const desiredDelta=Math.atan2(Math.sin(chosenHeading-originalHeading),Math.cos(chosenHeading-originalHeading));
- const maxTurn=(visibleObstacle?3:4.5)*frameDt;
- const appliedDelta=THREE.MathUtils.clamp(desiredDelta,-maxTurn,maxTurn);
- const smoothedHeading=originalHeading+appliedDelta;
- const moveX=Math.sin(smoothedHeading),moveZ=Math.cos(smoothedHeading);
+ const moveYaw=horizontalFov>30&&ud.rakeLockedDirection
+  ?Math.atan2(ud.rakeLockedDirection.x,ud.rakeLockedDirection.z):targetYaw;
+ const turnRate=horizontalFov>30?3.2:4.5;
+ const delta=Math.atan2(Math.sin(moveYaw-heading),Math.cos(moveYaw-heading));
+ const nextHeading=heading+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
+ const step=Math.min(speed*frameDt,distance,1.1),moveX=Math.sin(nextHeading),moveZ=Math.cos(nextHeading);
  const nx=p.x+moveX*step,nz=p.z+moveZ*step,ny=firetowerGroundHeight(nx,nz);
- // The smoothed movement still has to pass the same collision test.
- if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
-  // If smoothing would clip an obstacle, use the already-validated safe arc.
-  const fallbackX=p.x+nextHeading.x*step,fallbackZ=p.z+nextHeading.z*step;
-  const fallbackY=firetowerGroundHeight(fallbackX,fallbackZ);
-  if(!rakeSegmentClear3D(p.x,footY,p.z,fallbackX,fallbackY,fallbackZ,agentRadius,obstacles)){
-   ud.rakeNavigationMode='screen-lane-blocked';return false;
-  }
-  p.x=fallbackX;p.z=fallbackZ;actor.group.position.x=fallbackX;actor.group.position.z=fallbackZ;
-  actor.heading=nextHeading.heading;actor.group.rotation.y=actor.heading;
-  actor.steerX=nextHeading.x;actor.steerZ=nextHeading.z;
- }else{
-  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
-  actor.heading=smoothedHeading;actor.group.rotation.y=smoothedHeading;
-  actor.steerX=moveX;actor.steerZ=moveZ;
+ if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles)){
+  actor.heading=nextHeading;actor.group.rotation.y=nextHeading;
+  ud.rakeNavigationMode='locked-direction-blocked';return false;
  }
- ud.rakeNavigationMode=visibleObstacle?'distance-obstacle-avoidance':'distance-based-pursuit';
+ p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
+ actor.heading=nextHeading;actor.group.rotation.y=nextHeading;
+ actor.steerX=moveX;actor.steerZ=moveZ;
+ ud.rakeNavigationMode=horizontalFov>30?'camera-locked-direction':'direct-target-hunt';
  return true;
 }
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
