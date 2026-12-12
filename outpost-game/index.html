@@ -285,10 +285,10 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const ud=actor.group.userData||(actor.group.userData={});
  if(!choice||choice.turnOnly){turnRakeToward(actor,dx,dz,frameDt,2.15);ud.rakeNavigationMode='depth-reorienting';return false}
  const visible=choice.visibleObjects||[],timers=ud.compoundEyeObjectTimers||(ud.compoundEyeObjectTimers=new Map());
- for(const item of visible){let timer=timers.get(item.object);if(!timer)timer={visibleTime:0,lastSeen:elapsed};else timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);timer.lastSeen=elapsed;timer.releaseAfter=.002+THREE.MathUtils.clamp(item.area*.5,.001,.498);timers.set(item.object,timer)}
- for(const [object,timer] of timers)if(!visible.some(item=>item.object===object)&&elapsed-timer.lastSeen>.001)timers.delete(object);
+ for(const item of visible){let timer=timers.get(item.object);if(!timer){if(!Number.isFinite(item.object.cameraSteeringDurationMs))item.object.cameraSteeringDurationMs=2000+Math.random()*6000;timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+item.object.cameraSteeringDurationMs/1000,durationMs:item.object.cameraSteeringDurationMs};}else{timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);timer.releaseAt=elapsed+timer.durationMs/1000;}timer.lastSeen=elapsed;timers.set(item.object,timer)}
+ for(const [object,timer] of timers)if(!visible.some(item=>item.object===object)&&elapsed>=timer.releaseAt)timers.delete(object);
  let lock=ud.compoundEyeDirectionLock;
- if(lock&&!visible.some(item=>item.object===lock.object)){ud.compoundEyeDirectionLock=null;lock=null;ud.compoundEyeStuckMs=0}
+ if(lock){const timer=timers.get(lock.object);if(!timer||elapsed>=timer.releaseAt){ud.compoundEyeDirectionLock=null;lock=null;ud.compoundEyeStuckMs=0}}
  if(!lock&&visible.length){const item=visible[0];lock={object:item.object,x:choice.x,z:choice.z,heading:Math.atan2(choice.x,choice.z),section:choice.section};ud.compoundEyeDirectionLock=lock}
  if(lock)choice={...choice,x:lock.x,z:lock.z,section:lock.section};
  const step=Math.min(speed*frameDt,Math.max(0,choice.clearance-.9));
