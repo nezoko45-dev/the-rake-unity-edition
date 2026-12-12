@@ -313,10 +313,17 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  // Shared adaptive horizontal FOV: 30 degrees at distance, widening smoothly
  // toward 179.5 degrees as the nearest forward obstacle approaches.
+ const targetDirX=dx/distance,targetDirZ=dz/distance;
  let nearestFront=60;
  for(const o of obstacles){
+  const ox=o.x-p.x,oz=o.z-p.z,along=ox*targetDirX+oz*targetDirZ;
+  const lateral=Math.abs(ox*targetDirZ-oz*targetDirX);
+  const radius=rakeCutoutRadius(o,0);
+  // Only obstacles in the actual target corridor may widen the FOV.
+  // Side scenery must not trigger a sharper avoidance arc.
+  if(along< -radius||along>distance+radius||lateral>radius+agentRadius+.65)continue;
   const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y,o.z));
-  if(local.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(o.x-p.x,o.z-p.z));
+  if(local.z<-.05)nearestFront=Math.min(nearestFront,Math.hypot(ox,oz));
  }
  const proximity=THREE.MathUtils.clamp((60-nearestFront)/58,0,1),eased=proximity*proximity*(3-2*proximity);
  const desiredHorizontalFov=30+149.5*eased,previousHorizontalFov=ud.screenHorizontalFov??30;
@@ -339,8 +346,14 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);
   top=THREE.MathUtils.clamp(top,-1,1);bottom=THREE.MathUtils.clamp(bottom,-1,1);
   const area=Math.max(0,right-left)*Math.max(0,top-bottom)*.25;
-  const centerX=(left+right)*.5,dist=Math.hypot(o.x-p.x,o.z-p.z);
-  if(area>0&&dist<60)visible.push({obstacle:o,area,centerX,distance:dist});
+  const centerX=(left+right)*.5,ox=o.x-p.x,oz=o.z-p.z,dist=Math.hypot(ox,oz);
+  const along=ox*targetDirX+oz*targetDirZ;
+  const lateral=Math.abs(ox*targetDirZ-oz*targetDirX);
+  // Screen visibility alone is not enough: require the obstacle to overlap
+  // the corridor from this NPC to its current target.
+  const pathHalfWidth=radius+agentRadius+.65;
+  const onTargetPath=along>=-radius&&along<=distance+radius&&lateral<=pathHalfWidth;
+  if(area>0&&dist<60&&onTargetPath)visible.push({obstacle:o,area,centerX,distance:dist,along,lateral});
  }
  visible.sort((a,b)=>a.distance-b.distance);
  const wideTurn=THREE.MathUtils.clamp((ud.screenHorizontalFov-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
