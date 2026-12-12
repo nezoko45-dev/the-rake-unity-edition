@@ -317,7 +317,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  for(const item of visible){
   const durationMs=2+THREE.MathUtils.clamp(item.area||0,0,1)*498;
   let timer=timers.get(item.object);
-  if(!timer||elapsed>=timer.releaseAt){
+  if(!timer){
    timer={visibleTime:0,lastSeen:elapsed,releaseAt:elapsed+durationMs/1000,durationMs};
   }else{
    timer.visibleTime+=Math.max(0,elapsed-timer.lastSeen);
@@ -370,8 +370,10 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
    releaseAt:elapsed+duration/1000,screenArea:lockArea,stuck:false
   };
  }
- // An expired lock returns to target pursuit; it is never replaced while active.
- if(lock&&!lock.stuck&&elapsed>=lock.releaseAt){
+ // Keep the committed vector while any obstacle remains visible. The captured
+ // screen-area timer is a minimum hold, not a frame-by-frame direction reset.
+ // Release to target pursuit only after the view is clear and that timer elapsed.
+ if(lock&&!lock.stuck&&elapsed>=lock.releaseAt&&visible.length===0){
   ud.screenAreaSteeringLock=null;lock=null;
  }
  let steerX=targetX,steerZ=targetZ,steerDistance=distance;
