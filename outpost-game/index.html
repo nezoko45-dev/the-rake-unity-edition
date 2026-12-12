@@ -360,22 +360,23 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   }
  }
  const targetYaw=Math.atan2(dx,dz),offset=lock?.offset||0;
- let desiredX=Math.sin(targetYaw+offset),desiredZ=Math.cos(targetYaw+offset);
- let nextHeading=turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2);
  const step=Math.min(speed*frameDt,distance,1.1),footY=rakeFootHeight(actor.group);
- let nx=p.x+nextHeading.x*step,nz=p.z+nextHeading.z*step,ny=firetowerGroundHeight(nx,nz);
- if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)&&lock){
-  // If the chosen opposite lane is closed, try the other lane once and hold it.
-  const alternate=targetYaw-offset;
-  nextHeading=turnRakeToward(actor,Math.sin(alternate),Math.cos(alternate),frameDt,2.8+sharpTurn*5.2);
-  nx=p.x+nextHeading.x*step;nz=p.z+nextHeading.z*step;ny=firetowerGroundHeight(nx,nz);
-  if(rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
-   lock.side*=-1;lock.offset*=-1;
-  }
+ const preferredSide=lock?.side||0;
+ const turnCandidates=lock?[offset,preferredSide*.42,preferredSide*.72,preferredSide*1.05,preferredSide*1.32,-preferredSide*.72,0]:[0];
+ let nextHeading=null,nx=p.x,nz=p.z,ny=footY,bestTurnScore=-Infinity;
+ // Evaluate real swept segments before moving. A direction that merely points
+ // toward the target but clips an obstacle is discarded in favor of a clear arc.
+ for(const candidateOffset of turnCandidates){
+  const desiredX=Math.sin(targetYaw+candidateOffset),desiredZ=Math.cos(targetYaw+candidateOffset);
+  const candidateHeading=turnRakeToward(actor,desiredX,desiredZ,frameDt,2.8+sharpTurn*5.2);
+  const cx=p.x+candidateHeading.x*step,cz=p.z+candidateHeading.z*step,cy=firetowerGroundHeight(cx,cz);
+  if(!rakeSegmentClear3D(p.x,footY,p.z,cx,cy,cz,agentRadius,obstacles))continue;
+  const progress=(candidateHeading.x*dx+candidateHeading.z*dz)/(distance||1);
+  const sideScore=preferredSide?((candidateHeading.x*Math.cos(heading)-candidateHeading.z*Math.sin(heading))*preferredSide):0;
+  const score=progress*1.4+sideScore*1.1-Math.abs(candidateOffset-offset)*.12;
+  if(score>bestTurnScore){bestTurnScore=score;nextHeading=candidateHeading;nx=cx;nz=cz;ny=cy;}
  }
- if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,obstacles)){
-  ud.rakeNavigationMode='screen-lane-blocked';return false;
- }
+ if(!nextHeading){ud.rakeNavigationMode='screen-lane-blocked';return false;}
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
  actor.heading=nextHeading.heading??Math.atan2(nextHeading.x,nextHeading.z);actor.group.rotation.y=actor.heading;
  actor.steerX=nextHeading.x;actor.steerZ=nextHeading.z;
