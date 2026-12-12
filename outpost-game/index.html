@@ -307,11 +307,12 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const targetX=dx/distance,targetZ=dz/distance;
  // Scan visible environment objects; player and NPC targets are excluded by the scanner.
  const sections=scanNineDepthSections(actor.group,1.35,yaw);
- // If movement stalls for 2 ms, sweep a full 360 degrees and back out
- // through the clearest collision-free direction, away from the target.
+ // Only run stuck recovery after a sustained stall. A 2 ms threshold
+ // re-ran the full 360-degree escape sweep almost every frame, making the
+ // Rake repeatedly replace its steering direction and jitter.
  const stuckSample=ud.cameraStuckSample||(ud.cameraStuckSample={x:p.x,z:p.z,at:elapsed});
  let stuckEscape=null;
- if(elapsed-stuckSample.at>=.002){
+ if(elapsed-stuckSample.at>=.35){
   const progress=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
   if(progress<.025&&distance>.9){
    let bestEscape=-Infinity;
