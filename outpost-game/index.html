@@ -635,12 +635,14 @@ const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
-function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed,radius=.65){
- // Each survivor independently steers toward reachable obstacle candidates in full X/Y/Z.
- // Their root sits at foot height, so no Rake GLB origin correction is used.
+const SURVIVOR_MOVE_SPEED=4.1;
+function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65){
+ // Survivors use the exact same per-NPC perspective-camera, adaptive-FOV,
+ // orbit steering, direction lock, collision validation and stuck recovery as the Rake.
+ // Keep their travel speed constant in both roaming and fleeing states.
  const ud=actor.group.userData||(actor.group.userData={});
  ud.survivorCandidateSteering3D=true;
- const moved=scoreRakeDirection(actor,goal,dt,speed,radius,false);
+ const moved=scoreRakeDirection(actor,goal,dt,SURVIVOR_MOVE_SPEED,radius,false);
  ud.survivorBeamPositionY=actor.group.position.y;
  if(ud.rakeNavigationMode)ud.rakeNavigationMode='survivor-3d-'+ud.rakeNavigationMode;
  return moved;
@@ -732,7 +734,7 @@ function updateRake(dt){
  else {rake.userData.patrolGoal=null;playRake('idle')}
  if(aiLabel)aiLabel.textContent='RAKE AI · ROAMING';
 }
-function updateSurvivors(dt){for(const a of allies){if(!a.alive){if(elapsed>=a.respawnAt){a.pos.set(a.spawnX,firetowerGroundHeight(a.spawnX,a.spawnZ),a.spawnZ);a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.phase=rand()*6.28;notice('Survivor '+(a.id+1)+' has respawned.')}continue}a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithObstacleAvoidance(a,away,dt,4.1,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65)}else moveSurvivorWithObstacleAvoidance(a,a.goal,dt,2.2,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
+function updateSurvivors(dt){for(const a of allies){if(!a.alive){if(elapsed>=a.respawnAt){a.pos.set(a.spawnX,firetowerGroundHeight(a.spawnX,a.spawnZ),a.spawnZ);a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.phase=rand()*6.28;notice('Survivor '+(a.id+1)+' has respawned.')}continue}a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithObstacleAvoidance(a,away,dt,SURVIVOR_MOVE_SPEED,.65)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithObstacleAvoidance(a,a.goal,dt,SURVIVOR_MOVE_SPEED,.65)}else moveSurvivorWithObstacleAvoidance(a,a.goal,dt,SURVIVOR_MOVE_SPEED,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
 function updatePlayer(dt){
  if(!controls.isLocked)return;
  const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));
