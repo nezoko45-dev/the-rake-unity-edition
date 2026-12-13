@@ -225,136 +225,129 @@ function rakeChoose360ObjectEscape(actor,goal,agentRadius){
  candidates.sort((a,b)=>b.score-a.score);
  return candidates[0]||null;
 }
-function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRadius,showGizmos=true){
- const frameDt=Math.max(0,Math.min(dt,.05));
- if(!frameDt||!goal||!rakeNavMesh.walkable)return false;
- const p=actor.pos,ud=actor.group.userData||(actor.group.userData={});
+function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=false){
+ const frameDt=Math.min(Math.max(dt,0),.05);
+ if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
+ let heading=Number.isFinite(actor.heading)?actor.heading:group.rotation.y;
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.12)return false;
+
+ // Recovery is deliberately dormant until the Rake has actually stopped moving.
  const stuck=ud.rakeStuckSample||(ud.rakeStuckSample={x:p.x,z:p.z,time:0});
- const movedSinceSample=Math.hypot(p.x-stuck.x,p.z-stuck.z);
- if(movedSinceSample>.08){stuck.x=p.x;stuck.z=p.z;stuck.time=0;}
+ if(Math.hypot(p.x-stuck.x,p.z-stuck.z)>.06){stuck.x=p.x;stuck.z=p.z;stuck.time=0;}
  else stuck.time+=frameDt;
  stuck.x=p.x;stuck.z=p.z;
- // A chosen object-perimeter escape is held until reached or blocked.
  if(ud.rakeStuckEscapeGoal){
-  const escape=ud.rakeStuckEscapeGoal,escapeDistance=Math.hypot(escape.x-p.x,escape.z-p.z);
-  if(escapeDistance<.55)ud.rakeStuckEscapeGoal=null;
+  const escape=ud.rakeStuckEscapeGoal,remain=Math.hypot(escape.x-p.x,escape.z-p.z);
+  if(remain<.65)ud.rakeStuckEscapeGoal=null;
   else{
-   const yaw=Math.atan2(escape.x-p.x,escape.z-p.z),turn=THREE.MathUtils.clamp(Math.atan2(Math.sin(yaw-(Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y)),Math.cos(yaw-(Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y))),-5*frameDt,5*frameDt);
-   const next=(Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y)+turn,step=Math.min(speed*frameDt,escapeDistance,1.1),mx=Math.sin(next),mz=Math.cos(next),nx=p.x+mx*step,nz=p.z+mz*step,ny=firetowerGroundHeight(nx,nz);
-   if(rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles)){
-    p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;actor.heading=next;actor.group.rotation.y=next;stuck.x=p.x;stuck.z=p.z;stuck.time=0;ud.rakeNavigationMode='stuck-360-object-escape';return true;
+   const yaw=Math.atan2(escape.x-p.x,escape.z-p.z);
+   const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
+   const next=heading+THREE.MathUtils.clamp(delta,-7*frameDt,7*frameDt);
+   const step=Math.min(speed*frameDt,remain,.55),nx=p.x+Math.sin(next)*step,nz=p.z+Math.cos(next)*step,ny=firetowerGroundHeight(nx,nz);
+   if(rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles)){
+    p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=next;group.rotation.y=next;
+    ud.rakeNavigationMode='screen-recovery';stuck.x=p.x;stuck.z=p.z;stuck.time=0;return true;
    }
-   ud.rakeStuckEscapeGoal=null;stuck.time=.5;
+   ud.rakeStuckEscapeGoal=null;stuck.time=.75;
   }
  }
- if(stuck.time>=.5){
+ if(stuck.time>=.75){
   const escape=rakeChoose360ObjectEscape(actor,goal,agentRadius);
-  if(escape){ud.rakeStuckEscapeGoal={x:escape.x,z:escape.z};stuck.time=0;ud.rakeNavigationMode='stuck-360-object-escape';}
+  if(escape){ud.rakeStuckEscapeGoal={x:escape.x,z:escape.z};stuck.time=0;ud.rakeNavigationMode='screen-recovery';}
  }
  const activeGoal=ud.rakeStuckEscapeGoal||goal;
- const dx=activeGoal.x-p.x,dz=activeGoal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12)return false;
- const targetYaw=Math.atan2(dx,dz);
- let camera=ud.screenSteeringCamera;
- if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.1,60);ud.screenSteeringCamera=camera;}
- camera.aspect=1.5;camera.fov=60;camera.near=.1;camera.far=60;
- const heading=Number.isFinite(actor.heading)?actor.heading:actor.group.rotation.y;
- camera.position.set(p.x,actor.group.position.y+1.35,p.z);
- camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');
+ const goalYaw=Math.atan2(activeGoal.x-p.x,activeGoal.z-p.z);
+ const goalDelta=Math.atan2(Math.sin(goalYaw-heading),Math.cos(goalYaw-heading));
+ // The screen camera looks along the Rake's forward (+Z) heading.
+ const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new THREE.PerspectiveCamera(70,1.5,.1,55));
+ camera.aspect=1.5;camera.fov=70;camera.near=.1;camera.far=55;
+ camera.position.set(p.x,group.position.y+1.25,p.z);
+ camera.rotation.set(-.08,heading+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const horizontalHalf=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
- const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
- // The camera faces opposite the actor's +Z heading convention, so screen-right is the negative yaw delta.
- const targetScreen=-Math.tan(targetDelta)/Math.tan(horizontalHalf);
- // Project obstacle silhouettes into the Rake's perspective camera.
- // Sample steering directions across the full 360 degrees; never merge obstacles into gaps.
- const probeDistance=Math.min(4.2,Math.max(2.5,distance));
- const screenBlocks=[];
- const verticalScale=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
+ const tanH=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect;
+ const tanV=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
+ const project=(x,y,z)=>{
+  const q=camera.worldToLocal(new THREE.Vector3(x,y,z)),depth=-q.z;
+  if(depth<=.12)return null;
+  return {x:q.x/(depth*tanH),y:q.y/(depth*tanV),depth};
+ };
+ // If the goal is behind the forward-facing view, turn toward it before advancing.
+ if(Math.abs(goalDelta)>THREE.MathUtils.degToRad(82)){
+  const next=heading+THREE.MathUtils.clamp(goalDelta,-7*frameDt,7*frameDt);
+  actor.heading=next;group.rotation.y=next;ud.rakeNavigationMode='screen-turning';ud.rakeScreenLane=null;
+  return false;
+ }
+ const target=project(activeGoal.x,firetowerGroundHeight(activeGoal.x,activeGoal.z)+1.0,activeGoal.z);
+ const targetX=target?THREE.MathUtils.clamp(target.x,-1.5,1.5):0;
+ const targetY=target?THREE.MathUtils.clamp(target.y,-1.2,.8):-.25;
+ const probeDistance=Math.min(3.8,Math.max(2.4,distance));
+ const blocks=[];
+ // Project the full obstacle silhouette (not just its ground footprint) into screen space.
  for(const o of obstacles){
-  const halfX=Number.isFinite(o.halfX)?o.halfX:(o.r||o.radius||.35);
-  const halfZ=Number.isFinite(o.halfZ)?o.halfZ:(o.r||o.radius||.35);
-  const y=actor.group.position.y+Math.max(.35,o.height||.8)*.5;
-  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,nearest=Infinity;
-  for(const x of [o.x-halfX,o.x+halfX])for(const z of [o.z-halfZ,o.z+halfZ]){
-   const q=camera.worldToLocal(new THREE.Vector3(x,y,z)),depth=-q.z;
-   if(depth<=.15)continue;
-   const sx=q.x/(depth*Math.tan(horizontalHalf)),sy=q.y/(depth*verticalScale);
-   left=Math.min(left,sx);right=Math.max(right,sx);bottom=Math.min(bottom,sy);top=Math.max(top,sy);nearest=Math.min(nearest,depth);
+  const hx=Number.isFinite(o.halfX)?o.halfX:(o.r||o.radius||.35);
+  const hz=Number.isFinite(o.halfZ)?o.halfZ:(o.r||o.radius||.35);
+  const base=firetowerGroundHeight(o.x,o.z),height=Math.max(1.1,o.height||2.4);
+  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,nearest=Infinity,visible=0;
+  for(const x of [o.x-hx,o.x+hx])for(const z of [o.z-hz,o.z+hz])for(const y of [base,base+height]){
+   const q=project(x,y,z);if(!q)continue;
+   visible++;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);nearest=Math.min(nearest,q.depth);
   }
-  if(Number.isFinite(left)&&nearest<probeDistance+2&&right>-.15&&left<1.15&&top>-.9&&bottom<.9)
-   screenBlocks.push({left:left-.035,right:right+.035,bottom:bottom-.05,top:top+.05});
+  if(visible&&nearest<probeDistance+2&&right> -1.25&&left<1.25&&top> -1.25&&bottom<1.25){
+   const pad=.025+agentRadius/Math.max(nearest,.5)*.10;
+   blocks.push({left:left-pad,right:right+pad,bottom:bottom-pad,top:top+pad,depth:nearest});
+  }
  }
- let chosenYaw=targetYaw,bestScore=Infinity,chosenScreen=THREE.MathUtils.clamp(targetScreen,-.95,.95);
  const candidates=[];
- for(let deg=0;deg<360;deg+=10)candidates.push(heading+THREE.MathUtils.degToRad(deg));
- candidates.push(targetYaw);
- for(const yaw of candidates){
-  const dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
-  const probeX=p.x+dirX*probeDistance,probeZ=p.z+dirZ*probeDistance,probeY=firetowerGroundHeight(probeX,probeZ);
-  if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,probeX,probeY,probeZ,agentRadius,obstacles))continue;
-  const localEnd=camera.worldToLocal(new THREE.Vector3(probeX,actor.group.position.y+1.35,probeZ));
-  if(localEnd.z>=-.15)continue;
-  const endX=localEnd.x/(-localEnd.z*Math.tan(horizontalHalf));
-  const endY=localEnd.y/(-localEnd.z*verticalScale);
-  let projectedHit=false,clearance=1;
-  for(const block of screenBlocks){
-   for(let sample=1;sample<=7;sample++){
-    const t=sample/7,sx=endX*t,sy=endY*t;
-    if(sx>=block.left&&sx<=block.right&&sy>=block.bottom&&sy<=block.top){projectedHit=true;break}
+ // Sample directions across the visible forward hemisphere. Each endpoint is evaluated
+ // in the camera image; the target's screen position, not a world-space path score, leads.
+ for(let deg=-82;deg<=82;deg+=4){
+  const yaw=heading+THREE.MathUtils.degToRad(deg);
+  const ex=p.x+Math.sin(yaw)*probeDistance,ez=p.z+Math.cos(yaw)*probeDistance;
+  const endpoint=project(ex,group.position.y+1.0,ez);
+  if(!endpoint)continue;
+  let hits=0,overlap=0,clearance=1.5;
+  for(const b of blocks){
+   let crossed=false;
+   for(let k=1;k<=16;k++){
+    const t=k/16,sx=endpoint.x*t,sy=endpoint.y*t;
+    if(sx>=b.left&&sx<=b.right&&sy>=b.bottom&&sy<=b.top){crossed=true;break;}
    }
-   if(projectedHit)break;
-   const centerX=(block.left+block.right)*.5,centerY=(block.bottom+block.top)*.5;
-   clearance=Math.min(clearance,Math.hypot(endX-centerX,endY-centerY));
+   if(crossed){hits++;overlap+=Math.max(.05,Math.min(endpoint.x,b.right)-Math.max(0,b.left))*Math.max(.05,Math.min(endpoint.y,b.top)-Math.max(0,b.bottom));}
+   else clearance=Math.min(clearance,Math.hypot(endpoint.x-(b.left+b.right)*.5,endpoint.y-(b.bottom+b.top)*.5));
   }
-  if(projectedHit)continue;
-  const yawError=Math.abs(Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw)));
-  const targetError=Math.abs(endX-THREE.MathUtils.clamp(targetScreen,-1,1));
-  const score=targetError*.8+yawError*.12-Math.min(clearance,.5)*.025;
-  if(score<bestScore){bestScore=score;chosenYaw=yaw;chosenScreen=endX;}
+  // Only the immediate movement segment is collision-tested. Long-range navigation
+  // remains a screen-space decision, so physical checks cannot replace the chosen lane.
+  const step=Math.min(speed*frameDt,distance,.42);
+  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step,ny=firetowerGroundHeight(nx,nz);
+  if(step<=0||!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles))continue;
+  const screenError=Math.hypot((endpoint.x-targetX)*.9,(endpoint.y-targetY)*.45);
+  const turnPenalty=Math.abs(deg)*.0012;
+  const score=hits*8+overlap*2+screenError+turnPenalty-clearance*.018;
+  candidates.push({yaw,score,screen:endpoint.x,hits,step});
  }
- let hasScreenPath=bestScore<Infinity;
- // If projected silhouettes conservatively cover every screen candidate, keep the
- // hunter moving: choose the safest physically clear direction that makes progress.
- if(!hasScreenPath){
-  let fallbackScore=Infinity;
-  for(let deg=0;deg<360;deg+=15){
-   const yaw=heading+THREE.MathUtils.degToRad(deg),vx=Math.sin(yaw),vz=Math.cos(yaw);
-   const nx=p.x+vx*Math.min(1.35,probeDistance),nz=p.z+vz*Math.min(1.35,probeDistance),ny=firetowerGroundHeight(nx,nz);
-   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles))continue;
-   const progress=(nx-p.x)*dx/distance+(nz-p.z)*dz/distance;
-   const alignment=(vx*dx+vz*dz)/distance;
-   const score=-progress-alignment*.35;
-   if(score<fallbackScore){fallbackScore=score;chosenYaw=yaw;chosenScreen=null;}
-  }
-  hasScreenPath=fallbackScore<Infinity;
+ if(!candidates.length){
+  ud.rakeNavigationMode='screen-blocked';ud.rakeScreenLane=null;return false;
  }
- ud.screenFovActive=false;
- ud.screenHorizontalFov=30;
- ud.rakeLockedDirection=null;
- ud.rakeArcSide=0;
- ud.rakeScreenLane=hasScreenPath?chosenScreen:null;
-const moveYaw=hasScreenPath?chosenYaw:targetYaw;
- ud.screenFovActive=false;
- ud.screenHorizontalFov=30;
- ud.rakeLockedDirection=null;
- ud.rakeArcSide=0;
- ud.rakeScreenLane=hasScreenPath?chosenScreen:null;
- const turnRate=hasScreenPath?4.5:4.5;
- const delta=Math.atan2(Math.sin(moveYaw-heading),Math.cos(moveYaw-heading));
- const nextHeading=heading+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
- const step=Math.min(speed*frameDt,distance,1.1),moveX=Math.sin(nextHeading),moveZ=Math.cos(nextHeading);
- const nx=p.x+moveX*step,nz=p.z+moveZ*step,ny=firetowerGroundHeight(nx,nz);
- if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles)){
-  actor.heading=nextHeading;actor.group.rotation.y=nextHeading;
-  ud.rakeNavigationMode='locked-direction-blocked';return false;
+ candidates.sort((a,b)=>a.score-b.score);
+ const chosen=candidates[0];
+ const delta=Math.atan2(Math.sin(chosen.yaw-heading),Math.cos(chosen.yaw-heading));
+ const nextHeading=heading+THREE.MathUtils.clamp(delta,-7*frameDt,7*frameDt);
+ const step=Math.min(speed*frameDt,distance,.42);
+ const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step,ny=firetowerGroundHeight(nx,nz);
+ // Turning is smooth; if the interpolated step is blocked, turn in place and
+ // reconsider the screen lanes next frame instead of silently steering elsewhere.
+ actor.heading=nextHeading;group.rotation.y=nextHeading;
+ if(!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles)){
+  ud.rakeNavigationMode='screen-turning';ud.rakeScreenLane=chosen.screen;return false;
  }
- p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
- actor.heading=nextHeading;actor.group.rotation.y=nextHeading;
- actor.steerX=moveX;actor.steerZ=moveZ;
- ud.rakeNavigationMode='screen-space-candidate';
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
+ actor.steerX=Math.sin(nextHeading);actor.steerZ=Math.cos(nextHeading);
+ ud.rakeScreenLane=chosen.screen;ud.rakeNavigationMode=chosen.hits?'screen-space-detour':'screen-space-chase';
  return true;
 }
+
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 
 // Modular firetower: visible structural beams, collidable supports, a real stair run,
@@ -522,36 +515,7 @@ function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
 }
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55){
- // Fresh, lightweight movement: steer toward the live target and only test
- // nearby headings when the next physical step is blocked. No camera,
- // candidate graph, path search, direction lock, or recovery state.
- if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.01)return false;
- const heading=Number.isFinite(actor.heading)?actor.heading:group.rotation.y;
- const desired=Math.atan2(dx,dz),step=Math.min(speed*Math.min(dt,.05),distance,.42);
- if(step<=0)return false;
- const offsets=[0,.35,-.35,.7,-.7,1.1,-1.1,1.57,-1.57,2.15,-2.15,Math.PI];
- let chosen=null,best=-Infinity;
- for(const offset of offsets){
-  const yaw=desired+offset,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step,ny=firetowerGroundHeight(nx,nz);
-  if(!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,radius,obstacles))continue;
-  const progress=((nx-p.x)*dx+(nz-p.z)*dz)/distance;
-  const turn=Math.abs(Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading)));
-  const score=progress-turn*.035;
-  if(score>best){best=score;chosen=yaw}
- }
- if(chosen===null){ud.rakeNavigationMode='simple-blocked';return false}
- const delta=Math.atan2(Math.sin(chosen-heading),Math.cos(chosen-heading));
- const next=heading+THREE.MathUtils.clamp(delta,-7*Math.min(dt,.05),7*Math.min(dt,.05));
- const nx=p.x+Math.sin(next)*step,nz=p.z+Math.cos(next)*step,ny=firetowerGroundHeight(nx,nz);
- actor.heading=next;group.rotation.y=next;
- if(!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,radius,obstacles)){
-  ud.rakeNavigationMode='simple-turning';return false;
- }
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- ud.rakeNavigationMode='simple-chase';return true;
+ return scoreRakeDirection(actor,goal,dt,speed,radius,false);
 }
 function updateRake(dt){
  if(!rake)return;
@@ -617,6 +581,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · SIMPLE COLLISION STEERING · '+(navMode==='simple-chase'?'MOVING':navMode==='simple-turning'?'TURNING':navMode==='simple-blocked'?'BLOCKED':navMode==='simple-attacking'?'ATTACKING':'IDLE')}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · PERSPECTIVE SCREEN-SPACE · '+(navMode==='screen-space-chase'?'CHASING':navMode==='screen-space-detour'?'SCREEN DETOUR':navMode==='screen-turning'?'TURNING':navMode==='screen-blocked'?'BLOCKED':navMode==='simple-attacking'?'ATTACKING':navMode==='screen-recovery'?'RECOVERING':'IDLE')}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
