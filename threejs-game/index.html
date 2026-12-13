@@ -212,56 +212,44 @@ function rakeGetNavigationChain(actor,goal){
 }
 
 function rakePerspectiveScreenSteering(actor,goal,step){
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,targetYaw=Math.atan2(dx,dz);
- const heading=Number.isFinite(actor.group?.rotation?.y)?actor.group.rotation.y:targetYaw;
- const camera=actor.screenSteeringCamera||(actor.screenSteeringCamera=new THREE.PerspectiveCamera(100,1.5,.12,42));
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),targetYaw=Math.atan2(dx,dz);
+ const ud=actor.userData||(actor.userData={}),heading=Number.isFinite(actor.group?.rotation?.y)?actor.group.rotation.y:targetYaw;
+ const camera=actor.navigationPerspectiveCamera||(actor.navigationPerspectiveCamera=new THREE.PerspectiveCamera(100,1.5,.12,42));
  camera.aspect=1.5;camera.fov=100;camera.near=.12;camera.far=42;
- camera.position.set(p.x,(p.y||0)+1.25,p.z);camera.rotation.set(-.18,heading+Math.PI,0,'YXZ');
+ camera.position.set(p.x,(p.y||0)+1.25,p.z);camera.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const tanHalf=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5)),horizontalHalf=Math.atan(tanHalf*camera.aspect);
- const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
- const targetScreen=THREE.MathUtils.clamp(Math.tan(THREE.MathUtils.clamp(targetDelta,-1.48,1.48))/Math.tan(horizontalHalf),-1,1);
- const projected=[];
+ const point=new THREE.Vector3();let count=0;
  for(const o of obstacles){
-  const distance=Math.hypot(o.x-p.x,o.z-p.z);if(distance>28)continue;
-  const radius=Math.max(.2,o.r||.5);let left=Infinity,right=-Infinity,near=Infinity;
-  for(const x of [o.x-radius,o.x+radius])for(const y of [0,9])for(const z of [o.z-radius,o.z+radius]){
-   const v=camera.worldToLocal(new THREE.Vector3(x,y,z)),depth=-v.z;if(depth<=.12)continue;
-   const sx=v.x/(depth*tanHalf*camera.aspect);left=Math.min(left,sx);right=Math.max(right,sx);near=Math.min(near,depth);
+  if(Math.hypot(o.x-p.x,o.z-p.z)>28)continue;
+  const y=Number.isFinite(o.height)?o.height*.5:Math.max(.5,o.r||.7);
+  point.set(o.x,y,o.z).project(camera);
+  if(point.z>=-1&&point.z<=1&&Math.abs(point.x)<=1&&Math.abs(point.y)<=1)count++;
+ }
+ ud.perspectiveObjectCount=count;ud.screenSteeringObstacleCount=count;
+ let timer=Math.max(0,(ud.mainSteeringTimer||0)-step/(actor.speed||7)),last=ud.mainSteeringLastCount||0;
+ if(count===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedYaw=null;timer=0;last=0;}
+ else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;timer=count;last=count;}
+ else if(count>last){timer+=count-last;last=count;}
+ ud.mainSteeringLastCount=last;ud.mainSteeringTimer=timer;ud.mainSteeringTimeBudget=count;
+ const probe=Math.max(step,Math.min(2.8,Math.max(1.2,step*3)));
+ const clear=yaw=>{const d={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+d.x*probe,z:p.z+d.z*probe};return rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58);};
+ if(count>0&&timer>0&&Number.isFinite(ud.mainSteeringLockedYaw)&&clear(ud.mainSteeringLockedYaw)){
+  actor.screenSteeringStatus='locked-ray-detour';return {x:Math.sin(ud.mainSteeringLockedYaw),z:Math.cos(ud.mainSteeringLockedYaw)};
+ }
+ if(Number.isFinite(ud.mainSteeringLockedYaw)&&!clear(ud.mainSteeringLockedYaw)){ud.mainSteeringLockedYaw=null;actor.screenSteeringStatus='ray-blocked-reselect';}
+ let chosen=clear(targetYaw)?targetYaw:null;
+ if(chosen===null){
+  let bestScore=-Infinity;
+  for(const degrees of [12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
+   const yaw=targetYaw+THREE.MathUtils.degToRad(degrees);if(!clear(yaw))continue;
+   const score=Math.cos(Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw)))*3-Math.abs(degrees)*.002;
+   if(score>bestScore){bestScore=score;chosen=yaw;}
   }
-  if(Number.isFinite(left)&&right>=-1.1&&left<=1.1&&near<28)projected.push({min:Math.max(-1.1,left),max:Math.min(1.1,right),depth:near});
  }
- const ranked=[],ud=actor.userData||(actor.userData={});
- let timer=Math.max(0,(ud.mainSteeringTimer||0)-Math.max(0,step)/(actor.speed||7));
- if(projected.length===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedYaw=null;ud.mainSteeringLastCount=0;timer=0;}
- else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;ud.mainSteeringLastCount=projected.length;timer=projected.length;}
- else if(projected.length>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedYaw)){timer+=(projected.length-(ud.mainSteeringLastCount||0));ud.mainSteeringLastCount=projected.length;}
- ud.mainSteeringTimer=timer;
- if(ud.mainSteeringEncounter&&timer>0&&Number.isFinite(ud.mainSteeringLockedYaw)){
-  const yaw=ud.mainSteeringLockedYaw,dir={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+dir.x*step,z:p.z+dir.z*step};
-  if(rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58)){actor.screenSteeringStatus='locked-detour';return dir;}
-  actor.screenSteeringStatus='locked-detour-blocked';return null;
- }
- const directMode=ud.mainSteeringEncounter&&timer<=0;
- if(directMode){ud.mainSteeringLockedYaw=null;actor.screenSteeringStatus='direct-chase';}
- const candidateCount=directMode?1:33;
- for(let i=0;i<candidateCount;i++){
-  const screenX=directMode?targetScreen:-.96+i*(1.92/32),yaw=directMode?targetYaw:heading+Math.atan(screenX*Math.tan(horizontalHalf));
-  const dir={x:Math.sin(yaw),z:Math.cos(yaw)},probe=Math.max(step,Math.min(2.8,Math.max(1.2,step*3)));
-  const end={x:p.x+dir.x*probe,z:p.z+dir.z*probe};
-  if(!rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58))continue;
-  let obstacleCost=0,clearance=1.1;
-  for(const o of projected){
-   const edge=screenX<o.min?o.min-screenX:screenX>o.max?screenX-o.max:0;clearance=Math.min(clearance,edge);
-   const margin=.045+Math.min(.2,.8/Math.max(1,o.depth));
-   if(edge<margin)obstacleCost+=(1-edge/margin)*(o.depth<5?2.6:o.depth<12?1.7:1);
-  }
-  const angularError=Math.abs(Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw)));
-  const persistence=Number.isFinite(actor.screenSteerYaw)?Math.abs(Math.atan2(Math.sin(yaw-actor.screenSteerYaw),Math.cos(yaw-actor.screenSteerYaw)))*.12:0;
-  ranked.push({yaw,dir,score:angularError*2.4+obstacleCost-clearance*.035+persistence});
- }
- if(!ranked.length)for(let i=0;i<24;i++){const yaw=heading+i*Math.PI/12,dir={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+dir.x*step,z:p.z+dir.z*step};if(rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58))ranked.push({yaw,dir,score:Math.abs(Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw)))*2.4})}
- ranked.sort((a,b)=>a.score-b.score);const best=ranked[0];if(!best)return null;if(ud.mainSteeringEncounter&&timer>0&&!Number.isFinite(ud.mainSteeringLockedYaw)){ud.mainSteeringLockedYaw=best.yaw;actor.screenSteeringStatus='locked-detour';}actor.screenSteerYaw=best.yaw;return best.dir;
+ if(chosen===null){actor.screenSteeringStatus='ray-navigation-blocked';return null;}
+ if(count>0&&timer>0){ud.mainSteeringLockedYaw=chosen;actor.screenSteeringStatus='locked-ray-detour';}
+ else actor.screenSteeringStatus='direct-ray-chase';
+ actor.screenSteerYaw=chosen;return {x:Math.sin(chosen),z:Math.cos(chosen)};
 }
 
 function movePath(actor,speed,dt){
