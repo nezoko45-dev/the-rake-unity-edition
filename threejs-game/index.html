@@ -234,8 +234,8 @@ function rakePerspectiveScreenSteering(actor,goal,step){
  const ranked=[],ud=actor.userData||(actor.userData={});
  let timer=Math.max(0,(ud.mainSteeringTimer||0)-Math.max(0,step)/(actor.speed||7));
  if(projected.length===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedYaw=null;ud.mainSteeringLastCount=0;timer=0;}
- else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;ud.mainSteeringLastCount=projected.length;timer=projected.length*.24;}
- else if(projected.length>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedYaw)){timer+=(projected.length-(ud.mainSteeringLastCount||0))*.24;ud.mainSteeringLastCount=projected.length;}
+ else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;ud.mainSteeringLastCount=projected.length;timer=projected.length;}
+ else if(projected.length>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedYaw)){timer+=(projected.length-(ud.mainSteeringLastCount||0));ud.mainSteeringLastCount=projected.length;}
  ud.mainSteeringTimer=timer;
  if(ud.mainSteeringEncounter&&timer>0&&Number.isFinite(ud.mainSteeringLockedYaw)){
   const yaw=ud.mainSteeringLockedYaw,dir={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+dir.x*step,z:p.z+dir.z*step};
