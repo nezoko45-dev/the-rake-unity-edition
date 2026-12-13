@@ -298,7 +298,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const candidates=[];
  // Sample directions across the visible forward hemisphere. Each endpoint is evaluated
  // in the camera image; the target's screen position, not a world-space path score, leads.
- for(let deg=-82;deg<=82;deg+=4){
+ for(let deg=-64;deg<=64;deg+=3){
   const yaw=heading+THREE.MathUtils.degToRad(deg);
   const ex=p.x+Math.sin(yaw)*probeDistance,ez=p.z+Math.cos(yaw)*probeDistance;
   const endpoint=project(ex,group.position.y+1.0,ez);
@@ -325,7 +325,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step,ny=firetowerGroundHeight(nx,nz);
   if(step<=0||!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles))continue;
   const screenError=Math.hypot((endpoint.x-targetX)*.9,(endpoint.y-targetY)*.45);
-  const turnPenalty=Math.abs(deg)*.0012;
+  const turnPenalty=Math.abs(deg)*.025;
   const score=hits*3+overlap*1.5+Math.min(screenRisk,2.5)*.65+screenError*6+turnPenalty-clearance*.012;
   candidates.push({yaw,score,screen:endpoint.x,hits,step});
  }
