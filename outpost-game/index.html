@@ -313,9 +313,12 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
    chosen={x:nx,z:nz,heading:nextHeading};
   }else{
-   actor.heading=nextHeading;group.rotation.y=nextHeading;
-   actor.steerX=Math.sin(nextHeading);actor.steerZ=Math.cos(nextHeading);
-   ud.rakeNavigationMode='ray-navigation-turning';return false;
+   // The held direction became blocked. Drop only that heading and let the
+   // full navigation-ray fan choose a fresh route this frame; never wait
+   // motionless for the old heading to become clear again.
+   ud.rakeLockedSteeringHeading=null;
+   ud.rakeNavigationMode='ray-navigation-reselect';
+   navigationActive=true;
   }
  }
  if(!navigationActive){
