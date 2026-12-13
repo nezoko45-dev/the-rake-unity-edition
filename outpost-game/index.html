@@ -292,12 +292,12 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  // Screen-visible objects alone control detour timing; target line-of-sight
  // never releases the route lock. Direct pursuit resumes only at timer zero.
  let steeringTimeRemaining=Math.max(0,(ud.rakeSteeringTimeRemaining||0)-frameDt);
- const steeringTimeBudget=projectedObstacleCount*.24;
+ const steeringTimeBudget=projectedObstacleCount;
  const previousProjectedCount=ud.rakeSteeringLastProjectedCount||0;
  if(ud.rakeLockedSteeringHeading==null&&projectedObstacleCount>0){
   steeringTimeRemaining=Math.max(steeringTimeRemaining,steeringTimeBudget);
  }else if(projectedObstacleCount>previousProjectedCount&&ud.rakeLockedSteeringHeading!=null){
-  steeringTimeRemaining+=(projectedObstacleCount-previousProjectedCount)*.24;
+  steeringTimeRemaining+=(projectedObstacleCount-previousProjectedCount);
  }
  ud.rakeSteeringLastProjectedCount=projectedObstacleCount;
  if(steeringTimeRemaining<=0){
