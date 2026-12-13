@@ -236,6 +236,21 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const originY=rakeFootHeight(group)+1.05,targetY=firetowerGroundHeight(goal.x,goal.z)+1.05;
  const raycaster=ud.rakeTargetRaycaster||(ud.rakeTargetRaycaster=new THREE.Raycaster());
  const navRaycaster=ud.rakeNavigationRaycaster||(ud.rakeNavigationRaycaster=new THREE.Raycaster());
+ // Screen projection is used ONLY to size the navigation-ray steering arc.
+ // Every obstacle whose center is currently visible adds five degrees.
+ // Objects leaving the camera view immediately stop contributing, so the arc
+ // naturally returns to zero when no obstacle centers are on screen.
+ camera.updateMatrixWorld();
+ const projected=new THREE.Vector3();
+ let projectedObstacleCount=0;
+ for(const o of obstacles){
+  const obstacleY=Number.isFinite(o.height)?o.height*.5:Math.max(.5,o.r||.7);
+  projected.set(o.x,obstacleY,o.z).project(camera);
+  if(projected.z>0&&projected.z<1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1)projectedObstacleCount++;
+ }
+ const steeringArc=projectedObstacleCount*THREE.MathUtils.degToRad(5);
+ ud.rakeProjectedObstacleCount=projectedObstacleCount;
+ ud.rakeSteeringArc=steeringArc;
  const targetOrigin=new THREE.Vector3(p.x,originY,p.z);
  raycaster.set(targetOrigin,new THREE.Vector3(dx,targetY-originY,dz).normalize());
  raycaster.far=distance+.15;
@@ -265,7 +280,17 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   // independent of the target ray and uses world-space obstacle geometry only.
   navigationActive=true;
   const desiredYaw=Math.atan2(dx,dz),probeDistance=Math.max(2.2,Math.min(5.5,distance));
-  const candidateAngles=[0,-.22,.22,-.42,.42,-.68,.68,-.98,.98,-1.3,1.3,-1.62,1.62,-1.95,1.95,Math.PI];
+  // Projection changes only the angular width of the ray sweep. It never
+  // chooses a direction or moves the actor; the navigation ray still validates
+  // every candidate against world obstacles.
+  const candidateAngles=[0];
+  if(steeringArc>0){
+   const arcSteps=Math.max(1,Math.min(72,Math.ceil(steeringArc/(Math.PI/36))));
+   for(let i=1;i<=arcSteps;i++){
+    const angle=steeringArc*i/arcSteps;
+    candidateAngles.push(-angle,angle);
+   }
+  }
   const candidates=[];
   const navOrigin=new THREE.Vector3(p.x,originY,p.z);
   for(let i=0;i<candidateAngles.length;i++){
@@ -539,6 +564,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='simple-attacking'?'ATTACKING':'IDLE')}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=rake?.userData?.rakeSteeringArc||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'°'}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
