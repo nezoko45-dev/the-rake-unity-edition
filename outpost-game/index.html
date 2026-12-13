@@ -207,30 +207,22 @@ function rakeChooseSteeringCandidate(actor,goal,candidates,local,agentRadius){
  return best;
 }
 function rakeChoose360ObjectEscape(actor,goal,agentRadius){
- const sx=actor.pos.x,sz=actor.pos.z,sy=rakeFootHeight(actor.group);
+ const sx=actor.pos.x,sz=actor.pos.z,sy=rakeFootHeight(actor.group),dx=goal.x-sx,dz=goal.z-sz,distance=Math.hypot(dx,dz)||1;
  const local=rakeNearbyObstacles(sx,sz,sx,sz,12),candidates=[];
- const add=(x,z)=>{
-  const y=firetowerGroundHeight(x,z);
-  if(!groundPointWalkable(x,z)||firetowerBeamBlocks(x,z,y,agentRadius,1.9))return;
-  if(Math.hypot(x-sx,z-sz)<.65||Math.hypot(x-sx,z-sz)>9)return;
-  if(!rakeSegmentClear3D(sx,sy,sz,x,y,z,agentRadius,local))return;
-  const clearance=local.reduce((best,o)=>Math.min(best,Math.hypot(x-o.x,z-o.z)-rakeCutoutRadius(o,agentRadius)),Infinity);
-  if(clearance<.08)return;
-  const remaining=Math.hypot(goal.x-x,goal.z-z);
-  const progress=Math.hypot(goal.x-sx,goal.z-sz)-remaining;
-  const score=remaining-progress*.35-Math.min(clearance,3)*.22;
-  candidates.push({x,y,z,score});
- };
- // Escape points are generated around nearby obstacle objects in every
- // direction, not from a fixed forward-only fan.
- for(const o of local){
-  const radius=rakeCutoutRadius(o,agentRadius)+.85;
-  for(let i=0;i<24;i++){
-   const angle=i*Math.PI*2/24;
-   add(o.x+Math.cos(angle)*radius,o.z+Math.sin(angle)*radius);
+ // Recovery directions are sampled around the actor, not around circularized objects.
+ for(let i=0;i<72;i++){
+  const angle=i*Math.PI*2/72,x=Math.sin(angle),z=Math.cos(angle);
+  for(const travel of [1.1,1.8,2.7,3.8,5.2,7]){
+   const nx=sx+x*travel,nz=sz+z*travel,ny=firetowerGroundHeight(nx,nz);
+   if(!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,ny,agentRadius,1.9))continue;
+   if(!rakeSegmentClear3D(sx,sy,sz,nx,ny,nz,agentRadius,local))continue;
+   const progress=distance-Math.hypot(goal.x-nx,goal.z-nz);
+   const alignment=(x*dx+z*dz)/distance;
+   const score=progress*1.8+alignment*.35-travel*.025;
+   candidates.push({x:nx,y:ny,z:nz,score});
   }
  }
- candidates.sort((a,b)=>a.score-b.score);
+ candidates.sort((a,b)=>b.score-a.score);
  return candidates[0]||null;
 }
 function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRadius,showGizmos=true){
@@ -281,9 +273,17 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const depth=-local.z;
   if(depth<=.15||Math.abs(local.x)>depth*Math.tan(horizontalHalf)+Math.max(.1,o.r||o.radius||.35))continue;
   const screenX=local.x/(depth*Math.tan(horizontalHalf));
-  const radius=Math.max(.18,o.r||o.radius||.35);
-  const halfWidth=radius/(depth*Math.tan(horizontalHalf));
-  blocked.push({min:screenX-halfWidth,max:screenX+halfWidth,depth});
+  // Project the object's actual rectangular footprint, not a circular steering radius.
+  const halfX=Number.isFinite(o.halfX)?o.halfX:(o.r||o.radius||.35);
+  const halfZ=Number.isFinite(o.halfZ)?o.halfZ:(o.r||o.radius||.35);
+  let left=Infinity,right=-Infinity;
+  for(const x of [o.x-halfX,o.x+halfX])for(const z of [o.z-halfZ,o.z+halfZ]){
+   const corner=camera.worldToLocal(new THREE.Vector3(x,actor.group.position.y+Math.max(.35,o.height||.8)*.5,z));
+   if(corner.z>=-.15)continue;
+   const projectedX=corner.x/(Math.max(.15,-corner.z)*Math.tan(horizontalHalf));
+   left=Math.min(left,projectedX);right=Math.max(right,projectedX);
+  }
+  if(Number.isFinite(left)&&Number.isFinite(right))blocked.push({min:left,max:right,depth});
  }
  const sorted=blocked.map(b=>({min:THREE.MathUtils.clamp(b.min,-1,1),max:THREE.MathUtils.clamp(b.max,-1,1)})).sort((a,b)=>a.min-b.min);
  const merged=[];
