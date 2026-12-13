@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: distance-based adaptive FOV steering<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · PERSPECTIVE SCREEN-SPACE · IDLE</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: perspective screen-space steering<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -265,45 +265,60 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  const horizontalHalf=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
  const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
  const targetScreen=Math.tan(targetDelta)/Math.tan(horizontalHalf);
- // Project obstacles into screen space. Each object occupies a horizontal
- // interval; candidate steering lanes inside that interval are unavailable.
- const blocked=[];
+ // Project obstacle silhouettes into the Rake's perspective camera.
+ // Sample steering directions across the full 360 degrees; never merge obstacles into gaps.
+ const probeDistance=Math.min(4.2,Math.max(2.5,distance));
+ const screenBlocks=[];
+ const verticalScale=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
  for(const o of obstacles){
-  const local=camera.worldToLocal(new THREE.Vector3(o.x,actor.group.position.y+Math.max(.35,o.height||.8)*.5,o.z));
-  const depth=-local.z;
-  if(depth<=.15||Math.abs(local.x)>depth*Math.tan(horizontalHalf)+Math.max(.1,o.r||o.radius||.35))continue;
-  const screenX=local.x/(depth*Math.tan(horizontalHalf));
-  // Project the object's actual rectangular footprint, not a circular steering radius.
   const halfX=Number.isFinite(o.halfX)?o.halfX:(o.r||o.radius||.35);
   const halfZ=Number.isFinite(o.halfZ)?o.halfZ:(o.r||o.radius||.35);
-  let left=Infinity,right=-Infinity;
+  const y=actor.group.position.y+Math.max(.35,o.height||.8)*.5;
+  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,nearest=Infinity;
   for(const x of [o.x-halfX,o.x+halfX])for(const z of [o.z-halfZ,o.z+halfZ]){
-   const corner=camera.worldToLocal(new THREE.Vector3(x,actor.group.position.y+Math.max(.35,o.height||.8)*.5,z));
-   if(corner.z>=-.15)continue;
-   const projectedX=corner.x/(Math.max(.15,-corner.z)*Math.tan(horizontalHalf));
-   left=Math.min(left,projectedX);right=Math.max(right,projectedX);
+   const q=camera.worldToLocal(new THREE.Vector3(x,y,z)),depth=-q.z;
+   if(depth<=.15)continue;
+   const sx=q.x/(depth*Math.tan(horizontalHalf)),sy=q.y/(depth*verticalScale);
+   left=Math.min(left,sx);right=Math.max(right,sx);bottom=Math.min(bottom,sy);top=Math.max(top,sy);nearest=Math.min(nearest,depth);
   }
-  if(Number.isFinite(left)&&Number.isFinite(right))blocked.push({min:left,max:right,depth});
+  if(Number.isFinite(left)&&nearest<probeDistance+2&&right>-.15&&left<1.15&&top>-.9&&bottom<.9)
+   screenBlocks.push({left:left-.035,right:right+.035,bottom:bottom-.05,top:top+.05});
  }
- const sorted=blocked.map(b=>({min:THREE.MathUtils.clamp(b.min,-1,1),max:THREE.MathUtils.clamp(b.max,-1,1)})).sort((a,b)=>a.min-b.min);
- const merged=[];
- for(const interval of sorted){const last=merged[merged.length-1];if(last&&interval.min<=last.max+.025)last.max=Math.max(last.max,interval.max);else merged.push({...interval});}
- const gaps=[];let cursor=-1;
- for(const interval of merged){if(interval.min-cursor>.06)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}
- if(1-cursor>.06)gaps.push({min:cursor,max:1});
  let chosenYaw=targetYaw,bestScore=Infinity,chosenScreen=THREE.MathUtils.clamp(targetScreen,-.95,.95);
- const probeDistance=Math.min(4.2,Math.max(2.5,distance));
- for(const gap of gaps){
-  const screenX=THREE.MathUtils.clamp(THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035),gap.min+.035,gap.max-.035);
-  const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf)),dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
+ const candidates=[];
+ for(let deg=0;deg<360;deg+=10)candidates.push(heading+THREE.MathUtils.degToRad(deg));
+ candidates.push(targetYaw);
+ for(const yaw of candidates){
+  const dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
   const probeX=p.x+dirX*probeDistance,probeZ=p.z+dirZ*probeDistance,probeY=firetowerGroundHeight(probeX,probeZ);
   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,probeX,probeY,probeZ,agentRadius,obstacles))continue;
-  const gapWidth=gap.max-gap.min,targetPenalty=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95));
-  const score=targetPenalty-gapWidth*.16+Math.abs(screenX)*.025;
-  if(score<bestScore){bestScore=score;chosenYaw=yaw;chosenScreen=screenX;}
+  const localEnd=camera.worldToLocal(new THREE.Vector3(probeX,actor.group.position.y+1.35,probeZ));
+  if(localEnd.z>=-.15)continue;
+  const endX=localEnd.x/(-localEnd.z*Math.tan(horizontalHalf));
+  const endY=localEnd.y/(-localEnd.z*verticalScale);
+  let projectedHit=false,clearance=1;
+  for(const block of screenBlocks){
+   for(let sample=1;sample<=7;sample++){
+    const t=sample/7,sx=endX*t,sy=endY*t;
+    if(sx>=block.left&&sx<=block.right&&sy>=block.bottom&&sy<=block.top){projectedHit=true;break}
+   }
+   if(projectedHit)break;
+   const centerX=(block.left+block.right)*.5,centerY=(block.bottom+block.top)*.5;
+   clearance=Math.min(clearance,Math.hypot(endX-centerX,endY-centerY));
+  }
+  if(projectedHit)continue;
+  const yawError=Math.abs(Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw)));
+  const targetError=Math.abs(endX-THREE.MathUtils.clamp(targetScreen,-1,1));
+  const score=targetError*.8+yawError*.12-Math.min(clearance,.5)*.025;
+  if(score<bestScore){bestScore=score;chosenYaw=yaw;chosenScreen=endX;}
  }
  const hasScreenPath=bestScore<Infinity;
- const moveYaw=hasScreenPath?chosenYaw:targetYaw;
+ ud.screenFovActive=false;
+ ud.screenHorizontalFov=30;
+ ud.rakeLockedDirection=null;
+ ud.rakeArcSide=0;
+ ud.rakeScreenLane=hasScreenPath?chosenScreen:null;
+const moveYaw=hasScreenPath?chosenYaw:targetYaw;
  ud.screenFovActive=false;
  ud.screenHorizontalFov=30;
  ud.rakeLockedDirection=null;
@@ -321,7 +336,7 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
  actor.heading=nextHeading;actor.group.rotation.y=nextHeading;
  actor.steerX=moveX;actor.steerZ=moveZ;
- ud.rakeNavigationMode=hasScreenPath?'screen-space-open-lane':'direct-target-hunt';
+ ud.rakeNavigationMode='screen-space-candidate';
  return true;
 }
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
@@ -565,6 +580,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive'}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · PERSPECTIVE SCREEN-SPACE · '+(navMode==='screen-space-candidate'?'ACTIVE':navMode==='screen-space-blocked'?'BLOCKED':'IDLE')}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
