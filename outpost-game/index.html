@@ -289,11 +289,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   !rakeSegmentClear3D(p.x,footY,p.z,directX,firetowerGroundHeight(directX,directZ),directZ,agentRadius,obstacles);
  ud.rakeTargetRayBlocked=targetBlocked;ud.rakeTargetRayHitCount=recordBlockers+targetHits.length;
 
- // Count visible objects into a steering-time budget. Once an alternate
- // route is selected, keep its heading locked until this countdown expires.
+ // Screen-visible objects alone control detour timing; target line-of-sight
+ // never releases the route lock. Direct pursuit resumes only at timer zero.
  let steeringTimeRemaining=Math.max(0,(ud.rakeSteeringTimeRemaining||0)-frameDt);
  const steeringTimeBudget=Math.min(3.5,projectedObstacleCount*.24);
- if(ud.rakeLockedSteeringHeading==null&&targetBlocked&&projectedObstacleCount>0){
+ if(ud.rakeLockedSteeringHeading==null&&projectedObstacleCount>0){
   steeringTimeRemaining=Math.max(steeringTimeRemaining,steeringTimeBudget);
  }
  if(steeringTimeRemaining<=0){
@@ -314,7 +314,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
    ud.rakeNavigationMode='ray-navigation-turning';return false;
   }
  }
- if(!targetBlocked){
+ if(!navigationActive){
   const nextHeading=interpolateSteeringHeading(desiredYaw);
   const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
   if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
