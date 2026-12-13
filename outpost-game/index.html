@@ -294,7 +294,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   obstaclePoints.push({x:screen.x,y:screen.y,depth:screen.depth});
  }
  // Candidate projection horizon is separate from obstacle visibility.
- const probeDistance=Math.min(10,Math.max(5,distance));
+ const probeDistance=Math.min(8,Math.max(2.5,distance*.75));
  const candidates=[];
  // Sample directions across the visible forward hemisphere. Each endpoint is evaluated
  // in the camera image; the target's screen position, not a world-space path score, leads.
@@ -326,7 +326,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   if(step<=0||!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles))continue;
   const screenError=Math.hypot((endpoint.x-targetX)*.9,(endpoint.y-targetY)*.45);
   const turnPenalty=Math.abs(deg)*.0012;
-  const score=hits*8+overlap*2+screenRisk*5+screenError+turnPenalty-clearance*.018;
+  const score=hits*3+overlap*1.5+Math.min(screenRisk,2.5)*.65+screenError*6+turnPenalty-clearance*.012;
   candidates.push({yaw,score,screen:endpoint.x,hits,step});
  }
  if(!candidates.length){
