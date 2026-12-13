@@ -264,7 +264,8 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const horizontalHalf=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
  const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
- const targetScreen=Math.tan(targetDelta)/Math.tan(horizontalHalf);
+ // The camera faces opposite the actor's +Z heading convention, so screen-right is the negative yaw delta.
+ const targetScreen=-Math.tan(targetDelta)/Math.tan(horizontalHalf);
  // Project obstacle silhouettes into the Rake's perspective camera.
  // Sample steering directions across the full 360 degrees; never merge obstacles into gaps.
  const probeDistance=Math.min(4.2,Math.max(2.5,distance));
@@ -487,8 +488,7 @@ function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
 }
 function moveRakeDirect(actor,goal,dt,speed){
- // The hunter now uses the same per-actor adaptive perspective camera and
- // FOV-scaled steering arcs as survivors; segment collision remains authoritative.
+ // Use the Rake's perspective-camera screen-space candidate steering.
  return scoreRakeDirection(actor,goal,dt,speed,.92,false);
 }
 function updateRake(dt){
