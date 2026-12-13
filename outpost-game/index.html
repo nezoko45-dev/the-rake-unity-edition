@@ -289,7 +289,18 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   !rakeSegmentClear3D(p.x,footY,p.z,directX,firetowerGroundHeight(directX,directZ),directZ,agentRadius,obstacles);
  ud.rakeTargetRayBlocked=targetBlocked;ud.rakeTargetRayHitCount=recordBlockers+targetHits.length;
 
- let chosen=null,navigationActive=targetBlocked;
+ // A larger visible obstacle field gives Rake a longer window to finish its
+ // detour. Refresh only while the target route is blocked; clear immediately
+ // when the projected obstacle field disappears.
+ let steeringTimeRemaining=Math.max(0,(ud.rakeSteeringTimeRemaining||0)-frameDt);
+ if(targetBlocked&&projectedObstacleCount>0){
+  steeringTimeRemaining=Math.max(steeringTimeRemaining,Math.min(3.5,projectedObstacleCount*.24));
+ }
+ if(projectedObstacleCount===0)steeringTimeRemaining=0;
+ ud.rakeSteeringTimeRemaining=steeringTimeRemaining;
+ ud.rakeSteeringTimeBudget=Math.min(3.5,projectedObstacleCount*.24);
+
+ let chosen=null,navigationActive=targetBlocked||(projectedObstacleCount>0&&steeringTimeRemaining>0);
  if(!targetBlocked){
   const nextHeading=interpolateSteeringHeading(desiredYaw);
   const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
