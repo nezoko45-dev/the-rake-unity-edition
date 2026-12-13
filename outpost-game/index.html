@@ -286,12 +286,17 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   // Always test alternate directions when blocked, even with a zero projected
   // arc. Projection widens this baseline sweep; it is not required for evasion.
   const candidateAngles=[0,-.28,.28,-.55,.55,-.85,.85,-1.2,1.2,-1.6,1.6,-2.05,2.05,-2.6,2.6,Math.PI];
-  if(steeringArc>0){
-   const arcSteps=Math.max(1,Math.ceil(steeringArc/(Math.PI/36)));
-   for(let i=1;i<=arcSteps;i++){const angle=steeringArc*i/arcSteps;candidateAngles.push(-angle,angle)}
+  if(steeringArcDegrees>=360){
+   // Once the unbounded arc spans a full circle, test every 5-degree heading
+   // exactly once. The displayed/measured arc keeps growing beyond 360 degrees.
+   for(let i=1;i<72;i++){const angle=i*Math.PI/36;candidateAngles.push(-angle,angle)}
+  }else if(steeringArcDegrees>0){
+   const arcSteps=Math.ceil(steeringArcDegrees/5);
+   for(let i=1;i<=arcSteps;i++){const angle=THREE.MathUtils.degToRad(i*5);candidateAngles.push(-angle,angle)}
   }
-  // Normalize headings so an unlimited arc does not retest the same direction after full rotations.
-   const uniqueAngles=[...new Set(candidateAngles.map(v=>Math.round(Math.atan2(Math.sin(v),Math.cos(v))*10000)/10000))];
+  // Deduplicate equivalent headings without limiting the measured arc.
+  const uniqueAngles=[...new Set(candidateAngles.map(v=>Math.round(Math.atan2(Math.sin(v),Math.cos(v))*10000)/10000))];
+  ud.rakeSteeringArcCandidateCount=uniqueAngles.length;
   const probeDistance=Math.max(2.5,Math.min(7,distance)),navOrigin=new THREE.Vector3(p.x,originY,p.z),candidates=[];
   for(const offset of uniqueAngles){
    const yaw=desiredYaw+offset,vx=Math.sin(yaw),vz=Math.cos(yaw);
@@ -564,6 +569,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=rake?.userData?.rakeSteeringArcDegrees||0,projectedCount=rake?.userData?.rakeProjectedObstacleCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'° · OBJECTS '+projectedCount}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=rake?.userData?.rakeSteeringArcDegrees||0,projectedCount=rake?.userData?.rakeProjectedObstacleCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'° ('+projectedCount+' OBJECTS × 5°) · RAY DIRECTIONS '+(rake?.userData?.rakeSteeringArcCandidateCount||0)}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
