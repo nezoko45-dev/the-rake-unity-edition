@@ -278,11 +278,17 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const target=project(activeGoal.x,firetowerGroundHeight(activeGoal.x,activeGoal.z)+1.0,activeGoal.z);
  const targetScreenX=target?THREE.MathUtils.clamp(target.x,-1.5,1.5):0;
  let screenAvoidX=0,screenAvoidWeight=0,visibleObstacleCount=0;
- // Every visible obstacle contributes immediately, including distant ones.
+ // Only obstacles physically in front of the Rake may enter the screen projection.
+ // This explicit world-space front-half-plane check prevents objects behind the
+ // camera/actor from leaking into steering due to projection edge cases.
+ const forwardX=Math.sin(heading),forwardZ=Math.cos(heading);
  for(const o of obstacles){
+  const relX=o.x-p.x,relZ=o.z-p.z;
+  const forwardDepth=relX*forwardX+relZ*forwardZ;
+  if(forwardDepth<=.25)continue;
   const y=firetowerGroundHeight(o.x,o.z)+Math.max(.7,(o.height||2.4)*.45);
   const screen=project(o.x,y,o.z);
-  if(!screen||screen.depth>camera.far||screen.y<-.9||screen.y>1.25||screen.x< -1.35||screen.x>1.35)continue;
+  if(!screen||screen.depth<=.12||screen.depth>camera.far||screen.y<-.9||screen.y>1.25||screen.x< -1.35||screen.x>1.35)continue;
   visibleObstacleCount++;
   const influence=.48,lateral=Math.abs(screen.x);
   if(lateral>=influence)continue;
