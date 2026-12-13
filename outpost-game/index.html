@@ -238,12 +238,17 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
 
  // Camera projection controls only the extra width of the ray-search arc.
  // It never supplies a movement direction or overrides world-space clearance.
- camera.updateMatrixWorld();
- const projected=new THREE.Vector3();let projectedObstacleCount=0;
+ camera.updateMatrixWorld(true);
+ const projectionView=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+ const cameraFrustum=new THREE.Frustum().setFromProjectionMatrix(projectionView);
+ const projectedSphere=new THREE.Sphere();let projectedObstacleCount=0;
  for(const o of obstacles){
   const obstacleY=Number.isFinite(o.height)?o.height*.5:Math.max(.5,o.r||.7);
-  projected.set(o.x,obstacleY,o.z).project(camera);
-  if(projected.z>0&&projected.z<1&&Math.abs(projected.x)<=1&&Math.abs(projected.y)<=1)projectedObstacleCount++;
+  const horizontalRadius=Math.max(o.r||.7,o.halfX||0,o.halfZ||0);
+  const verticalRadius=Number.isFinite(o.height)?o.height*.5:horizontalRadius;
+  projectedSphere.center.set(o.x,obstacleY,o.z);
+  projectedSphere.radius=Math.hypot(horizontalRadius,verticalRadius);
+  if(cameraFrustum.intersectsSphere(projectedSphere))projectedObstacleCount++;
  }
  const steeringArc=Math.min(Math.PI,projectedObstacleCount*THREE.MathUtils.degToRad(5));
  ud.rakeProjectedObstacleCount=projectedObstacleCount;ud.rakeSteeringArc=steeringArc;
@@ -554,6 +559,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=rake?.userData?.rakeSteeringArc||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'°'}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=THREE.MathUtils.radToDeg(rake?.userData?.rakeSteeringArc||0),projectedCount=rake?.userData?.rakeProjectedObstacleCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'° · OBJECTS '+projectedCount}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
