@@ -251,7 +251,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   if(cameraFrustum.intersectsSphere(projectedSphere))projectedObstacleCount++;
  }
  // Keep the HUD value in degrees and convert only for ray-candidate math.
- const steeringArcDegrees=Math.min(180,projectedObstacleCount*5);
+ const steeringArcDegrees=projectedObstacleCount*5;
  const steeringArc=THREE.MathUtils.degToRad(steeringArcDegrees);
  ud.rakeProjectedObstacleCount=projectedObstacleCount;
  ud.rakeSteeringArcDegrees=steeringArcDegrees;
@@ -287,10 +287,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   // arc. Projection widens this baseline sweep; it is not required for evasion.
   const candidateAngles=[0,-.28,.28,-.55,.55,-.85,.85,-1.2,1.2,-1.6,1.6,-2.05,2.05,-2.6,2.6,Math.PI];
   if(steeringArc>0){
-   const arcSteps=Math.max(1,Math.min(72,Math.ceil(steeringArc/(Math.PI/36))));
+   const arcSteps=Math.max(1,Math.ceil(steeringArc/(Math.PI/36)));
    for(let i=1;i<=arcSteps;i++){const angle=steeringArc*i/arcSteps;candidateAngles.push(-angle,angle)}
   }
-  const uniqueAngles=[...new Set(candidateAngles.map(v=>Math.round(v*10000)/10000))];
+  // Normalize headings so an unlimited arc does not retest the same direction after full rotations.
+   const uniqueAngles=[...new Set(candidateAngles.map(v=>Math.round(Math.atan2(Math.sin(v),Math.cos(v))*10000)/10000))];
   const probeDistance=Math.max(2.5,Math.min(7,distance)),navOrigin=new THREE.Vector3(p.x,originY,p.z),candidates=[];
   for(const offset of uniqueAngles){
    const yaw=desiredYaw+offset,vx=Math.sin(yaw),vz=Math.cos(yaw);
