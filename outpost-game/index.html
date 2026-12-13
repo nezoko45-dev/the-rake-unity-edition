@@ -232,6 +232,18 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12)return false;
  const heading=Number.isFinite(actor.heading)?actor.heading:group.rotation.y;
+ // Smoothly blend the current steering vector toward each newly selected route.
+ // The turn-rate limit remains authoritative, so interpolation cannot cause snapping.
+ const interpolateSteeringHeading=(targetYaw)=>{
+  const currentX=Math.sin(heading),currentZ=Math.cos(heading);
+  const targetX=Math.sin(targetYaw),targetZ=Math.cos(targetYaw);
+  const alpha=1-Math.exp(-10*frameDt);
+  let vx=currentX+(targetX-currentX)*alpha,vz=currentZ+(targetZ-currentZ)*alpha;
+  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
+  const blendedYaw=Math.atan2(vx,vz);
+  const turn=Math.atan2(Math.sin(blendedYaw-heading),Math.cos(blendedYaw-heading));
+  return heading+THREE.MathUtils.clamp(turn,-7*frameDt,7*frameDt);
+ };
  const dirX=dx/distance,dirZ=dz/distance,footY=rakeFootHeight(group),originY=footY+1.05;
  const raycaster=ud.rakeTargetRaycaster||(ud.rakeTargetRaycaster=new THREE.Raycaster());
  const navRaycaster=ud.rakeNavigationRaycaster||(ud.rakeNavigationRaycaster=new THREE.Raycaster());
@@ -282,8 +294,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
 
  let chosen=null,navigationActive=targetBlocked;
  if(!targetBlocked){
-  const turn=Math.atan2(Math.sin(desiredYaw-heading),Math.cos(desiredYaw-heading));
-  const nextHeading=heading+THREE.MathUtils.clamp(turn,-7*frameDt,7*frameDt);
+  const nextHeading=interpolateSteeringHeading(desiredYaw);
   const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
   if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
   else navigationActive=true;
@@ -314,7 +325,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
    // walkable bounds and firetower beams, not just rendered mesh hits.
    const worldClear=rakeSegmentClear3D(p.x,footY,p.z,endX,endY,endZ,agentRadius,obstacles);
    if(!worldClear||meshClearance<probeDistance-.08)continue;
-   const nextHeading=heading+THREE.MathUtils.clamp(Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading)),-7*frameDt,7*frameDt);
+   const nextHeading=interpolateSteeringHeading(yaw);
    const remaining=Math.hypot(goal.x-(p.x+Math.sin(nextHeading)*step),goal.z-(p.z+Math.cos(nextHeading)*step));
    const progress=distance-remaining,alignment=vx*dirX+vz*dirZ;
    const turn=Math.abs(Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading)));
@@ -324,14 +335,14 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   candidates.sort((a,b)=>b.score-a.score);ud.rakeNavigationRayCandidateCount=candidates.length;
   const best=candidates[0];
   if(best){
-   const turn=Math.atan2(Math.sin(best.yaw-heading),Math.cos(best.yaw-heading));
-   const nextHeading=heading+THREE.MathUtils.clamp(turn,-7*frameDt,7*frameDt);
+   const nextHeading=interpolateSteeringHeading(best.yaw);
    const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
    if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
    else{
     // Rotate toward the selected safe route, but never translate through a
     // blocked segment. Movement resumes once the actual forward ray clears.
     actor.heading=nextHeading;group.rotation.y=nextHeading;
+    actor.steerX=Math.sin(nextHeading);actor.steerZ=Math.cos(nextHeading);
     ud.rakeNavigationMode='ray-navigation-turning';return false;
    }
   }
