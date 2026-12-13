@@ -313,7 +313,22 @@ function scoreRakeDirection(actor,goal,dt,speed,agentRadius=rakeNavMesh.agentRad
   const score=targetError*.8+yawError*.12-Math.min(clearance,.5)*.025;
   if(score<bestScore){bestScore=score;chosenYaw=yaw;chosenScreen=endX;}
  }
- const hasScreenPath=bestScore<Infinity;
+ let hasScreenPath=bestScore<Infinity;
+ // If projected silhouettes conservatively cover every screen candidate, keep the
+ // hunter moving: choose the safest physically clear direction that makes progress.
+ if(!hasScreenPath){
+  let fallbackScore=Infinity;
+  for(let deg=0;deg<360;deg+=15){
+   const yaw=heading+THREE.MathUtils.degToRad(deg),vx=Math.sin(yaw),vz=Math.cos(yaw);
+   const nx=p.x+vx*Math.min(1.35,probeDistance),nz=p.z+vz*Math.min(1.35,probeDistance),ny=firetowerGroundHeight(nx,nz);
+   if(!rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,nx,ny,nz,agentRadius,obstacles))continue;
+   const progress=(nx-p.x)*dx/distance+(nz-p.z)*dz/distance;
+   const alignment=(vx*dx+vz*dz)/distance;
+   const score=-progress-alignment*.35;
+   if(score<fallbackScore){fallbackScore=score;chosenYaw=yaw;chosenScreen=null;}
+  }
+  hasScreenPath=fallbackScore<Infinity;
+ }
  ud.screenFovActive=false;
  ud.screenHorizontalFov=30;
  ud.rakeLockedDirection=null;
@@ -549,7 +564,16 @@ function updateRake(dt){
   }else{
    const chasingMoved=scoreRakeDirection(actor,target.pos,dt,7,.55);
    if(chasingMoved)playRake(d<45?'run':'walk');
-   else playRake('idle');
+   else {
+    // Last-resort pursuit step: never let a conservative screen projection
+    // turn an otherwise clear chase into a permanent idle state.
+    const yaw=Math.atan2(target.pos.x-rake.position.x,target.pos.z-rake.position.z);
+    const turn=THREE.MathUtils.clamp(Math.atan2(Math.sin(yaw-actor.heading),Math.cos(yaw-actor.heading)),-5*dt,5*dt);
+    const next=actor.heading+turn,step=Math.min(7*dt,d,0.45),nx=rake.position.x+Math.sin(next)*step,nz=rake.position.z+Math.cos(next)*step,ny=firetowerGroundHeight(nx,nz);
+    if(step>0&&rakeSegmentClear3D(rake.position.x,rakeFootHeight(rake),rake.position.z,nx,ny,nz,.55,obstacles)){
+     rake.position.x=nx;rake.position.z=nz;actor.pos=rake.position;actor.heading=next;rake.rotation.y=next;rake.userData.rakeNavigationMode='direct-pursuit-fallback';playRake(d<45?'run':'walk');
+    }else playRake('idle');
+   }
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }
   const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
