@@ -283,21 +283,15 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const targetX=target?THREE.MathUtils.clamp(target.x,-1.5,1.5):0;
  const targetY=target?THREE.MathUtils.clamp(target.y,-1.2,.8):-.25;
  const probeDistance=Math.min(3.8,Math.max(2.4,distance));
- const blocks=[];
- // Project the full obstacle silhouette (not just its ground footprint) into screen space.
+ const obstaclePoints=[];
+ // Each obstacle contributes only its projected world position. No bounds,
+ // corners, rectangles, silhouettes, or merged screen-space shapes are built.
  for(const o of obstacles){
-  const hx=Number.isFinite(o.halfX)?o.halfX:(o.r||o.radius||.35);
-  const hz=Number.isFinite(o.halfZ)?o.halfZ:(o.r||o.radius||.35);
-  const base=firetowerGroundHeight(o.x,o.z),height=Math.max(1.1,o.height||2.4);
-  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,nearest=Infinity,visible=0;
-  for(const x of [o.x-hx,o.x+hx])for(const z of [o.z-hz,o.z+hz])for(const y of [base,base+height]){
-   const q=project(x,y,z);if(!q)continue;
-   visible++;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);nearest=Math.min(nearest,q.depth);
-  }
-  if(visible&&nearest<probeDistance+2&&right> -1.25&&left<1.25&&top> -1.25&&bottom<1.25){
-   const pad=.025+agentRadius/Math.max(nearest,.5)*.10;
-   blocks.push({left:left-pad,right:right+pad,bottom:bottom-pad,top:top+pad,depth:nearest});
-  }
+  const y=firetowerGroundHeight(o.x,o.z)+Math.max(.7,(o.height||2.4)*.45);
+  const screen=project(o.x,y,o.z);
+  if(!screen||screen.depth>probeDistance+2)continue;
+  if(screen.x< -1.5||screen.x>1.5||screen.y< -1.5||screen.y>1.5)continue;
+  obstaclePoints.push({x:screen.x,y:screen.y,depth:screen.depth});
  }
  const candidates=[];
  // Sample directions across the visible forward hemisphere. Each endpoint is evaluated
@@ -308,14 +302,18 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   const endpoint=project(ex,group.position.y+1.0,ez);
   if(!endpoint)continue;
   let hits=0,overlap=0,clearance=1.5;
-  for(const b of blocks){
-   let crossed=false;
+  for(const obstacle of obstaclePoints){
+   // Compare the projected lane against the obstacle's single screen point.
+   // The influence radius is perspective-scaled, not an object silhouette.
+   const radius=Math.min(.42,(agentRadius/Math.max(obstacle.depth,.5))*.72);
+   let nearest=Infinity;
    for(let k=1;k<=16;k++){
     const t=k/16,sx=endpoint.x*t,sy=endpoint.y*t;
-    if(sx>=b.left&&sx<=b.right&&sy>=b.bottom&&sy<=b.top){crossed=true;break;}
+    nearest=Math.min(nearest,Math.hypot(sx-obstacle.x,sy-obstacle.y));
    }
-   if(crossed){hits++;overlap+=Math.max(.05,Math.min(endpoint.x,b.right)-Math.max(0,b.left))*Math.max(.05,Math.min(endpoint.y,b.top)-Math.max(0,b.bottom));}
-   else clearance=Math.min(clearance,Math.hypot(endpoint.x-(b.left+b.right)*.5,endpoint.y-(b.bottom+b.top)*.5));
+   const gap=nearest-radius;
+   if(gap<0){hits++;overlap+=-gap;}
+   clearance=Math.min(clearance,Math.max(0,gap));
   }
   // Only the immediate movement segment is collision-tested. Long-range navigation
   // remains a screen-space decision, so physical checks cannot replace the chosen lane.
