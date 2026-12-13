@@ -590,8 +590,8 @@ function updateRake(dt){
   actor.heading=attackActor.heading;
   if(rakeAttack<=0){
    playRake('attack',true);
-   damage(target,target===player?100:65);
-   rakeAttack=.85;
+   damage(target,target===player?28:24);
+   rakeAttack=2.2;
   }else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
   if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
  }else{
