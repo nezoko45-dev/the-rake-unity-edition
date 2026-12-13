@@ -303,7 +303,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  steerX/=steerLength;steerZ/=steerLength;
  const rawDesiredYaw=Math.atan2(steerX,steerZ);
  const goalYaw=Math.atan2(goalX,goalZ);
- const arcDegrees=Math.min(60,visibleObstacleCount*5),arcWidth=THREE.MathUtils.degToRad(arcDegrees);
+ const arcDegrees=visibleObstacleCount*5,arcWidth=THREE.MathUtils.degToRad(arcDegrees);
  const rawDelta=Math.atan2(Math.sin(rawDesiredYaw-goalYaw),Math.cos(rawDesiredYaw-goalYaw));
  const desiredYaw=goalYaw+THREE.MathUtils.clamp(rawDelta,-arcWidth,arcWidth);
  ud.screenSteeringObstacleCount=visibleObstacleCount;ud.screenSteeringArcDegrees=arcDegrees;
