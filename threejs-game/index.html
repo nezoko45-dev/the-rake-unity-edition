@@ -232,8 +232,13 @@ function rakePerspectiveScreenSteering(actor,goal,step){
   if(Number.isFinite(left)&&right>=-1.1&&left<=1.1&&near<28)projected.push({min:Math.max(-1.1,left),max:Math.min(1.1,right),depth:near});
  }
  const ranked=[];
- for(let i=0;i<=32;i++){
-  const screenX=-.96+i*(1.92/32),yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf));
+ const arcObstacleCount=projected.length;
+ const arcDegrees=Math.min(60,arcObstacleCount*5),arcWidth=THREE.MathUtils.degToRad(arcDegrees);
+ const arcSamples=arcObstacleCount?Math.ceil(arcDegrees/5)*2+1:1;
+ actor.screenSteeringObstacleCount=arcObstacleCount;actor.screenSteeringArcDegrees=arcDegrees;
+ for(let i=0;i<arcSamples;i++){
+  const t=arcSamples===1?0:(i/(arcSamples-1))*2-1,yaw=targetYaw+t*arcWidth;
+  const screenX=THREE.MathUtils.clamp(Math.tan(yaw-heading)/Math.tan(horizontalHalf),-1,1);
   const dir={x:Math.sin(yaw),z:Math.cos(yaw)},probe=Math.max(step,Math.min(2.8,Math.max(1.2,step*3)));
   const end={x:p.x+dir.x*probe,z:p.z+dir.z*probe};
   if(!rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58))continue;
