@@ -254,26 +254,23 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const projectionView=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
  const cameraFrustum=new THREE.Frustum().setFromProjectionMatrix(projectionView);
  const projectedSphere=new THREE.Sphere();let projectedObstacleCount=0,behindRakeObstacleCount=0;
- const rakeForwardX=Math.sin(heading),rakeForwardZ=Math.cos(heading);
+ const rakeForwardX=Math.sin(heading),rakeForwardZ=Math.cos(heading),projectedObstacles=[];
  for(const o of obstacles){
   const obstacleY=Number.isFinite(o.height)?o.height*.5:Math.max(.5,o.r||.7);
   const horizontalRadius=Math.max(o.r||.7,o.halfX||0,o.halfZ||0);
-  // Exclude objects wholly behind the Rake's current facing direction.
-  // Objects overlapping the front/back boundary remain eligible.
-  const fromRakeX=o.x-p.x,fromRakeZ=o.z-p.z;
-  const forwardDistance=fromRakeX*rakeForwardX+fromRakeZ*rakeForwardZ;
+  const fromRakeX=o.x-p.x,fromRakeZ=o.z-p.z,forwardDistance=fromRakeX*rakeForwardX+fromRakeZ*rakeForwardZ;
   if(forwardDistance < -horizontalRadius){behindRakeObstacleCount++;continue}
   const verticalRadius=Number.isFinite(o.height)?o.height*.5:horizontalRadius;
-  projectedSphere.center.set(o.x,obstacleY,o.z);
-  projectedSphere.radius=Math.hypot(horizontalRadius,verticalRadius);
-  if(cameraFrustum.intersectsSphere(projectedSphere))projectedObstacleCount++;
+  projectedSphere.center.set(o.x,obstacleY,o.z);projectedSphere.radius=Math.hypot(horizontalRadius,verticalRadius);
+  if(cameraFrustum.intersectsSphere(projectedSphere)){projectedObstacleCount++;projectedObstacles.push({x:o.x,z:o.z,r:horizontalRadius,record:o})}
  }
- // Keep the HUD value in degrees and convert only for ray-candidate math.
- const steeringArcDegrees=projectedObstacleCount*5;
- const steeringArc=THREE.MathUtils.degToRad(steeringArcDegrees);
- ud.rakeProjectedObstacleCount=projectedObstacleCount;
- ud.rakeSteeringArcDegrees=steeringArcDegrees;
- ud.rakeSteeringArc=steeringArc;
+ const corridorDistance=o=>{const along=THREE.MathUtils.clamp((o.x-p.x)*dirX+(o.z-p.z)*dirZ,0,distance);return Math.hypot(o.x-(p.x+dirX*along),o.z-(p.z+dirZ*along))};
+ const orderedProjected=projectedObstacles.slice().sort((a,b)=>corridorDistance(a)-corridorDistance(b)),cluster=[];
+ if(orderedProjected.length){const seed=orderedProjected[0],pending=[seed],used=new Set([seed.record]);while(pending.length){const current=pending.pop();cluster.push(current);for(const candidate of orderedProjected){if(used.has(candidate.record))continue;if(Math.hypot(candidate.x-current.x,candidate.z-current.z)<=current.r+candidate.r+2.2){used.add(candidate.record);pending.push(candidate)}}}}
+ let clusterCenterX=p.x+dirX*Math.min(3,distance),clusterCenterZ=p.z+dirZ*Math.min(3,distance),clusterOrbitRadius=1.15;
+ if(cluster.length){let weightTotal=0;clusterCenterX=0;clusterCenterZ=0;for(const o of cluster){const weight=1/Math.max(1,corridorDistance(o)+.5);clusterCenterX+=o.x*weight;clusterCenterZ+=o.z*weight;weightTotal+=weight}clusterCenterX/=weightTotal;clusterCenterZ/=weightTotal;let outerRadius=0;for(const o of cluster)outerRadius=Math.max(outerRadius,Math.hypot(o.x-clusterCenterX,o.z-clusterCenterZ)+o.r);clusterOrbitRadius=Math.max(1.15,outerRadius+agentRadius+.75+Math.max(0,cluster.length-1)*.32)}
+ ud.rakeProjectedObstacleCount=projectedObstacleCount;ud.rakeSteeringClusterCount=cluster.length;
+ ud.rakeSteeringClusterX=clusterCenterX;ud.rakeSteeringClusterZ=clusterCenterZ;ud.rakeSteeringCircleRadius=clusterOrbitRadius;
 
  const desiredYaw=Math.atan2(dx,dz),targetOrigin=new THREE.Vector3(p.x,originY,p.z);
  raycaster.set(targetOrigin,new THREE.Vector3(dx,firetowerGroundHeight(goal.x,goal.z)+1.05-originY,dz).normalize());
