@@ -336,13 +336,15 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
    navRaycaster.set(navOrigin,new THREE.Vector3(vx,0,vz));navRaycaster.far=probeDistance;
    const hits=obstacleMeshes.length?navRaycaster.intersectObjects(obstacleMeshes,true):[];
    const meshClearance=hits.length?hits[0].distance:probeDistance;
-   const endX=p.x+vx*probeDistance,endZ=p.z+vz*probeDistance,endY=firetowerGroundHeight(endX,endZ);
-   if(meshClearance<probeDistance-.08||!rakeSegmentClear3D(p.x,footY,p.z,endX,endY,endZ,agentRadius,obstacles))continue;
+   // Long-range rays rank clearance; only the immediate movement step must
+   // pass full collision validation. Requiring the entire probe corridor to
+   // be empty made survivors freeze in dense forest layouts.
+   if(meshClearance<Math.min(step+.12,agentRadius*.7))continue;
    const nextHeading=interpolateSteeringHeading(yaw),nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
    if(!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))continue;
    const progress=distance-Math.hypot(goal.x-nx,goal.z-nz),alignment=vx*dirX+vz*dirZ;
    const turn=Math.abs(Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading)));
-   candidates.push({yaw,score:progress*2.4+alignment*.8-turn*.18+Math.min(meshClearance,probeDistance)*.08});
+   candidates.push({yaw,score:progress*2.4+alignment*.8-turn*.18+Math.min(meshClearance,probeDistance)*.12});
   }
   candidates.sort((a,b)=>b.score-a.score);ud.rakeNavigationRayCandidateCount=candidates.length;
   const best=candidates[0];
