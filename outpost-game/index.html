@@ -289,25 +289,38 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   !rakeSegmentClear3D(p.x,footY,p.z,directX,firetowerGroundHeight(directX,directZ),directZ,agentRadius,obstacles);
  ud.rakeTargetRayBlocked=targetBlocked;ud.rakeTargetRayHitCount=recordBlockers+targetHits.length;
 
- // A larger visible obstacle field gives Rake a longer window to finish its
- // detour. Refresh only while the target route is blocked; clear immediately
- // when the projected obstacle field disappears.
+ // Count visible objects into a steering-time budget. Once an alternate
+ // route is selected, keep its heading locked until this countdown expires.
  let steeringTimeRemaining=Math.max(0,(ud.rakeSteeringTimeRemaining||0)-frameDt);
- if(targetBlocked&&projectedObstacleCount>0){
-  steeringTimeRemaining=Math.max(steeringTimeRemaining,Math.min(3.5,projectedObstacleCount*.24));
+ const steeringTimeBudget=Math.min(3.5,projectedObstacleCount*.24);
+ if(ud.rakeLockedSteeringHeading==null&&targetBlocked&&projectedObstacleCount>0){
+  steeringTimeRemaining=Math.max(steeringTimeRemaining,steeringTimeBudget);
  }
- if(projectedObstacleCount===0)steeringTimeRemaining=0;
+ if(steeringTimeRemaining<=0){
+  steeringTimeRemaining=0;ud.rakeLockedSteeringHeading=null;
+ }
  ud.rakeSteeringTimeRemaining=steeringTimeRemaining;
- ud.rakeSteeringTimeBudget=Math.min(3.5,projectedObstacleCount*.24);
+ ud.rakeSteeringTimeBudget=steeringTimeBudget;
 
- let chosen=null,navigationActive=targetBlocked||(projectedObstacleCount>0&&steeringTimeRemaining>0);
+ let chosen=null,navigationActive=steeringTimeRemaining>0;
+ if(navigationActive&&Number.isFinite(ud.rakeLockedSteeringHeading)){
+  const lockedYaw=ud.rakeLockedSteeringHeading,nextHeading=interpolateSteeringHeading(lockedYaw);
+  const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
+  if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
+   chosen={x:nx,z:nz,heading:nextHeading};
+  }else{
+   actor.heading=nextHeading;group.rotation.y=nextHeading;
+   actor.steerX=Math.sin(nextHeading);actor.steerZ=Math.cos(nextHeading);
+   ud.rakeNavigationMode='ray-navigation-turning';return false;
+  }
+ }
  if(!targetBlocked){
   const nextHeading=interpolateSteeringHeading(desiredYaw);
   const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
   if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
   else navigationActive=true;
  }
- if(navigationActive){
+ if(navigationActive&&!chosen){
   // Generate safe routes around the outside perimeter of the projected obstacle cluster.
   const probeDistance=Math.max(3,Math.min(8,distance)),orbitRadius=clusterOrbitRadius;
   const circleSamples=36,navOrigin=new THREE.Vector3(p.x,originY,p.z),candidates=[],orbitHeadings=[desiredYaw];
@@ -331,6 +344,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   candidates.sort((a,b)=>b.score-a.score);ud.rakeNavigationRayCandidateCount=candidates.length;
   const best=candidates[0];
   if(best){
+   ud.rakeLockedSteeringHeading=best.yaw;
+   ud.rakeSteeringTimeRemaining=steeringTimeRemaining;
    const nextHeading=interpolateSteeringHeading(best.yaw);
    const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
    if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
