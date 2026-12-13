@@ -250,8 +250,12 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   projectedSphere.radius=Math.hypot(horizontalRadius,verticalRadius);
   if(cameraFrustum.intersectsSphere(projectedSphere))projectedObstacleCount++;
  }
- const steeringArc=Math.min(Math.PI,projectedObstacleCount*THREE.MathUtils.degToRad(5));
- ud.rakeProjectedObstacleCount=projectedObstacleCount;ud.rakeSteeringArc=steeringArc;
+ // Keep the HUD value in degrees and convert only for ray-candidate math.
+ const steeringArcDegrees=Math.min(180,projectedObstacleCount*5);
+ const steeringArc=THREE.MathUtils.degToRad(steeringArcDegrees);
+ ud.rakeProjectedObstacleCount=projectedObstacleCount;
+ ud.rakeSteeringArcDegrees=steeringArcDegrees;
+ ud.rakeSteeringArc=steeringArc;
 
  const desiredYaw=Math.atan2(dx,dz),targetOrigin=new THREE.Vector3(p.x,originY,p.z);
  raycaster.set(targetOrigin,new THREE.Vector3(dx,firetowerGroundHeight(goal.x,goal.z)+1.05-originY,dz).normalize());
@@ -559,6 +563,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=THREE.MathUtils.radToDeg(rake?.userData?.rakeSteeringArc||0),projectedCount=rake?.userData?.rakeProjectedObstacleCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'° · OBJECTS '+projectedCount}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=rake?.userData?.rakeSteeringArcDegrees||0,projectedCount=rake?.userData?.rakeProjectedObstacleCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'° · OBJECTS '+projectedCount}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
