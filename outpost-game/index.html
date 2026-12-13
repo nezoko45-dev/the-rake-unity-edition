@@ -562,35 +562,13 @@ function updateRake(dt){
    else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
    if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }else{
-   // Chase is target-first: take a direct, collision-checked step toward the
-   // selected survivor/player. Only fan out to nearby headings when blocked.
-   const dx=target.pos.x-rake.position.x,dz=target.pos.z-rake.position.z;
-   const desiredYaw=Math.atan2(dx,dz),currentYaw=Number.isFinite(actor.heading)?actor.heading:rake.rotation.y;
-   const offsets=[0, .22,-.22, .45,-.45, .72,-.72,1.05,-1.05,1.4,-1.4,1.85,-1.85,2.35,-2.35,Math.PI];
-   let best=null,bestScore=-Infinity;
-   const step=Math.min(7*dt,d,.42);
-   for(const offset of offsets){
-    const yaw=desiredYaw+offset,nx=rake.position.x+Math.sin(yaw)*step,nz=rake.position.z+Math.cos(yaw)*step,ny=firetowerGroundHeight(nx,nz);
-    if(step<=0||!rakeSegmentClear3D(rake.position.x,rakeFootHeight(rake),rake.position.z,nx,ny,nz,.55,obstacles))continue;
-    const progress=(nx-rake.position.x)*dx/d+(nz-rake.position.z)*dz/d;
-    const turnCost=Math.abs(Math.atan2(Math.sin(yaw-currentYaw),Math.cos(yaw-currentYaw)));
-    const score=progress-turnCost*.025;
-    if(score>bestScore){bestScore=score;best={yaw,nx,nz}}
-   }
-   if(best){
-    const turn=Math.atan2(Math.sin(best.yaw-currentYaw),Math.cos(best.yaw-currentYaw));
-    const next=currentYaw+THREE.MathUtils.clamp(turn,-7*dt,7*dt);
-    // Move along the steered heading only if that actual step is clear.
-    const mx=rake.position.x+Math.sin(next)*step,mz=rake.position.z+Math.cos(next)*step,my=firetowerGroundHeight(mx,mz);
-    if(rakeSegmentClear3D(rake.position.x,rakeFootHeight(rake),rake.position.z,mx,my,mz,.55,obstacles)){
-     rake.position.x=mx;rake.position.z=mz;actor.pos=rake.position;actor.heading=next;rake.rotation.y=next;
-     rake.userData.rakeNavigationMode='direct-target-pursuit';playRake(d<45?'run':'walk');
-    }else{
-     rake.rotation.y=best.yaw;actor.heading=best.yaw;rake.userData.rakeNavigationMode='pursuit-turning';playRake('walk');
-    }
-   }else{
-    rake.userData.rakeNavigationMode='pursuit-blocked';playRake('idle');
-   }
+   // Chase uses the same perspective-camera screen-space steering as patrol
+   // and survivor navigation. The target is projected into the Rake's view;
+   // obstacle silhouettes reject blocked screen directions, and stuck recovery
+   // remains internal to this navigator and only triggers after measured blockage.
+   const moved=scoreRakeDirection(actor,target.pos,dt,7,.55);
+   if(moved)playRake(d<45?'run':'walk');
+   else playRake('walk');
    if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
   }
   const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
@@ -622,6 +600,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · PERSPECTIVE SCREEN-SPACE · '+(navMode==='screen-space-candidate'?'ACTIVE':navMode==='screen-space-blocked'?'BLOCKED':'IDLE')}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · PERSPECTIVE SCREEN-SPACE · '+(navMode==='screen-space-candidate'?'ACTIVE':navMode==='screen-space-blocked'||navMode==='locked-direction-blocked'?'BLOCKED':navMode==='stuck-360-object-escape'?'STUCK RECOVERY':'IDLE')}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
