@@ -258,9 +258,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   if(escape){ud.rakeStuckEscapeGoal={x:escape.x,z:escape.z};stuck.time=0;ud.rakeNavigationMode='screen-recovery';}
  }
  const activeGoal=ud.rakeStuckEscapeGoal||goal;
- const goalYaw=Math.atan2(activeGoal.x-p.x,activeGoal.z-p.z);
- const goalDelta=Math.atan2(Math.sin(goalYaw-heading),Math.cos(goalYaw-heading));
- // The screen camera looks along the Rake's forward (+Z) heading.
+ const goalDx=activeGoal.x-p.x,goalDz=activeGoal.z-p.z;
+ const goalLength=Math.hypot(goalDx,goalDz)||1;
+ const goalX=goalDx/goalLength,goalZ=goalDz/goalLength;
+ // Perspective projection detects obstacles; one continuous vector combines
+ // direct target pursuit with a lateral avoidance force. No arcs or candidates.
  const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new THREE.PerspectiveCamera(70,1.5,.1,55));
  camera.aspect=1.5;camera.fov=70;camera.near=.1;camera.far=55;
  camera.position.set(p.x,group.position.y+1.25,p.z);
@@ -273,80 +275,43 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   if(depth<=.12)return null;
   return {x:q.x/(depth*tanH),y:q.y/(depth*tanV),depth};
  };
- // If the goal is behind the forward-facing view, turn toward it before advancing.
- if(Math.abs(goalDelta)>THREE.MathUtils.degToRad(82)){
-  const next=heading+THREE.MathUtils.clamp(goalDelta,-7*frameDt,7*frameDt);
-  actor.heading=next;group.rotation.y=next;ud.rakeNavigationMode='screen-turning';ud.rakeScreenLane=null;
-  return false;
- }
  const target=project(activeGoal.x,firetowerGroundHeight(activeGoal.x,activeGoal.z)+1.0,activeGoal.z);
- const targetX=target?THREE.MathUtils.clamp(target.x,-1.5,1.5):0;
- const targetY=target?THREE.MathUtils.clamp(target.y,-1.2,.8):-.25;
- const obstaclePoints=[];
- // Every obstacle visible to the perspective camera participates immediately.
- // Steering responds to its current screen position at any visible depth,
- // rather than waiting for it to enter a short world-space proximity radius.
+ const targetScreenX=target?THREE.MathUtils.clamp(target.x,-1.5,1.5):0;
+ let screenAvoidX=0,screenAvoidWeight=0;
+ // Every visible obstacle contributes immediately, including distant ones.
  for(const o of obstacles){
   const y=firetowerGroundHeight(o.x,o.z)+Math.max(.7,(o.height||2.4)*.45);
   const screen=project(o.x,y,o.z);
-  if(!screen||screen.depth>camera.far)continue;
-  if(screen.x< -1.5||screen.x>1.5||screen.y< -1.5||screen.y>1.5)continue;
-  obstaclePoints.push({x:screen.x,y:screen.y,depth:screen.depth});
+  if(!screen||screen.depth>camera.far||screen.y<-.9||screen.y>1.25||screen.x< -1.35||screen.x>1.35)continue;
+  const influence=.48,lateral=Math.abs(screen.x);
+  if(lateral>=influence)continue;
+  let side=Math.sign(screen.x);
+  if(!side)side=Math.sign(targetScreenX)||1;
+  const depthWeight=THREE.MathUtils.clamp(1-screen.depth/camera.far,.12,1);
+  const force=Math.pow((influence-lateral)/influence,2)*depthWeight;
+  screenAvoidX+=side*force;
+  screenAvoidWeight+=force;
  }
- // Candidate projection horizon is separate from obstacle visibility.
- const probeDistance=Math.min(8,Math.max(2.5,distance*.75));
- const candidates=[];
- // Sample directions across the visible forward hemisphere. Each endpoint is evaluated
- // in the camera image; the target's screen position, not a world-space path score, leads.
- for(let deg=-64;deg<=64;deg+=3){
-  const yaw=heading+THREE.MathUtils.degToRad(deg);
-  const ex=p.x+Math.sin(yaw)*probeDistance,ez=p.z+Math.cos(yaw)*probeDistance;
-  const endpoint=project(ex,group.position.y+1.0,ez);
-  if(!endpoint)continue;
-  let hits=0,overlap=0,clearance=1.5,screenRisk=0;
-  for(const obstacle of obstaclePoints){
-   // Compare screen coordinates directly. Use a fixed screen-space influence
-   // zone so distant obstacles affect steering too; never scale this by depth.
-   const radius=.085,influence=.42;
-   let nearest=Infinity;
-   for(let k=1;k<=16;k++){
-    const t=k/16,sx=endpoint.x*t,sy=endpoint.y*t;
-    nearest=Math.min(nearest,Math.hypot(sx-obstacle.x,sy-obstacle.y));
-   }
-   const gap=nearest-radius;
-   if(gap<0){hits++;overlap+=-gap;}
-   const danger=THREE.MathUtils.clamp((influence-nearest)/influence,0,1);
-   screenRisk+=danger*danger;
-   clearance=Math.min(clearance,Math.max(0,gap));
-  }
-  // Only the immediate movement segment is collision-tested. Long-range navigation
-  // remains a screen-space decision, so physical checks cannot replace the chosen lane.
-  const step=Math.min(speed*frameDt,distance,.42);
-  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step,ny=firetowerGroundHeight(nx,nz);
-  if(step<=0||!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles))continue;
-  const screenError=Math.hypot((endpoint.x-targetX)*.9,(endpoint.y-targetY)*.45);
-  const turnPenalty=Math.abs(deg)*.025;
-  const score=hits*3+overlap*1.5+Math.min(screenRisk,2.5)*.65+screenError*6+turnPenalty-clearance*.012;
-  candidates.push({yaw,score,screen:endpoint.x,hits,step});
- }
- if(!candidates.length){
-  ud.rakeNavigationMode='screen-blocked';ud.rakeScreenLane=null;return false;
- }
- candidates.sort((a,b)=>a.score-b.score);
- const chosen=candidates[0];
- const delta=Math.atan2(Math.sin(chosen.yaw-heading),Math.cos(chosen.yaw-heading));
+ const avoidStrength=Math.min(1.35,screenAvoidWeight*.9);
+ // Convert screen-left/right avoidance into the Rake's world-space lateral axis.
+ const rightX=Math.cos(heading),rightZ=-Math.sin(heading);
+ let steerX=goalX+rightX*screenAvoidX*avoidStrength;
+ let steerZ=goalZ+rightZ*screenAvoidX*avoidStrength;
+ let steerLength=Math.hypot(steerX,steerZ);
+ if(steerLength<.0001){steerX=goalX;steerZ=goalZ;steerLength=1;}
+ steerX/=steerLength;steerZ/=steerLength;
+ const desiredYaw=Math.atan2(steerX,steerZ);
+ const delta=Math.atan2(Math.sin(desiredYaw-heading),Math.cos(desiredYaw-heading));
  const nextHeading=heading+THREE.MathUtils.clamp(delta,-7*frameDt,7*frameDt);
- const step=Math.min(speed*frameDt,distance,.42);
+ const step=Math.min(speed*frameDt,distance);
  const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step,ny=firetowerGroundHeight(nx,nz);
- // Turning is smooth; if the interpolated step is blocked, turn in place and
- // reconsider the screen lanes next frame instead of silently steering elsewhere.
  actor.heading=nextHeading;group.rotation.y=nextHeading;
  if(!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles)){
-  ud.rakeNavigationMode='screen-turning';ud.rakeScreenLane=chosen.screen;return false;
+  ud.rakeNavigationMode='screen-vector-blocked';ud.rakeScreenLane=null;return false;
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- actor.steerX=Math.sin(nextHeading);actor.steerZ=Math.cos(nextHeading);
- ud.rakeScreenLane=chosen.screen;ud.rakeNavigationMode=chosen.hits?'screen-space-detour':'screen-space-chase';
+ actor.steerX=steerX;actor.steerZ=steerZ;
+ ud.rakeScreenLane=null;ud.rakeNavigationMode=screenAvoidWeight>0?'screen-vector-detour':'screen-vector-chase';
  return true;
 }
 
