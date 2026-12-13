@@ -244,8 +244,9 @@ function rakePerspectiveScreenSteering(actor,goal,step){
  }
  const directMode=ud.mainSteeringEncounter&&timer<=0;
  if(directMode){ud.mainSteeringLockedYaw=null;actor.screenSteeringStatus='direct-chase';}
- for(let i=0;i<=32;i++){
-  const screenX=-.96+i*(1.92/32),yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf));
+ const candidateCount=directMode?1:33;
+ for(let i=0;i<candidateCount;i++){
+  const screenX=directMode?targetScreen:-.96+i*(1.92/32),yaw=directMode?targetYaw:heading+Math.atan(screenX*Math.tan(horizontalHalf));
   const dir={x:Math.sin(yaw),z:Math.cos(yaw)},probe=Math.max(step,Math.min(2.8,Math.max(1.2,step*3)));
   const end={x:p.x+dir.x*probe,z:p.z+dir.z*probe};
   if(!rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58))continue;
