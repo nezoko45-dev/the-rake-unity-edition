@@ -303,11 +303,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   const ex=p.x+Math.sin(yaw)*probeDistance,ez=p.z+Math.cos(yaw)*probeDistance;
   const endpoint=project(ex,group.position.y+1.0,ez);
   if(!endpoint)continue;
-  let hits=0,overlap=0,clearance=1.5;
+  let hits=0,overlap=0,clearance=1.5,screenRisk=0;
   for(const obstacle of obstaclePoints){
-   // Compare the projected lane against the obstacle's single screen point.
-   // The influence radius is perspective-scaled, not an object silhouette.
-   const radius=Math.min(.42,(agentRadius/Math.max(obstacle.depth,.5))*.72);
+   // Compare screen coordinates directly. Use a fixed screen-space influence
+   // zone so distant obstacles affect steering too; never scale this by depth.
+   const radius=.085,influence=.42;
    let nearest=Infinity;
    for(let k=1;k<=16;k++){
     const t=k/16,sx=endpoint.x*t,sy=endpoint.y*t;
@@ -315,6 +315,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
    }
    const gap=nearest-radius;
    if(gap<0){hits++;overlap+=-gap;}
+   const danger=THREE.MathUtils.clamp((influence-nearest)/influence,0,1);
+   screenRisk+=danger*danger;
    clearance=Math.min(clearance,Math.max(0,gap));
   }
   // Only the immediate movement segment is collision-tested. Long-range navigation
@@ -324,7 +326,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   if(step<=0||!rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles))continue;
   const screenError=Math.hypot((endpoint.x-targetX)*.9,(endpoint.y-targetY)*.45);
   const turnPenalty=Math.abs(deg)*.0012;
-  const score=hits*8+overlap*2+screenError+turnPenalty-clearance*.018;
+  const score=hits*8+overlap*2+screenRisk*5+screenError+turnPenalty-clearance*.018;
   candidates.push({yaw,score,screen:endpoint.x,hits,step});
  }
  if(!candidates.length){
