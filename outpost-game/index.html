@@ -300,23 +300,24 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   else navigationActive=true;
  }
  if(navigationActive){
-  // Always test alternate directions when blocked, even with a zero projected
-  // arc. Projection widens this baseline sweep; it is not required for evasion.
-  const candidateAngles=[0,-.28,.28,-.55,.55,-.85,.85,-1.2,1.2,-1.6,1.6,-2.05,2.05,-2.6,2.6,Math.PI];
-  if(steeringArcDegrees>=360){
-   // Once the unbounded arc spans a full circle, test every 5-degree heading
-   // exactly once. The displayed/measured arc keeps growing beyond 360 degrees.
-   for(let i=1;i<72;i++){const angle=i*Math.PI/36;candidateAngles.push(-angle,angle)}
-  }else if(steeringArcDegrees>0){
-   const arcSteps=Math.ceil(steeringArcDegrees/5);
-   for(let i=1;i<=arcSteps;i++){const angle=THREE.MathUtils.degToRad(i*5);candidateAngles.push(-angle,angle)}
+  // Build a real steering circle around a point ahead of Rake.
+  // Projected obstacles expand its radius; when they leave view, it contracts.
+  const probeDistance=Math.max(2.5,Math.min(7,distance));
+  const steeringCircleRadius=.35+projectedObstacleCount*.12;
+  const circleCenterX=p.x+dirX*probeDistance,circleCenterZ=p.z+dirZ*probeDistance;
+  ud.rakeSteeringCircleRadius=steeringCircleRadius;
+  const circleSamples=24,navOrigin=new THREE.Vector3(p.x,originY,p.z),candidates=[];
+  const circleHeadings=[desiredYaw];
+  for(let i=0;i<circleSamples;i++){
+   const angle=i*Math.PI*2/circleSamples;
+   const pointX=circleCenterX+Math.cos(angle)*steeringCircleRadius;
+   const pointZ=circleCenterZ+Math.sin(angle)*steeringCircleRadius;
+   circleHeadings.push(Math.atan2(pointX-p.x,pointZ-p.z));
   }
-  // Deduplicate equivalent headings without limiting the measured arc.
-  const uniqueAngles=[...new Set(candidateAngles.map(v=>Math.round(Math.atan2(Math.sin(v),Math.cos(v))*10000)/10000))];
-  ud.rakeSteeringArcCandidateCount=uniqueAngles.length;
-  const probeDistance=Math.max(2.5,Math.min(7,distance)),navOrigin=new THREE.Vector3(p.x,originY,p.z),candidates=[];
-  for(const offset of uniqueAngles){
-   const yaw=desiredYaw+offset,vx=Math.sin(yaw),vz=Math.cos(yaw);
+  const uniqueHeadings=[...new Set(circleHeadings.map(v=>Math.round(Math.atan2(Math.sin(v),Math.cos(v))*10000)/10000))];
+  ud.rakeSteeringArcCandidateCount=uniqueHeadings.length;
+  for(const yaw of uniqueHeadings){
+   const vx=Math.sin(yaw),vz=Math.cos(yaw);
    navRaycaster.set(navOrigin,new THREE.Vector3(vx,0,vz));navRaycaster.far=probeDistance;
    const meshHits=obstacleMeshes.length?navRaycaster.intersectObjects(obstacleMeshes,true):[];
    const meshClearance=meshHits.length?meshHits[0].distance:probeDistance;
@@ -330,7 +331,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
    const progress=distance-remaining,alignment=vx*dirX+vz*dirZ;
    const turn=Math.abs(Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading)));
    const score=progress*2.1+alignment*1.25-turn*.18+Math.min(meshClearance,probeDistance)*.12;
-   candidates.push({yaw,score,meshClearance,offset});
+   candidates.push({yaw,score,meshClearance});
   }
   candidates.sort((a,b)=>b.score-a.score);ud.rakeNavigationRayCandidateCount=candidates.length;
   const best=candidates[0];
@@ -586,6 +587,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=rake?.userData?.rakeSteeringArcDegrees||0,projectedCount=rake?.userData?.rakeProjectedObstacleCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · ARC '+arcDeg.toFixed(0)+'° ('+projectedCount+' FRONT OBJECTS × 5°) · RAY DIRECTIONS '+(rake?.userData?.rakeSteeringArcCandidateCount||0)}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const arcDeg=rake?.userData?.rakeSteeringArcDegrees||0,projectedCount=rake?.userData?.rakeProjectedObstacleCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'NAVIGATION RAY':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · STEERING CIRCLE R '+(rake?.userData?.rakeSteeringCircleRadius||.35).toFixed(2)+' ('+projectedCount+' FRONT OBJECTS) · RAY DIRECTIONS '+(rake?.userData?.rakeSteeringArcCandidateCount||0)}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
