@@ -275,7 +275,6 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   ud.screenSteeringPreferredSide=side;
   // The screen-space obstacle nearest the target's projected position decides
   // which side to pass; additional visible objects widen the available arc.
-  desiredYaw+=side*arcWidth;
  }
  const offsets=[0];
  if(closest&&arcWidth>0){
@@ -541,6 +540,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · PERSPECTIVE SCREEN-SPACE · '+(navMode==='screen-space-chase'||navMode==='screen-vector-chase'?'CHASING':navMode==='screen-space-detour'||navMode==='screen-vector-detour'?'SCREEN DETOUR':navMode==='screen-turning'?'TURNING':navMode==='screen-blocked'||navMode==='screen-vector-blocked'?'BLOCKED':navMode==='simple-attacking'?'ATTACKING':navMode==='screen-recovery'?'RECOVERING':'IDLE')}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · PERSPECTIVE SCREEN-SPACE · '+(navMode==='screen-space-chase'||navMode==='screen-vector-chase'?'CHASING':navMode==='screen-space-detour'||navMode==='screen-vector-detour'?'SCREEN DETOUR':navMode==='screen-turning'?'TURNING':navMode==='screen-blocked'||navMode==='screen-vector-blocked'||navMode==='screen-space-blocked'?'BLOCKED':navMode==='simple-attacking'?'ATTACKING':navMode==='screen-recovery'?'RECOVERING':'IDLE')}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
