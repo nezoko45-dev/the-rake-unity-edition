@@ -277,12 +277,13 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  };
  const target=project(activeGoal.x,firetowerGroundHeight(activeGoal.x,activeGoal.z)+1.0,activeGoal.z);
  const targetScreenX=target?THREE.MathUtils.clamp(target.x,-1.5,1.5):0;
- let screenAvoidX=0,screenAvoidWeight=0;
+ let screenAvoidX=0,screenAvoidWeight=0,visibleObstacleCount=0;
  // Every visible obstacle contributes immediately, including distant ones.
  for(const o of obstacles){
   const y=firetowerGroundHeight(o.x,o.z)+Math.max(.7,(o.height||2.4)*.45);
   const screen=project(o.x,y,o.z);
   if(!screen||screen.depth>camera.far||screen.y<-.9||screen.y>1.25||screen.x< -1.35||screen.x>1.35)continue;
+  visibleObstacleCount++;
   const influence=.48,lateral=Math.abs(screen.x);
   if(lateral>=influence)continue;
   let side=Math.sign(screen.x);
@@ -300,7 +301,12 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  let steerLength=Math.hypot(steerX,steerZ);
  if(steerLength<.0001){steerX=goalX;steerZ=goalZ;steerLength=1;}
  steerX/=steerLength;steerZ/=steerLength;
- const desiredYaw=Math.atan2(steerX,steerZ);
+ const rawDesiredYaw=Math.atan2(steerX,steerZ);
+ const goalYaw=Math.atan2(goalX,goalZ);
+ const arcDegrees=Math.min(60,visibleObstacleCount*5),arcWidth=THREE.MathUtils.degToRad(arcDegrees);
+ const rawDelta=Math.atan2(Math.sin(rawDesiredYaw-goalYaw),Math.cos(rawDesiredYaw-goalYaw));
+ const desiredYaw=goalYaw+THREE.MathUtils.clamp(rawDelta,-arcWidth,arcWidth);
+ ud.screenSteeringObstacleCount=visibleObstacleCount;ud.screenSteeringArcDegrees=arcDegrees;
  const delta=Math.atan2(Math.sin(desiredYaw-heading),Math.cos(desiredYaw-heading));
  const nextHeading=heading+THREE.MathUtils.clamp(delta,-7*frameDt,7*frameDt);
  const step=Math.min(speed*frameDt,distance);
