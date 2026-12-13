@@ -282,14 +282,14 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const target=project(activeGoal.x,firetowerGroundHeight(activeGoal.x,activeGoal.z)+1.0,activeGoal.z);
  const targetX=target?THREE.MathUtils.clamp(target.x,-1.5,1.5):0;
  const targetY=target?THREE.MathUtils.clamp(target.y,-1.2,.8):-.25;
- const probeDistance=Math.min(3.8,Math.max(2.4,distance));
  const obstaclePoints=[];
- // Each obstacle contributes only its projected world position. No bounds,
- // corners, rectangles, silhouettes, or merged screen-space shapes are built.
+ // Every obstacle visible to the perspective camera participates immediately.
+ // Steering responds to its current screen position at any visible depth,
+ // rather than waiting for it to enter a short world-space proximity radius.
  for(const o of obstacles){
   const y=firetowerGroundHeight(o.x,o.z)+Math.max(.7,(o.height||2.4)*.45);
   const screen=project(o.x,y,o.z);
-  if(!screen||screen.depth>probeDistance+2)continue;
+  if(!screen||screen.depth>camera.far)continue;
   if(screen.x< -1.5||screen.x>1.5||screen.y< -1.5||screen.y>1.5)continue;
   obstaclePoints.push({x:screen.x,y:screen.y,depth:screen.depth});
  }
