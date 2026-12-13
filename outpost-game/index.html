@@ -276,8 +276,12 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   // The screen-space obstacle nearest the target's projected position decides
   // which side to pass; additional visible objects widen the available arc.
  }
+ // A visible object only triggers a detour when its projected position is
+ // actually close to the target's projected lane. Trees elsewhere on-screen
+ // still contribute to the available arc, but cannot keep the Rake detouring.
+ const steeringActive=!!(closest&&targetScreen&&closestDistance<.34&&arcWidth>0);
  const offsets=[0];
- if(closest&&arcWidth>0){
+ if(steeringActive){
   const side=ud.screenSteeringPreferredSide||1;
   offsets.length=0;
   offsets.push(side*arcWidth,-side*arcWidth);
@@ -303,7 +307,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  p.x=chosen.x;p.z=chosen.z;group.position.x=chosen.x;group.position.z=chosen.z;
  actor.heading=chosen.heading;group.rotation.y=chosen.heading;
  actor.steerX=Math.sin(chosen.heading);actor.steerZ=Math.cos(chosen.heading);
- ud.rakeNavigationMode=visibleObstacleCount?'screen-space-detour':'screen-space-chase';
+ ud.rakeNavigationMode=steeringActive?'screen-space-detour':'screen-space-chase';
  return true;
 }
 
