@@ -231,86 +231,73 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12)return false;
-
- // Fresh perspective-camera projection every steering update. Only objects
- // actually visible in front of the Rake contribute to this frame's arc.
- let heading=Number.isFinite(actor.heading)?actor.heading:group.rotation.y;
- const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,70));
- camera.aspect=innerWidth/Math.max(1,innerHeight);camera.fov=76;camera.near=.1;camera.far=70;
- camera.position.set(p.x,group.position.y+1.25,p.z);
- camera.rotation.set(-.06,heading+Math.PI,0,'YXZ');
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const project=(x,y,z)=>{
-  const q=camera.worldToLocal(new THREE.Vector3(x,y,z)),depth=-q.z;
-  if(depth<=.15||depth>camera.far)return null;
-  const v=new THREE.Vector3(x,y,z).project(camera);
-  if(!Number.isFinite(v.x)||!Number.isFinite(v.y)||v.z< -1||v.z>1)return null;
-  return {x:v.x,y:v.y,depth};
- };
- const targetScreen=project(goal.x,firetowerGroundHeight(goal.x,goal.z)+1,goal.z);
- const targetX=targetScreen?targetScreen.x:0,targetY=targetScreen?targetScreen.y:0;
- let visibleObstacleCount=0,closest=null,closestDistance=Infinity;
- const forwardX=Math.sin(heading),forwardZ=Math.cos(heading);
+ const heading=Number.isFinite(actor.heading)?actor.heading:group.rotation.y;
+ const dirX=dx/distance,dirZ=dz/distance;
+ const originY=rakeFootHeight(group)+1.05,targetY=firetowerGroundHeight(goal.x,goal.z)+1.05;
+ const rayOrigin=new THREE.Vector3(p.x,originY,p.z),rayDirection=new THREE.Vector3(dx,targetY-originY,dz).normalize();
+ const raycaster=ud.screenSteeringRaycaster||(ud.screenSteeringRaycaster=new THREE.Raycaster());
+ raycaster.set(rayOrigin,rayDirection);raycaster.far=distance+.25;
+ const meshHits=obstacleMeshes.length?raycaster.intersectObjects(obstacleMeshes,false):[];
+ const blockers=[],corridorRadius=Math.max(.22,agentRadius*.72);
  for(const o of obstacles){
-  const relX=o.x-p.x,relZ=o.z-p.z;
-  if(relX*forwardX+relZ*forwardZ<=.25)continue;
-  const y=firetowerGroundHeight(o.x,o.z)+Math.max(.7,(o.height||2.4)*.45);
-  const screen=project(o.x,y,o.z);
-  if(!screen||screen.x< -1||screen.x>1||screen.y< -1||screen.y>1)continue;
-  visibleObstacleCount++;
-  const screenDistance=Math.hypot(screen.x-targetX,(screen.y-targetY)*.72);
-  if(screenDistance<closestDistance){closestDistance=screenDistance;closest={screen,obstacle:o}}
+  const along=(o.x-p.x)*dirX+(o.z-p.z)*dirZ;
+  if(along<=.05||along>=distance-.05)continue;
+  const nearestX=p.x+dirX*along,nearestZ=p.z+dirZ*along;
+  const sideDistance=Math.hypot(o.x-nearestX,o.z-nearestZ);
+  if(sideDistance<=rakeObstacleAvoidRadius(o,0)+corridorRadius)blockers.push({obstacle:o,along});
  }
- // Arc grows by five degrees for every currently visible projected object.
- // It is recomputed from zero every frame, so off-screen objects add nothing.
- const arcDegrees=visibleObstacleCount*5,arcWidth=THREE.MathUtils.degToRad(arcDegrees);
- ud.screenSteeringObstacleCount=visibleObstacleCount;
- ud.screenSteeringArcDegrees=arcDegrees;
- let desiredYaw=Math.atan2(dx,dz);
- if(closest&&arcWidth>0){
-  const offset=closest.screen.x-targetX;
-  let side;
-  if(Math.abs(offset)>.025)side=offset<0?1:-1;
-  else side=targetX>=0?-1:1;
+ const rayBlocked=meshHits.some(hit=>hit.distance<distance-.05)||blockers.length>0;
+ ud.screenSteeringRayBlocked=rayBlocked;ud.screenSteeringRayHitCount=blockers.length;
+ let steeringActive=false,chosen=null;
+ if(!rayBlocked){
+  ud.screenSteeringObstacleCount=0;ud.screenSteeringArcDegrees=0;ud.screenSteeringPreferredSide=0;
+  const desiredYaw=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(desiredYaw-heading),Math.cos(desiredYaw-heading));
+  const nextHeading=heading+THREE.MathUtils.clamp(delta,-7*frameDt,7*frameDt),step=Math.min(speed*frameDt,distance);
+  const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
+  if(rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
+ }else{
+  const camera=ud.screenSteeringCamera||(ud.screenSteeringCamera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,70));
+  camera.aspect=innerWidth/Math.max(1,innerHeight);camera.fov=76;camera.near=.1;camera.far=70;
+  camera.position.set(p.x,group.position.y+1.25,p.z);camera.rotation.set(-.06,heading+Math.PI,0,'YXZ');
+  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+  const project=(x,y,z)=>{
+   const point=new THREE.Vector3(x,y,z),v=point.clone().project(camera);
+   if(!Number.isFinite(v.x)||!Number.isFinite(v.y)||v.z< -1||v.z>1)return null;
+   const depth=-camera.worldToLocal(point).z;
+   if(depth<=.15||depth>camera.far||v.x< -1||v.x>1||v.y< -1||v.y>1)return null;
+   return {x:v.x,y:v.y,depth};
+  };
+  const targetScreen=project(goal.x,targetY,goal.z),projected=[];
+  for(const item of blockers){
+   const o=item.obstacle,screen=project(o.x,firetowerGroundHeight(o.x,o.z)+Math.max(.7,(o.height||2.4)*.45),o.z);
+   if(screen&&(!targetScreen||screen.depth<targetScreen.depth))projected.push({screen,along:item.along});
+  }
+  if(!projected.length)for(const item of blockers)projected.push({screen:{x:0,y:0,depth:item.along},along:item.along});
+  const arcDegrees=projected.length*5,arcWidth=THREE.MathUtils.degToRad(arcDegrees);
+  ud.screenSteeringObstacleCount=projected.length;ud.screenSteeringArcDegrees=arcDegrees;
+  const targetX=targetScreen?targetScreen.x:0,targetYScreen=targetScreen?targetScreen.y:0;
+  let closest=null,closestDistance=Infinity;
+  for(const item of projected){const d=Math.hypot(item.screen.x-targetX,(item.screen.y-targetYScreen)*.72);if(d<closestDistance){closestDistance=d;closest=item}}
+  const sideOffset=closest?closest.screen.x-targetX:0,side=Math.abs(sideOffset)>.025?(sideOffset<0?1:-1):(targetX>=0?-1:1);
   ud.screenSteeringPreferredSide=side;
-  // The screen-space obstacle nearest the target's projected position decides
-  // which side to pass; additional visible objects widen the available arc.
- }
- // A visible object only triggers a detour when its projected position is
- // actually close to the target's projected lane. Trees elsewhere on-screen
- // still contribute to the available arc, but cannot keep the Rake detouring.
- const steeringActive=!!(closest&&targetScreen&&closestDistance<.34&&arcWidth>0);
- const offsets=[0];
- if(steeringActive){
-  const side=ud.screenSteeringPreferredSide||1;
-  offsets.length=0;
-  offsets.push(side*arcWidth,-side*arcWidth);
-  for(let fraction=.8;fraction>=.2;fraction-=.2){
-   offsets.push(side*arcWidth*fraction,-side*arcWidth*fraction);
+  const desiredYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
+  const offsets=[side*arcWidth,-side*arcWidth,side*arcWidth*.75,-side*arcWidth*.75,side*arcWidth*.5,-side*arcWidth*.5,side*arcWidth*.25,-side*arcWidth*.25];
+  for(const offset of offsets){
+   const yaw=Math.atan2(Math.sin(desiredYaw+offset),Math.cos(desiredYaw+offset));
+   const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
+   const nextHeading=heading+THREE.MathUtils.clamp(delta,-7*frameDt,7*frameDt);
+   const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
+   if(rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){chosen={x:nx,z:nz,heading:nextHeading,offset};break}
   }
+  steeringActive=true;
  }
- const step=Math.min(speed*frameDt,distance);
- let chosen=null;
- for(const offset of offsets){
-  const yaw=Math.atan2(Math.sin(desiredYaw+offset),Math.cos(desiredYaw+offset));
-  const delta=Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading));
-  const nextHeading=heading+THREE.MathUtils.clamp(delta,-7*frameDt,7*frameDt);
-  const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step,ny=firetowerGroundHeight(nx,nz);
-  if(rakeSegmentClear3D(p.x,rakeFootHeight(group),p.z,nx,ny,nz,agentRadius,obstacles)){
-   chosen={x:nx,z:nz,heading:nextHeading,offset};break;
-  }
- }
- if(!chosen){
-  ud.rakeNavigationMode='screen-space-blocked';
-  return false;
- }
+ if(!chosen){ud.rakeNavigationMode='screen-space-blocked';return false}
  p.x=chosen.x;p.z=chosen.z;group.position.x=chosen.x;group.position.z=chosen.z;
  actor.heading=chosen.heading;group.rotation.y=chosen.heading;
  actor.steerX=Math.sin(chosen.heading);actor.steerZ=Math.cos(chosen.heading);
  ud.rakeNavigationMode=steeringActive?'screen-space-detour':'screen-space-chase';
  return true;
 }
-
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 
 // Modular firetower: visible structural beams, collidable supports, a real stair run,
