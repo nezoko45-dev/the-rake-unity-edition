@@ -293,6 +293,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   if(screen.x< -1.5||screen.x>1.5||screen.y< -1.5||screen.y>1.5)continue;
   obstaclePoints.push({x:screen.x,y:screen.y,depth:screen.depth});
  }
+ // Candidate projection horizon is separate from obstacle visibility.
+ const probeDistance=Math.min(10,Math.max(5,distance));
  const candidates=[];
  // Sample directions across the visible forward hemisphere. Each endpoint is evaluated
  // in the camera image; the target's screen position, not a world-space path score, leads.
