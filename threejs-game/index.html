@@ -213,12 +213,17 @@ function rakeGetNavigationChain(actor,goal){
 const rakeScreenNavCamera=new THREE.PerspectiveCamera(76,1,.1,160);
 // Real scene markers placed at fixed world coordinates around each obstacle.
 const rakeWorldCandidateGroup=new THREE.Group();rakeWorldCandidateGroup.name='Rake obstacle world candidates';scene.add(rakeWorldCandidateGroup);
-const rakeWorldCandidateGeometry=new THREE.SphereGeometry(.105,8,6);
-const rakeWorldCandidateMaterial=new THREE.MeshBasicMaterial({color:0x40dbe8,transparent:true,opacity:.9,depthTest:true});
+const rakeWorldCandidateGeometry=new THREE.SphereGeometry(.045,6,5);
+const rakeWorldCandidateMaterial=new THREE.MeshBasicMaterial({color:0x40dbe8,transparent:true,opacity:.82,depthTest:true});
 const rakeWorldCandidatePool=[];
 function showRakeWorldCandidates(candidates){
- while(rakeWorldCandidatePool.length<candidates.length){const marker=new THREE.Mesh(rakeWorldCandidateGeometry,rakeWorldCandidateMaterial);marker.renderOrder=3;rakeWorldCandidateGroup.add(marker);rakeWorldCandidatePool.push(marker);}
- for(let i=0;i<rakeWorldCandidatePool.length;i++){const marker=rakeWorldCandidatePool[i],c=candidates[i];marker.visible=!!c;if(c)marker.position.set(c.x,.12,c.z);}
+ const actors=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)].filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
+ // A candidate is displayed only when it is clearly separated from every
+ // character. This prevents obstacle rings from visually forming halos under
+ // the Rake, player, or survivors as they move through the forest.
+ const safe=candidates.filter(c=>actors.every(q=>Math.hypot(c.x-q.x,c.z-q.z)>=6));
+ while(rakeWorldCandidatePool.length<safe.length){const marker=new THREE.Mesh(rakeWorldCandidateGeometry,rakeWorldCandidateMaterial);marker.renderOrder=3;rakeWorldCandidateGroup.add(marker);rakeWorldCandidatePool.push(marker);}
+ for(let i=0;i<rakeWorldCandidatePool.length;i++){const marker=rakeWorldCandidatePool[i],c=safe[i];marker.visible=!!c;if(c)marker.position.set(c.x,.09,c.z);}
 }
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;
@@ -241,7 +246,7 @@ function movePath(actor,speed,dt){
  // Candidate rings belong to forest obstacles only, never to characters.
  const characterPositions=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)].filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
  for(const o of obstacles){
-  if(characterPositions.some(q=>Math.hypot(o.x-q.x,o.z-q.z)<3.2))continue;
+  if(characterPositions.some(q=>Math.hypot(o.x-q.x,o.z-q.z)<5.5))continue;
   const dx=o.x-p.x,dz=o.z-p.z,distSq=dx*dx+dz*dz;
   if(distSq>viewRange*viewRange)continue;
   const center=new THREE.Vector3(o.x,p.y+.9,o.z).project(cam);
@@ -259,7 +264,7 @@ function movePath(actor,speed,dt){
     const a=n*Math.PI/4;
     const x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
     // Do not place candidate markers on or beside the Rake/player/survivors.
-    if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<2.0))continue;
+    if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<6.0))continue;
     if(blocked(x,z,.62))continue;
     // Fixed world-space positions around the obstacle. Never clip the ring
     // to the forward camera view: candidates must surround the whole object.
