@@ -232,7 +232,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
  const footY=rakeFootHeight(group),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='screen-arrived';return false;}
- const desired=Math.atan2(dx,dz),local=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,8);
+ const desired=Math.atan2(dx,dz),local=rakeNearbyObstacles(p.x,p.z,p.x,p.z,14);
  // Project visible obstacle footprints through a virtual perspective camera
  // aimed toward the current target. No navigation rays or route trails.
  const cam=outpostScreenCamera;
@@ -254,7 +254,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const candidates=[];
  for(let offset=-170;offset<=170;offset+=10){
   const heading=desired+offset*Math.PI/180,ux=Math.sin(heading),uz=Math.cos(heading);
-  const step=Math.min(Math.max(1.35,speed*frameDt*2.2),Math.max(1.35,distance));
+  const step=Math.min(Math.max(.35,speed*frameDt*2.2),distance);
   const nx=p.x+ux*step,nz=p.z+uz*step,ny=firetowerGroundHeight(nx,nz);
   if(!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,ny,agentRadius,1.9))continue;
   if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,local))continue;
@@ -424,8 +424,7 @@ function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 const SURVIVOR_MOVE_SPEED=4.1;
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
- // Survivors use the same persistent camera-trail builder, target-identity
- // tracking, live endpoint updates, trail-following and collision recovery as the Rake.
+ // Survivors use the same live screen-position projection and obstacle steering as the Rake.
  const ud=actor.group.userData||(actor.group.userData={});
  ud.survivorCandidateSteering3D=true;
  const moved=scoreRakeDirection(actor,goal,dt,SURVIVOR_MOVE_SPEED,radius,false,targetRef);
@@ -531,6 +530,6 @@ function updatePlayer(dt){
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
 updateChunks();
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · COLLISION TRAIL · '+(navMode==='screen-space-steering'?'STEERING AROUND OBJECTS':navMode==='screen-no-clear-direction'?'NO CLEAR DIRECTION':navMode==='screen-recovery'?'RECOVERING':navMode==='simple-attacking'?'ATTACKING':navMode==='trail-arrived'?'AT WAYPOINT':'IDLE');}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · SCREEN POSITIONS · '+(navMode==='screen-space-steering'?'STEERING AROUND OBJECTS':navMode==='screen-no-clear-direction'?'NO CLEAR DIRECTION':navMode==='screen-recovery'?'RECOVERING':navMode==='simple-attacking'?'ATTACKING':navMode==='screen-arrived'?'AT TARGET':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
