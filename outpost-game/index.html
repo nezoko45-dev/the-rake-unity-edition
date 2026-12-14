@@ -225,6 +225,11 @@ function rakeChoose360ObjectEscape(actor,goal,agentRadius){
  candidates.sort((a,b)=>b.score-a.score);
  return candidates[0]||null;
 }
+function sampleOutpostCameraTrail(points,spacing=.2){
+ const sampled=[];if(!points?.length)return sampled;sampled.push({x:points[0].x,z:points[0].z});
+ for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(len/spacing));for(let j=1;j<=steps;j++){const t=j/steps;sampled.push({x:a.x+dx*t,z:a.z+dz*t})}}
+ return sampled;
+}
 function buildOutpostRakeCameraTrail(actor,goal,agentRadius=.55){
  const p=actor.pos,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,6),route=[];let from={x:p.x,z:p.z};const y=rakeFootHeight(actor.group),handled=new Set();
  for(let pass=0;pass<12;pass++){
@@ -243,7 +248,7 @@ function updateOutpostRakeTrailMonitor(actor){
  let c=document.getElementById('outpostRakeTrailMonitor');if(!c){c=document.createElement('canvas');c.id='outpostRakeTrailMonitor';c.width=250;c.height=180;Object.assign(c.style,{position:'fixed',right:'12px',bottom:'12px',width:'250px',height:'180px',zIndex:'30',background:'#07131b',border:'1px solid #43e8f0',pointerEvents:'none'});document.body.appendChild(c);}
  const p=actor.pos,ctx=c.getContext('2d'),scale=250/32;ctx.clearRect(0,0,250,180);ctx.fillStyle='#07131b';ctx.fillRect(0,0,250,180);const sx=x=>125+(x-p.x)*scale,sy=z=>90+(z-p.z)*scale;
  for(const o of obstacles){if(Math.abs(o.x-p.x)>17||Math.abs(o.z-p.z)>17)continue;ctx.fillStyle='#596873';ctx.beginPath();ctx.arc(sx(o.x),sy(o.z),Math.max(2,(o.r||.7)*scale),0,7);ctx.fill();}
- const path=actor.cameraTrail||[];ctx.strokeStyle='#35f2ff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(125,90);for(const q of path)ctx.lineTo(sx(q.x),sy(q.z));ctx.stroke();ctx.fillStyle='white';ctx.beginPath();ctx.arc(125,90,4,0,7);ctx.fill();ctx.fillStyle='#35f2ff';ctx.font='10px sans-serif';ctx.fillText('TOP-DOWN CAMERA · TRAIL',7,13);
+ const path=actor.cameraTrailPath||[];ctx.strokeStyle='#35f2ff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(125,90);for(const q of path)ctx.lineTo(sx(q.x),sy(q.z));ctx.stroke();ctx.fillStyle='white';ctx.beginPath();ctx.arc(125,90,4,0,7);ctx.fill();ctx.fillStyle='#35f2ff';ctx.font='10px sans-serif';ctx.fillText('TOP-DOWN CAMERA · TRAIL',7,13);
 }
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=false){
  const frameDt=Math.min(Math.max(dt,0),.05);
@@ -252,29 +257,20 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const footY=rakeFootHeight(group),distance=Math.hypot(goal.x-p.x,goal.z-p.z);
  if(distance<.12){ud.rakeNavigationMode='trail-arrived';return false;}
  const sameGoal=actor.cameraTrailGoal&&Math.hypot(actor.cameraTrailGoal.x-goal.x,actor.cameraTrailGoal.z-goal.z)<1.35;
- if(!sameGoal||!Array.isArray(actor.cameraTrail)||!actor.cameraTrail.length){
+ if(!sameGoal||!Array.isArray(actor.cameraTrailPath)||!actor.cameraTrailPath.length){
   actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);
-  actor.cameraTrailIndex=0;actor.cameraTrailGoal={x:goal.x,z:goal.z};
+  actor.cameraTrailPath=sampleOutpostCameraTrail([{x:p.x,z:p.z},...actor.cameraTrail],.2);
+  actor.cameraTrailIndex=1;actor.cameraTrailGoal={x:goal.x,z:goal.z};
  }
- let index=actor.cameraTrailIndex||0;
- while(index<actor.cameraTrail.length-1&&Math.hypot(actor.cameraTrail[index].x-p.x,actor.cameraTrail[index].z-p.z)<.72)index++;
+ let index=actor.cameraTrailIndex||1;
+ while(index<actor.cameraTrailPath.length-1&&Math.hypot(actor.cameraTrailPath[index].x-p.x,actor.cameraTrailPath[index].z-p.z)<.16)index++;
  actor.cameraTrailIndex=index;
- let waypoint=actor.cameraTrail[index]||goal;
- let wx=waypoint.x-p.x,wz=waypoint.z-p.z,waypointDistance=Math.hypot(wx,wz);
- if(waypointDistance<.08){ud.rakeNavigationMode='trail-arrived';return false;}
- let heading=Math.atan2(wx,wz);
- const step=Math.min(speed*frameDt,waypointDistance);
+ const trailPoint=actor.cameraTrailPath[index]||goal,wx=trailPoint.x-p.x,wz=trailPoint.z-p.z,trailDistance=Math.hypot(wx,wz);
+ if(trailDistance<.025){ud.rakeNavigationMode='trail-arrived';return false;}
+ const heading=Math.atan2(wx,wz),step=Math.min(speed*frameDt,trailDistance);
  let nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
  if(!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
-  actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);
-  actor.cameraTrailIndex=0;waypoint=actor.cameraTrail[0]||goal;
-  wx=waypoint.x-p.x;wz=waypoint.z-p.z;waypointDistance=Math.hypot(wx,wz);
-  heading=Math.atan2(wx,wz);
-  const retryStep=Math.min(speed*frameDt,waypointDistance);
-  nx=p.x+Math.sin(heading)*retryStep;nz=p.z+Math.cos(heading)*retryStep;
-  if(!waypointDistance||!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
-   ud.rakeNavigationMode='trail-blocked';updateOutpostRakeTrailMonitor(actor);return false;
-  }
+  ud.rakeNavigationMode='trail-blocked';updateOutpostRakeTrailMonitor(actor);return false;
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  actor.heading=heading;group.rotation.y=heading;
