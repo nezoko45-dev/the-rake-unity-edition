@@ -170,24 +170,26 @@ function rakeFindTrailBlocker(actor,goal){
  return best;
 }
 function rakeBuildCurvedCandidateChain(actor,goal,blocker){
- const p=actor.pos,o=blocker.obstacle,radius=o.r+.95;
- const dx=goal.x-p.x,dz=goal.z-p.z,len=Math.hypot(dx,dz)||1;
- const px=-dz/len,pz=dx/len;
+ const p=actor.pos,o=blocker.obstacle;
+ // Project the blocker through a lightweight camera facing the current goal.
+ // Its horizontal screen position determines which screen-side gap to take.
+ const navCamera=new THREE.PerspectiveCamera(76,1,.1,160);
+ navCamera.position.set(p.x,p.y+1.55,p.z);
+ navCamera.lookAt(goal.x,p.y+.9,goal.z);
+ navCamera.updateMatrixWorld(true);
+ const screenPoint=new THREE.Vector3(o.x,p.y+.9,o.z).project(navCamera);
+ const right=new THREE.Vector3(1,0,0).applyQuaternion(navCamera.quaternion).setY(0).normalize();
+ const screenSide=screenPoint.x>=0?-1:1;
+ const baseRadius=o.r+.95;
  let best=null;
- for(const side of [-1,1]){
-  for(const scale of [1,1.35]){
-   const waypoint={x:o.x+px*radius*scale*side,z:o.z+pz*radius*scale*side,direct:false};
+ for(const side of [screenSide,-screenSide]){
+  for(const scale of [1,1.35,1.7]){
+   const waypoint={x:o.x+right.x*baseRadius*scale*side,z:o.z+right.z*baseRadius*scale*side,direct:false};
    if(!rakeTrailSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)||!rakeTrailSegmentClear(waypoint.x,waypoint.z,goal.x,goal.z,.58))continue;
    const cost=Math.hypot(waypoint.x-p.x,waypoint.z-p.z)+Math.hypot(goal.x-waypoint.x,goal.z-waypoint.z);
-   if(!best||cost<best.cost)best={waypoint,cost};
+   const preference=side===screenSide?0:1.5;
+   if(!best||cost+preference<best.score)best={waypoint,score:cost+preference};
   }
- }
- if(best)return [best.waypoint,{x:goal.x,z:goal.z,direct:true}];
- for(let i=0;i<24;i++){
-  const a=i*Math.PI*2/24,c={x:o.x+Math.cos(a)*radius,z:o.z+Math.sin(a)*radius,direct:false};
-  if(!rakeTrailSegmentClear(p.x,p.z,c.x,c.z,.58)||!rakeTrailSegmentClear(c.x,c.z,goal.x,goal.z,.58))continue;
-  const cost=Math.hypot(c.x-p.x,c.z-p.z)+Math.hypot(goal.x-c.x,goal.z-c.z);
-  if(!best||cost<best.cost)best={waypoint:c,cost};
  }
  return best?[best.waypoint,{x:goal.x,z:goal.z,direct:true}]:[];
 }
@@ -217,7 +219,7 @@ function movePath(actor,speed,dt){
   ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;ud.cameraTrailGoal={x:goal.x,z:goal.z};ud.cameraTrailTargetRef=targetRef;ud.cameraTrailDrawn=false;ud.cameraTrailReadyAt=0;
  }
  if(ud.cameraTrail?.length)ud.cameraTrail[ud.cameraTrail.length-1]={x:goal.x,z:goal.z};
- if(!ud.cameraTrailDrawn){ud.cameraTrailWorld=[{x:p.x,z:p.z},...ud.cameraTrail];updateRakeTrailMonitor(actor,goal);ud.cameraTrailReadyAt=ud.cameraTrailReadyAt||performance.now()+700;if(performance.now()<ud.cameraTrailReadyAt){actor.screenSteeringStatus='drawing-camera-trail';return false;}ud.cameraTrailDrawn=true;}
+ if(!ud.cameraTrailDrawn){ud.cameraTrailWorld=[{x:p.x,z:p.z},...ud.cameraTrail];ud.cameraTrailDrawn=true;ud.cameraTrailReadyAt=0;ud.cameraTrailTargetRef=targetRef;}
  let index=ud.cameraTrailIndex||0;
  while(index<ud.cameraTrail.length-1&&Math.hypot(ud.cameraTrail[index].x-p.x,ud.cameraTrail[index].z-p.z)<.62)index++;
  ud.cameraTrailIndex=index;
