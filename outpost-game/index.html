@@ -12,6 +12,7 @@ import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const clock=new THREE.Clock();
+let started=false;
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);camera.position.set(0,2,14);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.15));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
@@ -380,6 +381,8 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · COLLISION TRAIL · '+(navMode==='following-trail'?'FOLLOWING TRAIL':navMode==='trail-blocked'?'TRAIL BLOCKED':navMode==='simple-attacking'?'ATTACKING':navMode==='trail-arrived'?'AT WAYPOINT':'IDLE');}renderer.render(scene,camera)}tick();
+document.getElementById('start').addEventListener('click',()=>{started=true;document.getElementById('overlay').style.display='none';controls.lock();});
+ renderer.domElement.addEventListener('click',()=>{if(started&&!controls.isLocked)controls.lock();});
+ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · COLLISION TRAIL · '+(navMode==='following-trail'?'FOLLOWING TRAIL':navMode==='trail-blocked'?'TRAIL BLOCKED':navMode==='simple-attacking'?'ATTACKING':navMode==='trail-arrived'?'AT WAYPOINT':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
