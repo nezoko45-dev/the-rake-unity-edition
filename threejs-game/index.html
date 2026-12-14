@@ -150,41 +150,27 @@ function walkablePoint(x,z){return !blocked(x,z)}
 const rakeGroundRay=new THREE.Raycaster();const rakeGroundOrigin=new THREE.Vector3();const rakeGroundDown=new THREE.Vector3(0,-1,0);
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const x=actor.pos.x,z=actor.pos.z;rakeGroundOrigin.set(x,120,z);rakeGroundRay.set(rakeGroundOrigin,rakeGroundDown);rakeGroundRay.far=240;const hits=rakeGroundRay.intersectObject(ground,false);if(!hits.length)return;const targetY=hits[0].point.y+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
-function rakeRayFirstBlocker(ax,az,bx,bz,radius=.58){
- const dx=bx-ax,dz=bz-az,lenSq=dx*dx+dz*dz;
- if(lenSq<1e-8)return null;
- let best=null;
- for(const obstacle of obstacles){
-  const t=THREE.MathUtils.clamp(((obstacle.x-ax)*dx+(obstacle.z-az)*dz)/lenSq,0,1);
-  const x=ax+dx*t,z=az+dz*t,clearance=obstacle.r+radius;
-  if(Math.hypot(x-obstacle.x,z-obstacle.z)<clearance&&(!best||t<best.t))best={obstacle,t};
- }
- return best;
-}
-function rakeRaySegmentClear(ax,az,bx,bz,radius=.58){
- return !rakeRayFirstBlocker(ax,az,bx,bz,radius);
-}
-function rakeRayDetectTargetBlocker(actor,goal){
-  const p=actor.pos;
-  // The target ray only detects the first blocker; it does not choose or follow a detour.
-  return rakeRayFirstBlocker(p.x,p.z,goal.x,goal.z,.58);
+function rakeTrailSegmentClear(ax,az,bx,bz,radius=.58){
+ const length=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(length/.12));
+ for(let i=1;i<=steps;i++){const t=i/steps;if(blocked(ax+(bx-ax)*t,az+(bz-az)*t,radius))return false;}
+ return true;
 }
 function rakeBuildCurvedCandidateChain(actor,goal,blocker){
-  const obstacle=blocker.obstacle,radius=obstacle.r+.82,ring=[];
+  const p=actor.pos,obstacle=blocker.obstacle,radius=obstacle.r+.82,ring=[];
   // Dense angular samples create a smooth curved chain around the blocker.
   // Movement advances through neighboring candidates in order, never across
   // the circle's interior or straight to a later candidate.
   for(let i=0;i<64;i++){const angle=i*Math.PI*2/64;ring.push({x:obstacle.x+Math.cos(angle)*radius,z:obstacle.z+Math.sin(angle)*radius,index:i})}
   const valid=ring.map(c=>!blocked(c.x,c.z)),routes=[];
   for(let start=0;start<64;start++){
-    if(!valid[start]||!rakeRaySegmentClear(p.x,p.z,ring[start].x,ring[start].z,.58))continue;
+    if(!valid[start]||!rakeTrailSegmentClear(p.x,p.z,ring[start].x,ring[start].z,.58))continue;
     for(const dir of [1,-1]){
       const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
       for(let step=0;step<64;step++){
         const index=(start+dir*step+128)%64,c=ring[index];
-        if(!valid[index]||!rakeRaySegmentClear(previous.x,previous.z,c.x,c.z,.58)){ok=false;break}
+        if(!valid[index]||!rakeTrailSegmentClear(previous.x,previous.z,c.x,c.z,.58)){ok=false;break}
         chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
-        if(rakeRaySegmentClear(c.x,c.z,goal.x,goal.z,.58)){
+        if(rakeTrailSegmentClear(c.x,c.z,goal.x,goal.z,.58)){
           chain.push({x:goal.x,z:goal.z,direct:true});cost+=Math.hypot(goal.x-c.x,goal.z-c.z);finished=true;break;
         }
       }
@@ -206,7 +192,7 @@ function rakeSetRouteLine(actor,points){
  return Array.isArray(points)?points.map(p=>({x:p.x,z:p.z,direct:!!p.direct})):[];
 }
 function rakeGetNavigationChain(actor,goal){
-  const blocker=rakeRayDetectTargetBlocker(actor,goal);
+  const blocker=rakeFindTrailBlocker(actor,goal);
   const chain=!blocker?[{x:goal.x,z:goal.z,direct:true}]:rakeBuildCurvedCandidateChain(actor,goal,blocker);
   return rakeSetRouteLine(actor,[{x:actor.pos.x,z:actor.pos.z},...chain]).slice(1);
 }
@@ -232,11 +218,11 @@ function rakePerspectiveScreenSteering(actor,goal,step){
  else if(count>last){timer+=count-last;last=count;}
  ud.mainSteeringLastCount=last;ud.mainSteeringTimer=timer;ud.mainSteeringTimeBudget=count;
  const probe=Math.max(step,Math.min(2.8,Math.max(1.2,step*3)));
- const clear=yaw=>{const d={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+d.x*probe,z:p.z+d.z*probe};return rakeRaySegmentClear(p.x,p.z,end.x,end.z,.58);};
+ const clear=yaw=>{const d={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+d.x*probe,z:p.z+d.z*probe};return rakeTrailSegmentClear(p.x,p.z,end.x,end.z,.58);};
  if(count>0&&timer>0&&Number.isFinite(ud.mainSteeringLockedYaw)&&clear(ud.mainSteeringLockedYaw)){
-  actor.screenSteeringStatus='locked-ray-detour';return {x:Math.sin(ud.mainSteeringLockedYaw),z:Math.cos(ud.mainSteeringLockedYaw)};
+  actor.screenSteeringStatus='locked-collision-detour';return {x:Math.sin(ud.mainSteeringLockedYaw),z:Math.cos(ud.mainSteeringLockedYaw)};
  }
- if(Number.isFinite(ud.mainSteeringLockedYaw)&&!clear(ud.mainSteeringLockedYaw)){ud.mainSteeringLockedYaw=null;actor.screenSteeringStatus='ray-blocked-reselect';}
+ if(Number.isFinite(ud.mainSteeringLockedYaw)&&!clear(ud.mainSteeringLockedYaw)){ud.mainSteeringLockedYaw=null;actor.screenSteeringStatus='collision-blocked-reselect';}
  let chosen=clear(targetYaw)?targetYaw:null;
  if(chosen===null){
   let bestScore=-Infinity;
@@ -246,7 +232,7 @@ function rakePerspectiveScreenSteering(actor,goal,step){
    if(score>bestScore){bestScore=score;chosen=yaw;}
   }
  }
- if(chosen===null){actor.screenSteeringStatus='ray-navigation-blocked';return null;}
+ if(chosen===null){actor.screenSteeringStatus='collision-blocked';return null;}
  if(count>0&&timer>0){ud.mainSteeringLockedYaw=chosen;actor.screenSteeringStatus='locked-ray-detour';}
  else actor.screenSteeringStatus='direct-ray-chase';
  actor.screenSteerYaw=chosen;return {x:Math.sin(chosen),z:Math.cos(chosen)};
@@ -265,12 +251,12 @@ function movePath(actor,speed,dt){
  while(index<ud.cameraTrail.length-1&&Math.hypot(ud.cameraTrail[index].x-p.x,ud.cameraTrail[index].z-p.z)<.62)index++;
  ud.cameraTrailIndex=index;
  let waypoint=ud.cameraTrail[index]||goal;
- if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){
+ if(!rakeTrailSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){
   ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;waypoint=ud.cameraTrail[0]||goal;
-  if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){actor.screenSteeringStatus='trail-blocked';return false;}
+  if(!rakeTrailSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){actor.screenSteeringStatus='trail-blocked';return false;}
  }
  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1,move=Math.min(step,len),vx=dx/len,vz=dz/len,nx=p.x+vx*move,nz=p.z+vz*move;
- if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58)){actor.screenSteeringStatus='trail-collision-guard';return false;}
+ if(!rakeTrailSegmentClear(p.x,p.z,nx,nz,.58)){actor.screenSteeringStatus='trail-collision-guard';return false;}
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
  actor.group.rotation.y=Math.atan2(vx,vz);actor.screenSteeringStatus='following-camera-trail';
  ud.cameraTrailWorld=[{x:p.x,z:p.z},...ud.cameraTrail.slice(index)];updateRakeTrailMonitor(actor,goal);
