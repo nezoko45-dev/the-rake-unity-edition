@@ -133,7 +133,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   }
  }
  candidates.sort((a,b)=>a.score-b.score);
- ud.candidatePositions=candidates.map(c=>({x:c.x,z:c.z}));ud.candidateClearPositions=ud.candidatePositions.slice();ud.rakeCandidateScan={items:candidates.slice(),index:0,best:null,timer:0};
+ ud.candidatePositions=candidates.map(c=>({x:c.x,z:c.z}));ud.candidateClearPositions=ud.candidatePositions.slice();if(!ud.rakeCandidateScan&&!ud.rakeCandidateWaypoint)ud.rakeCandidateScan={items:candidates.slice(),index:0,best:null,timer:0};
  let waypoint=ud.rakeCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.rakeCandidateWaypoint=null;waypoint=null}
  const directClear=rakeCandidateSegmentClear(p.x,p.z,goal.x,goal.z,agentRadius,group.position.y||0);
