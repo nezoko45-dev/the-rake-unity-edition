@@ -201,12 +201,17 @@ function movePath(actor,speed,dt){
  let nx=p.x+Math.sin(directHeading)*step,nz=p.z+Math.cos(directHeading)*step;
  if(blocked(nx,nz,.58)){
   let best=null,bestScore=Infinity;
-  for(const c of worldCandidates){
+  const cached=ud.worldCandidate;
+  if(cached&&worldCandidates.some(c=>Math.hypot(c.x-cached.x,c.z-cached.z)<.08))best=worldCandidates.find(c=>Math.hypot(c.x-cached.x,c.z-cached.z)<.08)||null;
+  if(best){
+   const dx=best.x-p.x,dz=best.z-p.z,len=Math.hypot(dx,dz),travel=Math.min(step,len),heading=Math.atan2(dx,dz);
+   if(len<.15||blocked(p.x+Math.sin(heading)*travel,p.z+Math.cos(heading)*travel,.58))best=null;
+  }
+  if(!best)for(const c of worldCandidates){
    const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz);
    if(len<.15)continue;
    const travel=Math.min(step,len),heading=Math.atan2(dx,dz);
-   const testX=p.x+Math.sin(heading)*travel,testZ=p.z+Math.cos(heading)*travel;
-   if(blocked(testX,testZ,.58))continue;
+   if(blocked(p.x+Math.sin(heading)*travel,p.z+Math.cos(heading)*travel,.58))continue;
    const score=Math.hypot(c.x-goal.x,c.z-goal.z)+len*.18+c.ring*.12;
    if(score<bestScore){bestScore=score;best=c;}
   }
