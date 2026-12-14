@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · SCREEN POSITIONS · IDLE</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: collision-checked trail<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · SCREEN POSITIONS · IDLE</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: screen-space obstacle steering<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -224,31 +224,6 @@ function rakeChoose360ObjectEscape(actor,goal,agentRadius){
  }
  candidates.sort((a,b)=>b.score-a.score);
  return candidates[0]||null;
-}
-function sampleOutpostCameraTrail(points,spacing=.2){
- const sampled=[];if(!points?.length)return sampled;sampled.push({x:points[0].x,z:points[0].z});
- for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(len/spacing));for(let j=1;j<=steps;j++){const t=j/steps;sampled.push({x:a.x+dx*t,z:a.z+dz*t})}}
- return sampled;
-}
-function buildOutpostRakeCameraTrail(actor,goal,agentRadius=.55){
- const p=actor.pos,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,6),route=[];let from={x:p.x,z:p.z};const y=rakeFootHeight(actor.group),handled=new Set();
- for(let pass=0;pass<12;pass++){
-  let blocker=null,best=Infinity;
-  for(const o of near){if(handled.has(o))continue;const dx=goal.x-from.x,dz=goal.z-from.z,len=Math.hypot(dx,dz)||1,t=THREE.MathUtils.clamp(((o.x-from.x)*dx+(o.z-from.z)*dz)/(len*len),0,1),side=Math.hypot(o.x-(from.x+dx*t),o.z-(from.z+dz*t)),r=rakeObstacleAvoidRadius(o,agentRadius);if(t>0&&t<1&&side<r+.25&&t<best){best=t;blocker=o;}}
-  if(!blocker)break;
-  const radius=rakeObstacleAvoidRadius(blocker,agentRadius)+.62,points=[];
-  for(let i=0;i<72;i++){const a=i*Math.PI*2/72,q={x:blocker.x+Math.cos(a)*radius,z:blocker.z+Math.sin(a)*radius};if(rakeSegmentClear3D(from.x,y,from.z,q.x,y,q.z,agentRadius,obstacles))points.push(q);}
-  points.sort((a,b)=>Math.hypot(a.x-from.x,a.z-from.z)-Math.hypot(b.x-from.x,b.z-from.z));
-  const chosen=points.find(q=>{const dx=goal.x-q.x,dz=goal.z-q.z,lenSq=dx*dx+dz*dz,t=THREE.MathUtils.clamp(((blocker.x-q.x)*dx+(blocker.z-q.z)*dz)/(lenSq||1),0,1),cx=q.x+dx*t,cz=q.z+dz*t;return Math.hypot(blocker.x-cx,blocker.z-cz)>rakeObstacleAvoidRadius(blocker,agentRadius)+.18;});
-  handled.add(blocker);if(!chosen)continue;route.push(chosen);from=chosen;
- }
- route.push({x:goal.x,z:goal.z});return route;
-}
-function updateOutpostRakeTrailMonitor(actor){
- let c=document.getElementById('outpostRakeTrailMonitor');if(!c){c=document.createElement('canvas');c.id='outpostRakeTrailMonitor';c.width=250;c.height=180;Object.assign(c.style,{position:'fixed',right:'12px',bottom:'12px',width:'250px',height:'180px',zIndex:'30',background:'#07131b',border:'1px solid #43e8f0',pointerEvents:'none'});document.body.appendChild(c);}
- const p=actor.pos,ctx=c.getContext('2d'),scale=250/32;ctx.clearRect(0,0,250,180);ctx.fillStyle='#07131b';ctx.fillRect(0,0,250,180);const sx=x=>125+(x-p.x)*scale,sy=z=>90+(z-p.z)*scale;
- for(const o of obstacles){if(Math.abs(o.x-p.x)>17||Math.abs(o.z-p.z)>17)continue;ctx.fillStyle='#596873';ctx.beginPath();ctx.arc(sx(o.x),sy(o.z),Math.max(2,(o.r||.7)*scale),0,7);ctx.fill();}
- const path=actor.cameraTrailPath||[];ctx.strokeStyle='#35f2ff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(125,90);for(const q of path)ctx.lineTo(sx(q.x),sy(q.z));ctx.stroke();ctx.fillStyle='white';ctx.beginPath();ctx.arc(125,90,4,0,7);ctx.fill();ctx.fillStyle='#35f2ff';ctx.font='10px sans-serif';ctx.fillText('TOP-DOWN CAMERA · TRAIL',7,13);
 }
 const outpostScreenCamera=new THREE.PerspectiveCamera(68,1,.1,90);
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=false,targetRef=null){
