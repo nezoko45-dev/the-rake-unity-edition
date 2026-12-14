@@ -211,9 +211,9 @@ function movePath(actor,speed,dt){
  if(step<=.0001)return false;
  const same=ud.cameraTrailGoal&&Math.hypot(ud.cameraTrailGoal.x-goal.x,ud.cameraTrailGoal.z-goal.z)<1.1;
  if(!same||!Array.isArray(ud.cameraTrail)||!ud.cameraTrail.length){
-  ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;ud.cameraTrailGoal={x:goal.x,z:goal.z};ud.cameraTrailDrawn=false;
+  ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;ud.cameraTrailGoal={x:goal.x,z:goal.z};ud.cameraTrailDrawn=false;ud.cameraTrailReadyAt=0;
  }
- if(!ud.cameraTrailDrawn){ud.cameraTrailWorld=[{x:p.x,z:p.z},...ud.cameraTrail];updateRakeTrailMonitor(actor,goal);ud.cameraTrailDrawn=true;actor.screenSteeringStatus='drawing-camera-trail';return false;}
+ if(!ud.cameraTrailDrawn){ud.cameraTrailWorld=[{x:p.x,z:p.z},...ud.cameraTrail];updateRakeTrailMonitor(actor,goal);ud.cameraTrailReadyAt=ud.cameraTrailReadyAt||performance.now()+700;if(performance.now()<ud.cameraTrailReadyAt){actor.screenSteeringStatus='drawing-camera-trail';return false;}ud.cameraTrailDrawn=true;}
  let index=ud.cameraTrailIndex||0;
  while(index<ud.cameraTrail.length-1&&Math.hypot(ud.cameraTrail[index].x-p.x,ud.cameraTrail[index].z-p.z)<.62)index++;
  ud.cameraTrailIndex=index;
