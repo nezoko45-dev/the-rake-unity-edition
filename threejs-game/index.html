@@ -213,6 +213,7 @@ function movePath(actor,speed,dt){
  if(!same||!Array.isArray(ud.cameraTrail)||!ud.cameraTrail.length){
   ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;ud.cameraTrailGoal={x:goal.x,z:goal.z};ud.cameraTrailDrawn=false;
  }
+ if(!ud.cameraTrailDrawn){ud.cameraTrailWorld=[{x:p.x,z:p.z},...ud.cameraTrail];updateRakeTrailMonitor(actor,goal);ud.cameraTrailDrawn=true;actor.screenSteeringStatus='drawing-camera-trail';return false;}
  let index=ud.cameraTrailIndex||0;
  while(index<ud.cameraTrail.length-1&&Math.hypot(ud.cameraTrail[index].x-p.x,ud.cameraTrail[index].z-p.z)<.62)index++;
  ud.cameraTrailIndex=index;
