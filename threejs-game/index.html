@@ -140,26 +140,12 @@ function updateActorVibration(actor,range,interval){
   }
 }
 let dtVibration=.016;
-// Local navigation heatmap: each grid cell is walkable or blocked by tree clearance.
-// A breadth-first distance field from the target gives actors a cheap downhill route; no A* graph.
-const NAV_CLEARANCE=.55,HEAT_CELL=2.5,HEAT_SIZE=41,HEAT_HALF=Math.floor(HEAT_SIZE/2);
 function blocked(x,z,radius=0){return obstacles.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+radius)}
 function clearMove(actor,dx,dz){const nx=actor.pos.x+dx,nz=actor.pos.z+dz;if(!blocked(nx,nz)){actor.pos.x=nx;actor.pos.z=nz}else if(!blocked(actor.pos.x+dx,actor.pos.z))actor.pos.x+=dx;else if(!blocked(actor.pos.x,actor.pos.z+dz))actor.pos.z+=dz;actor.group.position.x=actor.pos.x;actor.group.position.z=actor.pos.z}
 function nearestTarget(from,includePlayer=true){let best=null,bd=Infinity;if(includePlayer&&player.alive){best=player;bd=distance(from,player.pos)}for(const a of allies){if(a.alive){const d=distance(from,a.pos);if(d<bd){best=a;bd=d}}}return {target:best,d:bd}}
 function walkablePoint(x,z){return !blocked(x,z)}
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const targetY=-.035+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
-function rakeTrailSegmentClear(ax,az,bx,bz,radius=.58){
- const dx=bx-ax,dz=bz-az,lenSq=dx*dx+dz*dz;
- for(const o of obstacles){
-  const reach=o.r+radius;
-  if(Math.max(ax,bx)<o.x-reach||Math.min(ax,bx)>o.x+reach||Math.max(az,bz)<o.z-reach||Math.min(az,bz)>o.z+reach)continue;
-  const t=THREE.MathUtils.clamp(((o.x-ax)*dx+(o.z-az)*dz)/(lenSq||1),0,1);
-  const ex=ax+dx*t-o.x,ez=az+dz*t-o.z;
-  if(ex*ex+ez*ez<reach*reach)return false;
- }
- return true;
-}
 const rakeObstacleViewCamera=new THREE.PerspectiveCamera(76,1,.1,160);
 // Real scene markers placed at fixed world coordinates around each obstacle.
 const rakeWorldCandidateGroup=new THREE.Group();rakeWorldCandidateGroup.name='Rake obstacle world candidates';scene.add(rakeWorldCandidateGroup);
@@ -183,7 +169,7 @@ function movePath(actor,speed,dt){
  if(!actor?.pos||!actor.group||!goal)return false;
  const p=actor.pos,ud=actor.userData||(actor.userData={});
  const remaining=Math.hypot(goal.x-p.x,goal.z-p.z);
- if(remaining<.18){actor.obstacleCandidateStatus='at-target';ud.navWaypoint=null;return false;}
+ if(remaining<.18){actor.obstacleCandidateStatus='at-target';ud.worldCandidate=null;return false;}
  const frameDt=Math.min(Math.max(dt||0,0),.05);
  const step=Math.min(Math.max(0,speed*frameDt),remaining);
  if(step<=.0001)return false;
@@ -191,78 +177,54 @@ function movePath(actor,speed,dt){
  cam.position.set(p.x,p.y+1.55,p.z);
  cam.lookAt(goal.x,p.y+.9,goal.z);
  cam.updateMatrixWorld(true);cam.updateProjectionMatrix();
-
- // CAMERA VISIBILITY ONLY: the camera decides WHICH forest objects are seen.
- // Candidate positions are then generated in WORLD SPACE around each object's
- // own center. No screen-space steering, projection, or unprojection is used.
+ const frustum=new THREE.Frustum();
+ frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
  const visible=[],worldCandidates=[];
  const viewRange=Math.min(72,Math.max(28,remaining+8));
  const characterPositions=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)].filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
  for(const o of obstacles){
-  const dx=o.x-p.x,dz=o.z-p.z,distSq=dx*dx+dz*dz;
-  if(distSq>viewRange*viewRange)continue;
-  const projectedCenter=new THREE.Vector3(o.x,p.y+.9,o.z).project(cam);
-  // Frustum test only. This does not determine candidate placement.
-  if(projectedCenter.z< -1||projectedCenter.z>1||Math.abs(projectedCenter.x)>1||Math.abs(projectedCenter.y)>1)continue;
-  visible.push({worldX:o.x,worldZ:o.z,worldR:o.r});
-  // Complete world-space rings centered on THIS obstacle, not any actor.
+  const dx=o.x-p.x,dz=o.z-p.z;
+  if(dx*dx+dz*dz>viewRange*viewRange)continue;
+  if(!frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(o.x,p.y+.9,o.z),Math.max(.5,o.r))))continue;
+  visible.push(o);
   const radii=[o.r+.82,o.r+1.65,o.r+2.55];
-  for(let ring=0;ring<radii.length;ring++){
-   const radius=radii[ring];
-   for(let n=0;n<12;n++){
-    const angle=n*Math.PI/6;
-    const x=o.x+Math.cos(angle)*radius;
-    const z=o.z+Math.sin(angle)*radius;
-    if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<1.15))continue;
-    if(blocked(x,z,.62))continue;
-    worldCandidates.push({x,z,sourceX:o.x,sourceZ:o.z,ring,angle});
-   }
+  for(let ring=0;ring<radii.length;ring++)for(let n=0;n<16;n++){
+   const angle=n*Math.PI/8,radius=radii[ring];
+   const x=o.x+Math.cos(angle)*radius,z=o.z+Math.sin(angle)*radius;
+   if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<1.15)||blocked(x,z,.62))continue;
+   worldCandidates.push({x,z,sourceX:o.x,sourceZ:o.z,ring});
   }
  }
  if(actor.isRake)showRakeWorldCandidates(worldCandidates);
- const directClear=rakeTrailSegmentClear(p.x,p.z,goal.x,goal.z,.58);
- let waypoint=null;
- if(directClear){
-  ud.navWaypoint=null;
- }else{
-  const cached=ud.navWaypoint;
-  if(cached&&Math.hypot(cached.x-p.x,cached.z-p.z)>.8&&
-     !blocked(cached.x,cached.z,.62)&&
-     rakeTrailSegmentClear(p.x,p.z,cached.x,cached.z,.58)){
-   waypoint=cached;
-  }else{
-   ud.navWaypoint=null;
-   let bestScore=Infinity;
-   for(const c of worldCandidates){
-    if(!rakeTrailSegmentClear(p.x,p.z,c.x,c.z,.58))continue;
-    // Prefer a candidate that clears the obstacle and reconnects to the goal.
-    const toCandidate=Math.hypot(c.x-p.x,c.z-p.z);
-    const afterCandidate=Math.hypot(goal.x-c.x,goal.z-c.z);
-    const reconnects=rakeTrailSegmentClear(c.x,c.z,goal.x,goal.z,.58);
-    const progress=remaining-afterCandidate;
-    const score=toCandidate+afterCandidate-progress*.12-(reconnects?4:0)+c.ring*.08;
-    if(score<bestScore){bestScore=score;waypoint={x:c.x,z:c.z};}
-   }
-   if(waypoint)ud.navWaypoint=waypoint;
+ const directHeading=Math.atan2(goal.x-p.x,goal.z-p.z);
+ let destination=goal,usingCandidate=false;
+ let nx=p.x+Math.sin(directHeading)*step,nz=p.z+Math.cos(directHeading)*step;
+ if(blocked(nx,nz,.58)){
+  let best=null,bestScore=Infinity;
+  for(const c of worldCandidates){
+   const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz);
+   if(len<.15)continue;
+   const travel=Math.min(step,len),heading=Math.atan2(dx,dz);
+   const testX=p.x+Math.sin(heading)*travel,testZ=p.z+Math.cos(heading)*travel;
+   if(blocked(testX,testZ,.58))continue;
+   const score=Math.hypot(c.x-goal.x,c.z-goal.z)+len*.18+c.ring*.12;
+   if(score<bestScore){bestScore=score;best=c;}
   }
+  if(!best){
+   actor.obstacleCandidateStatus='no-clear-world-candidate';
+   ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;ud.worldCandidate=null;
+   return false;
+  }
+  destination=best;usingCandidate=true;
+  const dx=destination.x-p.x,dz=destination.z-p.z,heading=Math.atan2(dx,dz),travel=Math.min(step,Math.hypot(dx,dz));
+  nx=p.x+Math.sin(heading)*travel;nz=p.z+Math.cos(heading)*travel;
  }
- const destination=waypoint||goal;
- const dx=destination.x-p.x,dz=destination.z-p.z,len=Math.hypot(dx,dz);
- if(len<.12){ud.navWaypoint=null;actor.obstacleCandidateStatus='candidate-reached';return false;}
- const heading=Math.atan2(dx,dz);
- const travel=Math.min(step,len);
- const nx=p.x+Math.sin(heading)*travel,nz=p.z+Math.cos(heading)*travel;
- if(blocked(nx,nz,.58)||!rakeTrailSegmentClear(p.x,p.z,nx,nz,.58)){
-  actor.obstacleCandidateStatus='world-candidate-blocked';
-  ud.navWaypoint=null;
-  return false;
- }
- p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
- actor.group.rotation.y=heading;
- actor.obstacleCandidateStatus=waypoint?'visible-object-world-candidate':'direct-clear';
- ud.obstacleCandidateCount=worldCandidates.length;
- ud.visibleObstacleCount=visible.length;
- 
+ if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='candidate-step-rejected';ud.worldCandidate=null;return false;}
+ const heading=Math.atan2(nx-p.x,nz-p.z);
+ p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;actor.group.rotation.y=heading;
+ actor.obstacleCandidateStatus=usingCandidate?'moving-to-world-candidate':'direct-clear';
+ ud.worldCandidate=usingCandidate?{x:destination.x,z:destination.z}:null;
+ ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;
  return true;
 }
 function setPath(actor,target){
