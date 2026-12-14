@@ -226,15 +226,18 @@ function rakeChoose360ObjectEscape(actor,goal,agentRadius){
  return candidates[0]||null;
 }
 function buildOutpostRakeCameraTrail(actor,goal,agentRadius=.55){
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,len=Math.hypot(dx,dz)||1,dirX=dx/len,dirZ=dz/len,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,4);
- let blocker=null,best=Infinity;
- for(const o of near){const t=THREE.MathUtils.clamp(((o.x-p.x)*dirX+(o.z-p.z)*dirZ),0,len),side=Math.hypot(o.x-(p.x+dirX*t),o.z-(p.z+dirZ*t)),r=rakeObstacleAvoidRadius(o,agentRadius);if(t>0&&t<len&&side<r+1&&t<best){best=t;blocker=o;}}
- if(!blocker)return [{x:goal.x,z:goal.z}];
- const radius=rakeObstacleAvoidRadius(blocker,agentRadius)+.55,points=[];
- for(let i=0;i<72;i++){const a=i*Math.PI*2/72,q={x:blocker.x+Math.cos(a)*radius,z:blocker.z+Math.sin(a)*radius};if(rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,q.x,rakeFootHeight(actor.group),q.z,agentRadius,obstacles))points.push(q);}
- points.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z));
- const chosen=points.find(q=>rakeSegmentClear3D(q.x,rakeFootHeight(actor.group),q.z,goal.x,rakeFootHeight(actor.group),goal.z,agentRadius,obstacles));
- return chosen?[chosen,{x:goal.x,z:goal.z}]:[];
+ const p=actor.pos,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,6),route=[];let from={x:p.x,z:p.z};const y=rakeFootHeight(actor.group),handled=new Set();
+ for(let pass=0;pass<12;pass++){
+  let blocker=null,best=Infinity;
+  for(const o of near){if(handled.has(o))continue;const dx=goal.x-from.x,dz=goal.z-from.z,len=Math.hypot(dx,dz)||1,t=THREE.MathUtils.clamp(((o.x-from.x)*dx+(o.z-from.z)*dz)/(len*len),0,1),side=Math.hypot(o.x-(from.x+dx*t),o.z-(from.z+dz*t)),r=rakeObstacleAvoidRadius(o,agentRadius);if(t>0&&t<1&&side<r+.25&&t<best){best=t;blocker=o;}}
+  if(!blocker)break;
+  const radius=rakeObstacleAvoidRadius(blocker,agentRadius)+.62,points=[];
+  for(let i=0;i<72;i++){const a=i*Math.PI*2/72,q={x:blocker.x+Math.cos(a)*radius,z:blocker.z+Math.sin(a)*radius};if(rakeSegmentClear3D(from.x,y,from.z,q.x,y,q.z,agentRadius,obstacles))points.push(q);}
+  points.sort((a,b)=>Math.hypot(a.x-from.x,a.z-from.z)-Math.hypot(b.x-from.x,b.z-from.z));
+  const chosen=points.find(q=>{const dx=goal.x-q.x,dz=goal.z-q.z,len=Math.hypot(dx,dz)||1;return Math.hypot(blocker.x-(q.x+dx*.5),blocker.z-(q.z+dz*.5))>rakeObstacleAvoidRadius(blocker,agentRadius)+.2;});
+  handled.add(blocker);if(!chosen)continue;route.push(chosen);from=chosen;
+ }
+ route.push({x:goal.x,z:goal.z});return route;
 }
 function updateOutpostRakeTrailMonitor(actor){
  let c=document.getElementById('outpostRakeTrailMonitor');if(!c){c=document.createElement('canvas');c.id='outpostRakeTrailMonitor';c.width=250;c.height=180;Object.assign(c.style,{position:'fixed',right:'12px',bottom:'12px',width:'250px',height:'180px',zIndex:'30',background:'#07131b',border:'1px solid #43e8f0',pointerEvents:'none'});document.body.appendChild(c);}
