@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · TWO-RAY NAVIGATION · IDLE</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: target ray + navigation ray<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · COLLISION TRAIL · IDLE</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: collision-checked trail<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -249,132 +249,39 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12)return false;
- const heading=Number.isFinite(actor.heading)?actor.heading:group.rotation.y;
- // Smoothly blend the current steering vector toward each newly selected route.
- // The turn-rate limit remains authoritative, so interpolation cannot cause snapping.
- const interpolateSteeringHeading=(targetYaw)=>{
-  const currentX=Math.sin(heading),currentZ=Math.cos(heading);
-  const targetX=Math.sin(targetYaw),targetZ=Math.cos(targetYaw);
-  const alpha=1-Math.exp(-10*frameDt);
-  let vx=currentX+(targetX-currentX)*alpha,vz=currentZ+(targetZ-currentZ)*alpha;
-  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
-  const blendedYaw=Math.atan2(vx,vz);
-  const turn=Math.atan2(Math.sin(blendedYaw-heading),Math.cos(blendedYaw-heading));
-  return heading+THREE.MathUtils.clamp(turn,-7*frameDt,7*frameDt);
- };
- const dirX=dx/distance,dirZ=dz/distance,footY=rakeFootHeight(group),originY=footY+1.05;
-
- // Camera projection controls only the extra width of the ray-search arc.
- // It never supplies a movement direction or overrides world-space clearance.
- camera.updateMatrixWorld(true);
- const projectionView=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
- const cameraFrustum=new THREE.Frustum().setFromProjectionMatrix(projectionView);
- const projectedSphere=new THREE.Sphere();let projectedObstacleCount=0,behindRakeObstacleCount=0;
- const rakeForwardX=Math.sin(heading),rakeForwardZ=Math.cos(heading),projectedObstacles=[];
- for(const o of obstacles){
-  const obstacleY=Number.isFinite(o.height)?o.height*.5:Math.max(.5,o.r||.7);
-  const horizontalRadius=Math.max(o.r||.7,o.halfX||0,o.halfZ||0);
-  const fromRakeX=o.x-p.x,fromRakeZ=o.z-p.z,forwardDistance=fromRakeX*rakeForwardX+fromRakeZ*rakeForwardZ;
-  if(forwardDistance < -horizontalRadius){behindRakeObstacleCount++;continue}
-  const verticalRadius=Number.isFinite(o.height)?o.height*.5:horizontalRadius;
-  projectedSphere.center.set(o.x,obstacleY,o.z);projectedSphere.radius=Math.hypot(horizontalRadius,verticalRadius);
-  if(cameraFrustum.intersectsSphere(projectedSphere)){projectedObstacleCount++;projectedObstacles.push({x:o.x,z:o.z,r:horizontalRadius,record:o})}
+ const footY=rakeFootHeight(group),distance=Math.hypot(goal.x-p.x,goal.z-p.z);
+ if(distance<.12){ud.rakeNavigationMode='trail-arrived';return false;}
+ const sameGoal=actor.cameraTrailGoal&&Math.hypot(actor.cameraTrailGoal.x-goal.x,actor.cameraTrailGoal.z-goal.z)<1.35;
+ if(!sameGoal||!Array.isArray(actor.cameraTrail)||!actor.cameraTrail.length){
+  actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);
+  actor.cameraTrailIndex=0;actor.cameraTrailGoal={x:goal.x,z:goal.z};
  }
- const corridorDistance=o=>{const along=THREE.MathUtils.clamp((o.x-p.x)*dirX+(o.z-p.z)*dirZ,0,distance);return Math.hypot(o.x-(p.x+dirX*along),o.z-(p.z+dirZ*along))};
- const orderedProjected=projectedObstacles.slice().sort((a,b)=>corridorDistance(a)-corridorDistance(b)),cluster=[];
- if(orderedProjected.length){const seed=orderedProjected[0],pending=[seed],used=new Set([seed.record]);while(pending.length){const current=pending.pop();cluster.push(current);for(const candidate of orderedProjected){if(used.has(candidate.record))continue;if(Math.hypot(candidate.x-current.x,candidate.z-current.z)<=current.r+candidate.r+2.2){used.add(candidate.record);pending.push(candidate)}}}}
- let clusterCenterX=p.x+dirX*Math.min(3,distance),clusterCenterZ=p.z+dirZ*Math.min(3,distance),clusterOrbitRadius=1.15;
- if(cluster.length){let weightTotal=0;clusterCenterX=0;clusterCenterZ=0;for(const o of cluster){const weight=1/Math.max(1,corridorDistance(o)+.5);clusterCenterX+=o.x*weight;clusterCenterZ+=o.z*weight;weightTotal+=weight}clusterCenterX/=weightTotal;clusterCenterZ/=weightTotal;let outerRadius=0;for(const o of cluster)outerRadius=Math.max(outerRadius,Math.hypot(o.x-clusterCenterX,o.z-clusterCenterZ)+o.r);clusterOrbitRadius=Math.max(1.15,outerRadius+agentRadius+.75+Math.max(0,cluster.length-1)*.32)}
- ud.rakeProjectedObstacleCount=projectedObstacleCount;ud.rakeSteeringClusterCount=cluster.length;
- ud.rakeSteeringClusterX=clusterCenterX;ud.rakeSteeringClusterZ=clusterCenterZ;ud.rakeSteeringCircleRadius=clusterOrbitRadius;
-
- let desiredYaw=Math.atan2(dx,dz);
- if(actor.group===rake){
-  const same=actor.cameraTrailGoal&&Math.hypot(actor.cameraTrailGoal.x-goal.x,actor.cameraTrailGoal.z-goal.z)<1;
-  if(!same||!actor.cameraTrail?.length||actor.cameraTrailRefresh<=0){actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);actor.cameraTrailIndex=0;actor.cameraTrailGoal={x:goal.x,z:goal.z};actor.cameraTrailRefresh=.2;}
-  actor.cameraTrailRefresh=Math.max(0,(actor.cameraTrailRefresh||0)-frameDt);
-  let ti=actor.cameraTrailIndex||0;while(ti<actor.cameraTrail.length-1&&Math.hypot(actor.cameraTrail[ti].x-p.x,actor.cameraTrail[ti].z-p.z)<.62)ti++;actor.cameraTrailIndex=ti;
-  const wp=actor.cameraTrail[ti]||goal;desiredYaw=Math.atan2(wp.x-p.x,wp.z-p.z);updateOutpostRakeTrailMonitor(actor);
- }
- const corridorRadius=Math.max(.22,agentRadius*.72);let recordBlockers=0;
- for(const o of obstacles){
-  const along=(o.x-p.x)*dirX+(o.z-p.z)*dirZ;
-  if(along<=.05||along>=distance-.05)continue;
-  const side=Math.hypot(o.x-(p.x+dirX*along),o.z-(p.z+dirZ*along));
-  if(side<=rakeObstacleAvoidRadius(o,0)+corridorRadius)recordBlockers++;
- }
- const step=Math.min(speed*frameDt,distance);
- const directX=p.x+dirX*step,directZ=p.z+dirZ*step;
- const targetBlocked=recordBlockers>0||
-  !rakeSegmentClear3D(p.x,footY,p.z,directX,firetowerGroundHeight(directX,directZ),directZ,agentRadius,obstacles);
- ud.rakeTargetBlocked=targetBlocked;ud.rakeTargetBlockerCount=recordBlockers;
-
- // Screen-visible objects alone control detour timing; target line-of-sight
- // never releases the route lock. Direct pursuit resumes only at timer zero.
- let steeringTimeRemaining=Math.max(0,(ud.rakeSteeringTimeRemaining||0)-frameDt);
- const steeringTimeBudget=projectedObstacleCount;
- const previousProjectedCount=ud.rakeSteeringLastProjectedCount||0;
- if(ud.rakeLockedSteeringHeading==null&&projectedObstacleCount>0){
-  steeringTimeRemaining=Math.max(steeringTimeRemaining,steeringTimeBudget);
- }else if(projectedObstacleCount>previousProjectedCount&&ud.rakeLockedSteeringHeading!=null){
-  steeringTimeRemaining+=(projectedObstacleCount-previousProjectedCount);
- }
- ud.rakeSteeringLastProjectedCount=projectedObstacleCount;
- if(steeringTimeRemaining<=0){
-  steeringTimeRemaining=0;ud.rakeLockedSteeringHeading=null;
- }
- ud.rakeSteeringTimeRemaining=steeringTimeRemaining;
- ud.rakeSteeringTimeBudget=steeringTimeBudget;
-
- let chosen=null,navigationActive=steeringTimeRemaining>0;
- if(navigationActive&&Number.isFinite(ud.rakeLockedSteeringHeading)){
-  const lockedYaw=ud.rakeLockedSteeringHeading,nextHeading=interpolateSteeringHeading(lockedYaw);
-  const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
-  if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
-   chosen={x:nx,z:nz,heading:nextHeading};
-  }else{
-   // The held direction became blocked. Drop only that heading and let the
-   // full navigation-ray fan choose a fresh route this frame; never wait
-   // motionless for the old heading to become clear again.
-   ud.rakeLockedSteeringHeading=null;
-   ud.rakeNavigationMode='collision-reselect';
-   navigationActive=true;
+ let index=actor.cameraTrailIndex||0;
+ while(index<actor.cameraTrail.length-1&&Math.hypot(actor.cameraTrail[index].x-p.x,actor.cameraTrail[index].z-p.z)<.72)index++;
+ actor.cameraTrailIndex=index;
+ let waypoint=actor.cameraTrail[index]||goal;
+ let wx=waypoint.x-p.x,wz=waypoint.z-p.z,waypointDistance=Math.hypot(wx,wz);
+ if(waypointDistance<.08){ud.rakeNavigationMode='trail-arrived';return false;}
+ let heading=Math.atan2(wx,wz);
+ const step=Math.min(speed*frameDt,waypointDistance);
+ let nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
+ if(!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
+  actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);
+  actor.cameraTrailIndex=0;waypoint=actor.cameraTrail[0]||goal;
+  wx=waypoint.x-p.x;wz=waypoint.z-p.z;waypointDistance=Math.hypot(wx,wz);
+  heading=Math.atan2(wx,wz);
+  const retryStep=Math.min(speed*frameDt,waypointDistance);
+  nx=p.x+Math.sin(heading)*retryStep;nz=p.z+Math.cos(heading)*retryStep;
+  if(!waypointDistance||!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
+   ud.rakeNavigationMode='trail-blocked';updateOutpostRakeTrailMonitor(actor);return false;
   }
  }
- if(!navigationActive){
-  const nextHeading=interpolateSteeringHeading(desiredYaw);
-  const nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
-  if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
-  else navigationActive=true;
- }
- if(navigationActive&&!chosen){
-  // Screen-visible obstacle count controls lock duration. Candidate headings
-  // are accepted only by the existing swept-volume collision test.
-  const candidates=[];
-  for(const degrees of [0,12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
-   const yaw=desiredYaw+THREE.MathUtils.degToRad(degrees),vx=Math.sin(yaw),vz=Math.cos(yaw);
-   const nextHeading=interpolateSteeringHeading(yaw),nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
-   if(!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))continue;
-   const progress=distance-Math.hypot(goal.x-nx,goal.z-nz),alignment=vx*dirX+vz*dirZ;
-   const turn=Math.abs(Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading)));
-   candidates.push({yaw,score:progress*2.4+alignment*.8-turn*.18});
-  }
-  candidates.sort((a,b)=>b.score-a.score);ud.rakeCollisionCandidateCount=candidates.length;
-  const best=candidates[0];
-  if(best){
-   ud.rakeLockedSteeringHeading=best.yaw;
-   ud.rakeSteeringTimeRemaining=steeringTimeRemaining;
-   const nextHeading=interpolateSteeringHeading(best.yaw),nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
-   if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
-  }
- }
- if(!chosen){ud.rakeNavigationMode='collision-blocked';return false}
- p.x=chosen.x;p.z=chosen.z;group.position.x=chosen.x;group.position.z=chosen.z;
- actor.heading=chosen.heading;group.rotation.y=chosen.heading;
- actor.steerX=Math.sin(chosen.heading);actor.steerZ=Math.cos(chosen.heading);
- ud.rakeNavigationMode=navigationActive?'collision-navigation':'direct-trail-chase';
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
+ actor.heading=heading;group.rotation.y=heading;
+ actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
+ ud.rakeNavigationMode='following-trail';
+ ud.rakeProjectedObstacleCount=0;ud.rakeSteeringClusterCount=0;ud.rakeSteeringArcCandidateCount=0;
+ updateOutpostRakeTrailMonitor(actor);
  return true;
 }const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 
@@ -496,7 +403,7 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat){rakeToggleCandidateGizmos();notice(rakeCandidateGizmosVisible?'RAYCAST GIZMOS · ON':'RAYCAST GIZMOS · OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat){rakeToggleCandidateGizmos();notice(rakeCandidateGizmosVisible?'TRAIL DEBUG · ON':'TRAIL DEBUG · OFF')}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
@@ -609,6 +516,6 @@ function updatePlayer(dt){
  p.y+=playerVerticalVelocity*dt;
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';const projectedCount=rake?.userData?.rakeProjectedObstacleCount||0,clusterCount=rake?.userData?.rakeSteeringClusterCount||0;document.getElementById('rakeNav').textContent='NAV · TWO-RAY · '+(navMode==='direct-ray-chase'?'DIRECT CHASE':navMode==='ray-navigation'?'OBSTACLE ORBIT':navMode==='ray-navigation-blocked'?'BLOCKED':navMode==='ray-navigation-turning'?'TURNING':navMode==='simple-attacking'?'ATTACKING':'IDLE')+' · CLUSTER ORBIT R '+(rake?.userData?.rakeSteeringCircleRadius||1.15).toFixed(2)+' · CLUSTER '+clusterCount+'/'+projectedCount+' · RAYS '+(rake?.userData?.rakeSteeringArcCandidateCount||0);}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · COLLISION TRAIL · '+(navMode==='following-trail'?'FOLLOWING TRAIL':navMode==='trail-blocked'?'TRAIL BLOCKED':navMode==='simple-attacking'?'ATTACKING':navMode==='trail-arrived'?'AT WAYPOINT':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
