@@ -231,74 +231,85 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
  const footY=rakeFootHeight(group),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12){ud.rakeNavigationMode='screen-arrived';return false;}
- const desired=Math.atan2(dx,dz),local=rakeNearbyObstacles(p.x,p.z,p.x,p.z,14);
- // Project visible obstacle footprints through a virtual perspective camera
- // aimed toward the current target. No navigation rays or route trails.
+ if(distance<.12){ud.rakeNavigationMode='camera-candidates-arrived';return false;}
+ // Build a perspective view from the NPC toward its current target. Only
+ // obstacles inside this camera frustum are allowed to create world candidates.
  const cam=outpostScreenCamera;
  cam.position.set(p.x,footY+1.35,p.z);
  cam.lookAt(goal.x,footY+1.35,goal.z);
  cam.updateMatrixWorld(true);cam.updateProjectionMatrix();
- const projected=[];
+ const frustum=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
+ const local=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,34);
+ const visible=[];
  for(const o of local){
   const base=firetowerGroundHeight(o.x,o.z);
   const centerY=base+Math.min(2.4,Math.max(.45,(o.height||1.4)*.34));
-  const center=new THREE.Vector3(o.x,centerY,o.z).project(cam);
-  if(center.z< -1||center.z>1||Math.abs(center.x)>1.35||Math.abs(center.y)>1.35)continue;
-  const radius=rakeObstacleAvoidRadius(o,agentRadius);
-  const edge=new THREE.Vector3(o.x+radius,centerY,o.z).project(cam);
-  projected.push({x:center.x,y:center.y,r:Math.max(.012,Math.hypot(edge.x-center.x,edge.y-center.y))*1.18});
+  const sphere=new THREE.Sphere(new THREE.Vector3(o.x,centerY,o.z),Math.max(.5,rakeObstacleAvoidRadius(o,agentRadius)));
+  if(frustum.intersectsSphere(sphere))visible.push(o);
  }
- const startScreen=new THREE.Vector3(p.x,footY+.18,p.z).project(cam);
- let best=null,bestScore=Infinity;
- const candidates=[];
- for(let offset=-170;offset<=170;offset+=10){
-  const heading=desired+offset*Math.PI/180,ux=Math.sin(heading),uz=Math.cos(heading);
-  const step=Math.min(Math.max(.35,speed*frameDt*2.2),distance);
-  const nx=p.x+ux*step,nz=p.z+uz*step,ny=firetowerGroundHeight(nx,nz);
-  if(!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,ny,agentRadius,1.9))continue;
-  if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,local))continue;
-  const endScreen=new THREE.Vector3(nx,ny+.18,nz).project(cam);
-  if(endScreen.z< -1||endScreen.z>1)continue;
-  const vx=endScreen.x-startScreen.x,vy=endScreen.y-startScreen.y,vLen=vx*vx+vy*vy;
-  let screenPenalty=0,blocked=false;
-  for(const o of projected){
-   const t=THREE.MathUtils.clamp(((o.x-startScreen.x)*vx+(o.y-startScreen.y)*vy)/(vLen||1),0,1);
-   const gap=Math.hypot(o.x-(startScreen.x+vx*t),o.y-(startScreen.y+vy*t))-o.r;
-   if(gap<.018){blocked=true;break;}
-   if(gap<.13)screenPenalty+=(.13-gap)*5;
+ const candidates=[],seen=new Set();
+ // Candidate positions are generated around each visible obstacle, never
+ // around the Rake, player, or survivors.
+ for(const o of visible){
+  const base=firetowerGroundHeight(o.x,o.z);
+  const radius=rakeObstacleAvoidRadius(o,agentRadius)+.42;
+  for(let k=0;k<20;k++){
+   const angle=k*Math.PI*2/20;
+   const x=o.x+Math.cos(angle)*radius,z=o.z+Math.sin(angle)*radius;
+   const key=Math.round(x*4)+','+Math.round(z*4);
+   if(seen.has(key))continue;seen.add(key);
+   const y=firetowerGroundHeight(x,z);
+   if(!groundPointWalkable(x,z)||firetowerBeamBlocks(x,z,y,agentRadius,1.9))continue;
+   let overlaps=false;
+   for(const other of local){
+    if(other===o)continue;
+    const reach=rakeObstacleAvoidRadius(other,agentRadius),ox=x-other.x,oz=z-other.z;
+    if(ox*ox+oz*oz<reach*reach){overlaps=true;break}
+   }
+   if(overlaps)continue;
+   candidates.push({x,y,z,obstacle:o});
   }
-  if(blocked)continue;
-  const remaining=Math.hypot(goal.x-nx,goal.z-nz),turn=Math.abs(Math.atan2(Math.sin(heading-desired),Math.cos(heading-desired)));
-  const score=remaining+turn*.72+screenPenalty*7;
-  const candidate={x:nx,y:ny,z:nz,score,heading};
-  candidates.push(candidate);
-  if(score<bestScore){bestScore=score;best=candidate;}
  }
- if(!best){
-  const escape=rakeChoose360ObjectEscape(actor,goal,agentRadius);
-  if(escape){
-   const ex=escape.x-p.x,ez=escape.z-p.z,eh=Math.atan2(ex,ez),step=Math.min(speed*frameDt,Math.hypot(ex,ez));
-   p.x+=Math.sin(eh)*step;p.z+=Math.cos(eh)*step;
-   group.position.x=p.x;group.position.z=p.z;actor.heading=eh;group.rotation.y=eh;
-   ud.rakeNavigationMode='screen-recovery';return true;
+ // Prefer the direct target when its full world-space route is clear.
+ let chosen=null,chosenScore=Infinity;
+ if(rakeSegmentClear3D(p.x,footY,p.z,goal.x,firetowerGroundHeight(goal.x,goal.z),goal.z,agentRadius,local)){
+  chosen={x:goal.x,y:firetowerGroundHeight(goal.x,goal.z),z:goal.z};
+ }else{
+  for(const candidate of candidates){
+   const travel=Math.hypot(candidate.x-p.x,candidate.z-p.z);
+   if(travel<.28||travel>Math.max(18,distance*.82))continue;
+   if(!rakeSegmentClear3D(p.x,footY,p.z,candidate.x,candidate.y,candidate.z,agentRadius,local))continue;
+   const remaining=Math.hypot(goal.x-candidate.x,goal.z-candidate.z);
+   const progress=distance-remaining;
+   if(progress<.08)continue;
+   const routeClear=rakeSegmentClear3D(candidate.x,candidate.y,candidate.z,goal.x,firetowerGroundHeight(goal.x,goal.z),goal.z,agentRadius,local);
+   const score=travel+remaining*1.08+(routeClear?0:3.5);
+   if(score<chosenScore){chosenScore=score;chosen=candidate}
   }
-  ud.rakeNavigationMode='screen-no-clear-direction';return false;
  }
- const mx=best.x-p.x,mz=best.z-p.z,moveDistance=Math.hypot(mx,mz);
+ if(!chosen){
+  ud.rakeNavigationMode='camera-candidates-no-clear-route';
+  ud.rakeVisibleObstacleCount=visible.length;ud.rakeWorldCandidateCount=candidates.length;
+  if(rakeCandidateGizmosVisible)rakeUpdateCandidateGizmos(candidates,null,actor);
+  return false;
+ }
+ const mx=chosen.x-p.x,mz=chosen.z-p.z,moveDistance=Math.hypot(mx,mz);
+ if(moveDistance<.08){ud.rakeNavigationMode='camera-candidates-rechecking';return false}
  const step=Math.min(speed*frameDt,moveDistance),heading=Math.atan2(mx,mz);
- const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step,nextY=firetowerGroundHeight(nx,nz);
- if(!rakeSegmentClear3D(p.x,footY,p.z,nx,nextY,nz,agentRadius,local)){
-  ud.rakeNavigationMode='screen-rechecking';return false;
+ const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step,ny=firetowerGroundHeight(nx,nz);
+ if(!rakeSegmentClear3D(p.x,footY,p.z,nx,ny,nz,agentRadius,local)){
+  ud.rakeNavigationMode='camera-candidates-rejected-blocked';
+  return false;
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  actor.heading=heading;group.rotation.y=heading;
  actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- ud.rakeNavigationMode='screen-space-steering';
- ud.rakeProjectedObstacleCount=projected.length;ud.rakeScreenCandidateCount=candidates.length;
- if(rakeCandidateGizmosVisible)rakeUpdateCandidateGizmos(candidates,best,actor);
+ ud.rakeNavigationMode=chosen.obstacle?'camera-world-candidates':'camera-direct-clear';
+ ud.rakeVisibleObstacleCount=visible.length;ud.rakeWorldCandidateCount=candidates.length;
+ if(rakeCandidateGizmosVisible)rakeUpdateCandidateGizmos(candidates,chosen,actor);
  return true;
-}const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
+}
+const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 
 // Modular firetower: visible structural beams, collidable supports, a real stair run,
 // and a continuous walkable ramp-height surface beneath the stair treads.
