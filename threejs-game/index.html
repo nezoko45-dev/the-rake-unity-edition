@@ -147,8 +147,7 @@ function blocked(x,z,radius=0){return obstacles.some(o=>Math.hypot(x-o.x,z-o.z)<
 function clearMove(actor,dx,dz){const nx=actor.pos.x+dx,nz=actor.pos.z+dz;if(!blocked(nx,nz)){actor.pos.x=nx;actor.pos.z=nz}else if(!blocked(actor.pos.x+dx,actor.pos.z))actor.pos.x+=dx;else if(!blocked(actor.pos.x,actor.pos.z+dz))actor.pos.z+=dz;actor.group.position.x=actor.pos.x;actor.group.position.z=actor.pos.z}
 function nearestTarget(from,includePlayer=true){let best=null,bd=Infinity;if(includePlayer&&player.alive){best=player;bd=distance(from,player.pos)}for(const a of allies){if(a.alive){const d=distance(from,a.pos);if(d<bd){best=a;bd=d}}}return {target:best,d:bd}}
 function walkablePoint(x,z){return !blocked(x,z)}
-const rakeGroundRay=new THREE.Raycaster();const rakeGroundOrigin=new THREE.Vector3();const rakeGroundDown=new THREE.Vector3(0,-1,0);
-function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const x=actor.pos.x,z=actor.pos.z;rakeGroundOrigin.set(x,120,z);rakeGroundRay.set(rakeGroundOrigin,rakeGroundDown);rakeGroundRay.far=240;const hits=rakeGroundRay.intersectObject(ground,false);if(!hits.length)return;const targetY=hits[0].point.y+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
+function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const targetY=-.035+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
 function rakeTrailSegmentClear(ax,az,bx,bz,radius=.58){
  const length=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(length/.12));
@@ -206,56 +205,14 @@ function rakeGetNavigationChain(actor,goal){
   return rakeSetRouteLine(actor,[{x:actor.pos.x,z:actor.pos.z},...chain]).slice(1);
 }
 
-function rakePerspectiveScreenSteering(actor,goal,step){
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),targetYaw=Math.atan2(dx,dz);
- const ud=actor.userData||(actor.userData={}),heading=Number.isFinite(actor.group?.rotation?.y)?actor.group.rotation.y:targetYaw;
- const camera=actor.navigationPerspectiveCamera||(actor.navigationPerspectiveCamera=new THREE.PerspectiveCamera(100,1.5,.12,42));
- camera.aspect=1.5;camera.fov=100;camera.near=.12;camera.far=42;
- camera.position.set(p.x,(p.y||0)+1.25,p.z);camera.rotation.set(-.12,targetYaw+Math.PI,0,'YXZ');
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const point=new THREE.Vector3();let count=0;
- for(const o of obstacles){
-  if(Math.hypot(o.x-p.x,o.z-p.z)>28)continue;
-  const y=Number.isFinite(o.height)?o.height*.5:Math.max(.5,o.r||.7);
-  point.set(o.x,y,o.z).project(camera);
-  if(point.z>=-1&&point.z<=1&&Math.abs(point.x)<=1&&Math.abs(point.y)<=1)count++;
- }
- ud.perspectiveObjectCount=count;ud.screenSteeringObstacleCount=count;
- let timer=Math.max(0,(ud.mainSteeringTimer||0)-step/(actor.speed||7)),last=ud.mainSteeringLastCount||0;
- if(count===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedYaw=null;timer=0;last=0;}
- else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;timer=count;last=count;}
- else if(count>last){timer+=count-last;last=count;}
- ud.mainSteeringLastCount=last;ud.mainSteeringTimer=timer;ud.mainSteeringTimeBudget=count;
- const probe=Math.max(step,Math.min(2.8,Math.max(1.2,step*3)));
- const clear=yaw=>{const d={x:Math.sin(yaw),z:Math.cos(yaw)},end={x:p.x+d.x*probe,z:p.z+d.z*probe};return rakeTrailSegmentClear(p.x,p.z,end.x,end.z,.58);};
- if(count>0&&timer>0&&Number.isFinite(ud.mainSteeringLockedYaw)&&clear(ud.mainSteeringLockedYaw)){
-  actor.screenSteeringStatus='locked-collision-detour';return {x:Math.sin(ud.mainSteeringLockedYaw),z:Math.cos(ud.mainSteeringLockedYaw)};
- }
- if(Number.isFinite(ud.mainSteeringLockedYaw)&&!clear(ud.mainSteeringLockedYaw)){ud.mainSteeringLockedYaw=null;actor.screenSteeringStatus='collision-blocked-reselect';}
- let chosen=clear(targetYaw)?targetYaw:null;
- if(chosen===null){
-  let bestScore=-Infinity;
-  for(const degrees of [12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
-   const yaw=targetYaw+THREE.MathUtils.degToRad(degrees);if(!clear(yaw))continue;
-   const score=Math.cos(Math.atan2(Math.sin(yaw-targetYaw),Math.cos(yaw-targetYaw)))*3-Math.abs(degrees)*.002;
-   if(score>bestScore){bestScore=score;chosen=yaw;}
-  }
- }
- if(chosen===null){actor.screenSteeringStatus='collision-blocked';return null;}
- if(count>0&&timer>0){ud.mainSteeringLockedYaw=chosen;actor.screenSteeringStatus='locked-ray-detour';}
- else actor.screenSteeringStatus='direct-ray-chase';
- actor.screenSteerYaw=chosen;return {x:Math.sin(chosen),z:Math.cos(chosen)};
-}
-
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
  const p=actor.pos,step=Math.min(Math.max(0,speed*dt),Math.hypot(goal.x-p.x,goal.z-p.z),1.05),ud=actor.userData||(actor.userData={});
  if(step<=.0001)return false;
  const same=ud.cameraTrailGoal&&Math.hypot(ud.cameraTrailGoal.x-goal.x,ud.cameraTrailGoal.z-goal.z)<1.1;
- if(!same||!Array.isArray(ud.cameraTrail)||!ud.cameraTrail.length||ud.cameraTrailAt<=0){
-  ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;ud.cameraTrailGoal={x:goal.x,z:goal.z};ud.cameraTrailAt=.22;
+ if(!same||!Array.isArray(ud.cameraTrail)||!ud.cameraTrail.length){
+  ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;ud.cameraTrailGoal={x:goal.x,z:goal.z};
  }
- ud.cameraTrailAt=Math.max(0,(ud.cameraTrailAt||0)-dt);
  let index=ud.cameraTrailIndex||0;
  while(index<ud.cameraTrail.length-1&&Math.hypot(ud.cameraTrail[index].x-p.x,ud.cameraTrail[index].z-p.z)<.62)index++;
  ud.cameraTrailIndex=index;
@@ -463,7 +420,7 @@ if(target){
 }
 floatRakeAboveGround(rake,dt)}
 function updateDayNight(){const t=elapsed%DAY_LENGTH;const isNight=t>=DAY_LENGTH*.25;if(isNight!==night){night=isNight;notify(night?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');}const k=night?1:0;scene.background.lerpColors(new THREE.Color(0x91a9b3),new THREE.Color(0x000000),k);scene.fog.color.copy(scene.background);scene.fog.near=night?2:48;scene.fog.far=night?24:150;sun.intensity=night?0:2.2;ambientLight.intensity=night?0.015:2.6;ambientLight.color.set(night?0x020309:0xd8e7f0);ambientLight.groundColor.set(night?0x000000:0x3d4932);fire.intensity=night?2:5;flashlight.intensity=flashlightOn?95:0}
-const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: PERSPECTIVE SCREEN-SPACE</b><br>Steering status: '+(rake.screenSteeringStatus==='active'?'ACTIVE':rake.screenSteeringStatus==='blocked'?'BLOCKED — NO SAFE DIRECTION':'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
+const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: COLLISION-CHECKED TRAIL</b><br>Steering status: '+(rake.screenSteeringStatus==='following-camera-trail'?'FOLLOWING TRAIL':rake.screenSteeringStatus==='trail-blocked'||rake.screenSteeringStatus==='trail-collision-guard'?'TRAIL BLOCKED':'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
