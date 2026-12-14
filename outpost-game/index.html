@@ -113,17 +113,43 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
- const step=Math.min(speed*frameDt,distance),nx=p.x+dx/distance*step,nz=p.z+dz/distance*step,ny=firetowerGroundHeight(nx,nz);
- // Clean baseline: move directly toward the goal only when the complete next
- // step is clear. No candidate generation, camera projection, route search,
- // steering arcs, trails, or recovery navigation.
+ const cam=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(76,1.5,.1,42));
+ const goalYaw=Math.atan2(dx,dz),baseY=group.position.y||0;
+ cam.aspect=1.5;cam.fov=76;cam.near=.1;cam.far=42;
+ cam.position.set(p.x,baseY+1.5,p.z);cam.rotation.set(-.08,goalYaw+Math.PI,0,'YXZ');
+ cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const projected=new THREE.Vector3(),visible=rakeNearbyObstacles(p.x-42,p.z-42,p.x+42,p.z+42,2);
+ let best=null,bestScore=Infinity;
+ ud.candidatePositions=[];ud.candidateClearPositions=[];
+ for(const o of visible){
+  const oy=Number.isFinite(o.height)?o.height*.5:.8;
+  projected.set(o.x,oy,o.z).project(cam);
+  if(projected.z < -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)continue;
+  const pad=rakeObstacleAvoidRadius(o,agentRadius)+.42;
+  // Sixteen candidate positions distributed around every obstacle in view.
+  for(let i=0;i<16;i++){
+   const angle=i*Math.PI/8,x=o.x+Math.cos(angle)*pad,z=o.z+Math.sin(angle)*pad;
+   ud.candidatePositions.push({x,z});
+   const clear=obstacleClear(x,z,agentRadius)&&!firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),agentRadius,1.9);
+   if(!clear)continue;
+   ud.candidateClearPositions.push({x,z});
+   const head=Math.hypot(x-p.x,z-p.z),tail=Math.hypot(goal.x-x,goal.z-z);
+   const yaw=Math.atan2(x-p.x,z-p.z),turn=Math.atan2(Math.sin(yaw-goalYaw),Math.cos(yaw-goalYaw));
+   const score=head+tail*1.08+turn*turn*.18;
+   if(score<bestScore){bestScore=score;best={x,z,yaw}}
+  }
+ }
+ // If no visible obstacle blocks the chase, keep the direct target heading.
+ let heading=best?best.yaw:goalYaw;
+ const step=Math.min(speed*frameDt,distance);
+ const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step,ny=firetowerGroundHeight(nx,nz);
  if(!obstacleClear(nx,nz,agentRadius)||firetowerBeamBlocks(nx,nz,ny,agentRadius,1.9)){
-  ud.rakeNavigationMode='direct-blocked';return false;
+  ud.rakeNavigationMode='candidate-step-blocked';return false;
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- actor.heading=Math.atan2(dx,dz);group.rotation.y=actor.heading;
- actor.steerX=Math.sin(actor.heading);actor.steerZ=Math.cos(actor.heading);
- ud.rakeNavigationMode='direct-move';
+ actor.heading=heading;group.rotation.y=heading;
+ actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
+ ud.rakeNavigationMode=best?'camera-obstacle-candidates':'direct-move';
  return true;
 }
 const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
