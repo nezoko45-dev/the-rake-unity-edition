@@ -248,7 +248,9 @@ function movePath(actor,speed,dt){
     const x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
     if(blocked(x,z,.62))continue;
     const cp=new THREE.Vector3(x,p.y+.2,z).project(cam);
-    worldCandidates.push({x,z,screenX:cp.x,screenY:cp.y,sourceX:o.x,sourceZ:o.z});
+    // Keep only candidates that are themselves inside the camera view.
+    if(cp.z< -1||cp.z>1||Math.abs(cp.x)>1||Math.abs(cp.y)>1)continue;
+    worldCandidates.push({x,z,screenX:cp.x,screenY:cp.y,sourceX:o.x,sourceZ:o.z,ring,angle:a});
    }
   }
  }
@@ -267,12 +269,12 @@ function movePath(actor,speed,dt){
    let bestScore=Infinity;
    for(const c of worldCandidates){
     if(!rakeTrailSegmentClear(p.x,p.z,c.x,c.z,.58))continue;
-    // Prefer candidates that move around the obstacle and keep progress
-    // toward the current target; no fixed angular sweep around the Rake.
+    // Prefer a candidate that clears the obstacle and reconnects to the goal.
     const toCandidate=Math.hypot(c.x-p.x,c.z-p.z);
     const afterCandidate=Math.hypot(goal.x-c.x,goal.z-c.z);
-    const progress=(remaining-afterCandidate);
-    const score=toCandidate+afterCandidate-progress*.12;
+    const reconnects=rakeTrailSegmentClear(c.x,c.z,goal.x,goal.z,.58);
+    const progress=remaining-afterCandidate;
+    const score=toCandidate+afterCandidate-progress*.12-(reconnects?4:0)+c.ring*.08;
     if(score<bestScore){bestScore=score;waypoint={x:c.x,z:c.z};}
    }
    if(waypoint)ud.navWaypoint=waypoint;
@@ -307,8 +309,9 @@ function updateScreenNavMonitor(actor,visible,candidates,best){
  ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#07131b';ctx.fillRect(0,0,canvas.width,canvas.height);
  ctx.strokeStyle='#304652';ctx.strokeRect(8,22,canvas.width-16,canvas.height-32);
  for(const o of visible){const x=cx+o.x*95,y=cy-o.y*65,r=Math.max(3,o.r*95);ctx.fillStyle='#788893';ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
- for(const c of candidates){ctx.fillStyle='#40aeb7';ctx.beginPath();ctx.arc(cx+(c.x-actor.pos.x)*13,cy+(c.z-actor.pos.z)*13,2,0,Math.PI*2);ctx.fill();}
- if(best){ctx.fillStyle='#ffe08a';ctx.beginPath();ctx.arc(cx+(best.x-actor.pos.x)*13,cy+(best.z-actor.pos.z)*13,4,0,Math.PI*2);ctx.fill();}
+ // Obstacles and their candidate points share the same camera-screen coordinates.
+ for(const c of candidates){ctx.fillStyle='#40aeb7';ctx.beginPath();ctx.arc(cx+c.screenX*95,cy-c.screenY*65,2.2,0,Math.PI*2);ctx.fill();}
+ if(best){const selected=candidates.find(c=>Math.hypot(c.x-best.x,c.z-best.z)<.05);if(selected){ctx.fillStyle='#ffe08a';ctx.beginPath();ctx.arc(cx+selected.screenX*95,cy-selected.screenY*65,4,0,Math.PI*2);ctx.fill();}}
  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(cx,cy,4,0,Math.PI*2);ctx.fill();
  ctx.fillStyle='#35f2ff';ctx.font='11px sans-serif';ctx.fillText('LIVE SCREEN-SPACE NAV',8,14);
 }function setPath(actor,target){
