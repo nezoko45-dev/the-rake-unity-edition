@@ -234,7 +234,7 @@ function buildOutpostRakeCameraTrail(actor,goal,agentRadius=.55){
   const radius=rakeObstacleAvoidRadius(blocker,agentRadius)+.62,points=[];
   for(let i=0;i<72;i++){const a=i*Math.PI*2/72,q={x:blocker.x+Math.cos(a)*radius,z:blocker.z+Math.sin(a)*radius};if(rakeSegmentClear3D(from.x,y,from.z,q.x,y,q.z,agentRadius,obstacles))points.push(q);}
   points.sort((a,b)=>Math.hypot(a.x-from.x,a.z-from.z)-Math.hypot(b.x-from.x,b.z-from.z));
-  const chosen=points.find(q=>{const dx=goal.x-q.x,dz=goal.z-q.z,len=Math.hypot(dx,dz)||1;return Math.hypot(blocker.x-(q.x+dx*.5),blocker.z-(q.z+dz*.5))>rakeObstacleAvoidRadius(blocker,agentRadius)+.2;});
+  const chosen=points.find(q=>{const dx=goal.x-q.x,dz=goal.z-q.z,lenSq=dx*dx+dz*dz,t=THREE.MathUtils.clamp(((blocker.x-q.x)*dx+(blocker.z-q.z)*dz)/(lenSq||1),0,1),cx=q.x+dx*t,cz=q.z+dz*t;return Math.hypot(blocker.x-cx,blocker.z-cz)>rakeObstacleAvoidRadius(blocker,agentRadius)+.18;});
   handled.add(blocker);if(!chosen)continue;route.push(chosen);from=chosen;
  }
  route.push({x:goal.x,z:goal.z});return route;
