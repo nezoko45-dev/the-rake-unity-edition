@@ -253,24 +253,50 @@ function updateOutpostRakeTrailMonitor(actor){
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=false){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
- const footY=rakeFootHeight(group),distance=Math.hypot(goal.x-p.x,goal.z-p.z);
- if(distance<.12){ud.rakeNavigationMode='trail-arrived';return false;}
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),footY=rakeFootHeight(group);
  const sameGoal=actor.cameraTrailGoal&&Math.hypot(actor.cameraTrailGoal.x-goal.x,actor.cameraTrailGoal.z-goal.z)<1.35;
- if(!sameGoal||!Array.isArray(actor.cameraTrailPath)||!actor.cameraTrailPath.length){
+ const rebuild=()=>{
   actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);
   actor.cameraTrailPath=sampleOutpostCameraTrail([{x:p.x,z:p.z},...actor.cameraTrail],.2);
   actor.cameraTrailIndex=1;actor.cameraTrailGoal={x:goal.x,z:goal.z};
- }
+ };
+ if(!sameGoal||!Array.isArray(actor.cameraTrailPath)||!actor.cameraTrailPath.length)rebuild();
  let index=actor.cameraTrailIndex||1;
- while(index<actor.cameraTrailPath.length-1&&Math.hypot(actor.cameraTrailPath[index].x-p.x,actor.cameraTrailPath[index].z-p.z)<.16)index++;
+ while(index<actor.cameraTrailPath.length-1&&Math.hypot(actor.cameraTrailPath[index].x-p.x,actor.cameraTrailPath[index].z-p.z)<.22)index++;
  actor.cameraTrailIndex=index;
- const trailPoint=actor.cameraTrailPath[index]||goal,wx=trailPoint.x-p.x,wz=trailPoint.z-p.z,trailDistance=Math.hypot(wx,wz);
- if(trailDistance<.025){ud.rakeNavigationMode='trail-arrived';return false;}
- const heading=Math.atan2(wx,wz),step=Math.min(speed*frameDt,trailDistance);
+ let trailPoint=actor.cameraTrailPath[index]||goal;
+ let wx=trailPoint.x-p.x,wz=trailPoint.z-p.z,trailDistance=Math.hypot(wx,wz);
+ if(trailDistance<.04){ud.rakeNavigationMode='trail-arrived';return false;}
+ let heading=Math.atan2(wx,wz),step=Math.min(speed*frameDt,trailDistance);
  let nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
- if(!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles)){
-  ud.rakeNavigationMode='trail-blocked';updateOutpostRakeTrailMonitor(actor);return false;
+ let clear=rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles);
+ if(!clear){
+  // Rebuild from the current position, then scan forward along the same drawn
+  // polyline for the nearest reachable point instead of freezing at one sample.
+  rebuild();index=1;
+  let found=false;
+  for(let attempt=0;attempt<actor.cameraTrailPath.length-1;attempt++){
+   const q=actor.cameraTrailPath[index+attempt];if(!q)break;
+   const qx=q.x-p.x,qz=q.z-p.z,qd=Math.hypot(qx,qz);
+   if(qd<.04)continue;
+   const qh=Math.atan2(qx,qz),qstep=Math.min(speed*frameDt,qd);
+   const tx=p.x+Math.sin(qh)*qstep,tz=p.z+Math.cos(qh)*qstep;
+   if(rakeSegmentClear3D(p.x,footY,p.z,tx,firetowerGroundHeight(tx,tz),tz,agentRadius,obstacles)){
+    index+=attempt;trailPoint=q;wx=qx;wz=qz;trailDistance=qd;heading=qh;step=qstep;nx=tx;nz=tz;found=true;break;
+   }
+  }
+  if(!found){
+   // A short reverse nudge clears the actor's collision radius; next frame the
+   // camera trail is rebuilt from the new position.
+   const backX=-Math.sin(actor.heading||0),backZ=-Math.cos(actor.heading||0),back=.16;
+   const bx=p.x+backX*back,bz=p.z+backZ*back;
+   if(rakeSegmentClear3D(p.x,footY,p.z,bx,firetowerGroundHeight(bx,bz),bz,Math.max(.2,agentRadius*.55),obstacles)){
+    p.x=bx;p.z=bz;group.position.x=bx;group.position.z=bz;actor.cameraTrailGoal=null;
+    ud.rakeNavigationMode='trail-recovering';updateOutpostRakeTrailMonitor(actor);return true;
+   }
+   ud.rakeNavigationMode='trail-replanning';actor.cameraTrailGoal=null;updateOutpostRakeTrailMonitor(actor);return false;
+  }
+  actor.cameraTrailIndex=index;
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  actor.heading=heading;group.rotation.y=heading;
