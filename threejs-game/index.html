@@ -239,37 +239,45 @@ function movePath(actor,speed,dt){
  cam.lookAt(goal.x,p.y+.9,goal.z);
  cam.updateMatrixWorld(true);cam.updateProjectionMatrix();
 
- // The camera identifies visible world obstacles. Candidate positions are
- // generated around each obstacle's WORLD position, never around the actor.
+ // Build candidates from what the perspective camera actually projects.
+ // Sample around each visible obstacle's screen-space outline, then project
+ // those screen points back onto the ground to get fixed world-space waypoints.
  const visible=[],worldCandidates=[];
  const viewRange=Math.min(72,Math.max(28,remaining+8));
- // Candidate rings belong to forest obstacles only, never to characters.
  const characterPositions=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)].filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
+ const screenPointToGround=(sx,sy)=>{
+  const near=new THREE.Vector3(sx,sy,.5).unproject(cam);
+  const dir=near.sub(cam.position);
+  if(Math.abs(dir.y)<1e-5)return null;
+  const t=-cam.position.y/dir.y;
+  if(t<=0)return null;
+  const hit=cam.position.clone().addScaledVector(dir,t);
+  return {x:hit.x,z:hit.z};
+ };
  for(const o of obstacles){
-  if(characterPositions.some(q=>Math.hypot(o.x-q.x,o.z-q.z)<5.5))continue;
   const dx=o.x-p.x,dz=o.z-p.z,distSq=dx*dx+dz*dz;
   if(distSq>viewRange*viewRange)continue;
   const center=new THREE.Vector3(o.x,p.y+.9,o.z).project(cam);
-  if(center.z< -1||center.z>1||Math.abs(center.x)>1.18||Math.abs(center.y)>1.18)continue;
+  if(center.z< -1||center.z>1||Math.abs(center.x)>1||Math.abs(center.y)>1)continue;
   const edge=new THREE.Vector3(o.x+o.r+.58,p.y+.9,o.z).project(cam);
-  const screenRadius=Math.max(.012,Math.hypot(edge.x-center.x,edge.y-center.y))*1.12;
+  const screenRadius=Math.max(.009,Math.hypot(edge.x-center.x,edge.y-center.y));
   visible.push({x:center.x,y:center.y,r:screenRadius,worldX:o.x,worldZ:o.z,worldR:o.r});
-
-  // Eight world-space candidate positions around every visible obstacle.
-  // Multiple rings leave enough clearance for the actor to pass the trunk.
-  const base=o.r+.72;
+  // The projected obstacle is the origin; candidates are sampled around its
+  // visible outline, not around the Rake, player, or survivor.
   for(let ring=0;ring<3;ring++){
-   const radius=base+[0,.65,1.35][ring];
-   for(let n=0;n<8;n++){
-    const a=n*Math.PI/4;
-    const x=o.x+Math.cos(a)*radius,z=o.z+Math.sin(a)*radius;
-    // Do not place candidate markers on or beside the Rake/player/survivors.
-    if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<6.0))continue;
-    if(blocked(x,z,.62))continue;
-    // Fixed world-space positions around the obstacle. Never clip the ring
-    // to the forward camera view: candidates must surround the whole object.
-    const cp=new THREE.Vector3(x,p.y+.2,z).project(cam);
-    worldCandidates.push({x,z,screenX:cp.x,screenY:cp.y,sourceX:o.x,sourceZ:o.z,ring,angle:a});
+   const radius=screenRadius*[1.28,1.72,2.2][ring]+.006;
+   for(let n=0;n<12;n++){
+    const a=n*Math.PI/6;
+    const screenX=center.x+Math.cos(a)*radius;
+    const screenY=center.y+Math.sin(a)*radius;
+    if(Math.abs(screenX)>1||Math.abs(screenY)>1)continue;
+    const ground=screenPointToGround(screenX,screenY);
+    if(!ground)continue;
+    const fromObject=Math.hypot(ground.x-o.x,ground.z-o.z);
+    if(fromObject<o.r+.38||fromObject>o.r+9)continue;
+    if(characterPositions.some(q=>Math.hypot(ground.x-q.x,ground.z-q.z)<2.2))continue;
+    if(blocked(ground.x,ground.z,.62))continue;
+    worldCandidates.push({x:ground.x,z:ground.z,screenX,screenY,sourceX:o.x,sourceZ:o.z,ring,angle:a});
    }
   }
  }
