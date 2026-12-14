@@ -118,27 +118,31 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';ud.rakeCandidateWaypoint=null;return false}
  const goalYaw=Math.atan2(dx,dz),cam=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(76,1.5,.1,42));
  cam.aspect=1.5;cam.fov=76;cam.near=.1;cam.far=42;cam.position.set(p.x,(group.position.y||0)+1.5,p.z);cam.rotation.set(-.08,goalYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeCandidateCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=rakeCameraFrustumsVisible;ud.rakeFrustumHelper.update();
- const visible=rakeNearbyObstacles(p.x-42,p.z-42,p.x+42,p.z+42,2),projected=new THREE.Vector3(),candidates=[];
- for(const o of visible){
-  const oy=Number.isFinite(o.height)?o.height*.5:.8;projected.set(o.x,oy,o.z).project(cam);
-  if(projected.z < -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)continue;
-  const pad=rakeObstacleAvoidRadius(o,agentRadius)+.42;
-  for(let i=0;i<16;i++){
-   const a=i*Math.PI/8,x=o.x+Math.cos(a)*pad,z=o.z+Math.sin(a)*pad,head=Math.hypot(x-p.x,z-p.z);
-   if(head<.7||head>13||!rakeCandidateSegmentClear(p.x,p.z,x,z,agentRadius,group.position.y||0))continue;
-   const onwardX=x+Math.sin(goalYaw)*1.8,onwardZ=z+Math.cos(goalYaw)*1.8;
-   const onward=rakeCandidateSegmentClear(x,z,onwardX,onwardZ,agentRadius,group.position.y||0);
-   const tail=Math.hypot(goal.x-x,goal.z-z),yaw=Math.atan2(x-p.x,z-p.z),turn=Math.atan2(Math.sin(yaw-goalYaw),Math.cos(yaw-goalYaw));
-   candidates.push({x,z,score:head+tail*1.08+turn*turn*.18+(onward?-1.4:1.8)});
-  }
- }
- candidates.sort((a,b)=>a.score-b.score);
- ud.candidatePositions=candidates.map(c=>({x:c.x,z:c.z}));ud.candidateClearPositions=ud.candidatePositions.slice();if(!ud.rakeCandidateScan&&!ud.rakeCandidateWaypoint)ud.rakeCandidateScan={items:candidates.slice(),index:0,best:null,timer:0};
  let waypoint=ud.rakeCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.rakeCandidateWaypoint=null;waypoint=null}
  const directClear=rakeCandidateSegmentClear(p.x,p.z,goal.x,goal.z,agentRadius,group.position.y||0);
  if(directClear){waypoint=null;ud.rakeCandidateWaypoint=null;ud.rakeCandidateScan=null}
- else if(!waypoint&&!ud.rakeCandidateScan){waypoint=candidates[0]||null;if(waypoint)ud.rakeCandidateWaypoint={x:waypoint.x,z:waypoint.z}}
+ else if(!waypoint&&!ud.rakeCandidateScan){
+  // Generate obstacle candidates only when the direct path is blocked.
+  // Previously this expensive 16-point-per-obstacle pass ran on every frame.
+  const visible=rakeNearbyObstacles(p.x-42,p.z-42,p.x+42,p.z+42,2),projected=new THREE.Vector3(),candidates=[];
+  for(const o of visible){
+   const oy=Number.isFinite(o.height)?o.height*.5:.8;projected.set(o.x,oy,o.z).project(cam);
+   if(projected.z < -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)continue;
+   const pad=rakeObstacleAvoidRadius(o,agentRadius)+.42;
+   for(let i=0;i<16;i++){
+    const a=i*Math.PI/8,x=o.x+Math.cos(a)*pad,z=o.z+Math.sin(a)*pad,head=Math.hypot(x-p.x,z-p.z);
+    if(head<.7||head>13||!rakeCandidateSegmentClear(p.x,p.z,x,z,agentRadius,group.position.y||0))continue;
+    const onwardX=x+Math.sin(goalYaw)*1.8,onwardZ=z+Math.cos(goalYaw)*1.8;
+    const onward=rakeCandidateSegmentClear(x,z,onwardX,onwardZ,agentRadius,group.position.y||0);
+    const tail=Math.hypot(goal.x-x,goal.z-z),yaw=Math.atan2(x-p.x,z-p.z),turn=Math.atan2(Math.sin(yaw-goalYaw),Math.cos(yaw-goalYaw));
+    candidates.push({x,z,score:head+tail*1.08+turn*turn*.18+(onward?-1.4:1.8)});
+   }
+  }
+  candidates.sort((a,b)=>a.score-b.score);
+  ud.candidatePositions=candidates.map(c=>({x:c.x,z:c.z}));ud.candidateClearPositions=ud.candidatePositions.slice();
+  ud.rakeCandidateScan={items:candidates,index:0,best:null,timer:0};
+ }
  const scan=ud.rakeCandidateScan;
  if(!directClear&&!waypoint&&scan){
   if(scan.index<scan.items.length){
