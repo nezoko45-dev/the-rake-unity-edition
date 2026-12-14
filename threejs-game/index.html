@@ -254,15 +254,38 @@ function rakePerspectiveScreenSteering(actor,goal,step){
 
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
- const p=actor.pos,step=Math.min(Math.max(0,speed*dt),Math.hypot(goal.x-p.x,goal.z-p.z),1.05);
+ const p=actor.pos,step=Math.min(Math.max(0,speed*dt),Math.hypot(goal.x-p.x,goal.z-p.z),1.05),ud=actor.userData||(actor.userData={});
  if(step<=.0001)return false;
- const direction=rakePerspectiveScreenSteering(actor,goal,step);actor.screenSteeringStatus=direction?'active':'blocked';if(!direction)return false;
- const nx=p.x+direction.x*step,nz=p.z+direction.z*step;
- if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58))return false;
+ const same=ud.cameraTrailGoal&&Math.hypot(ud.cameraTrailGoal.x-goal.x,ud.cameraTrailGoal.z-goal.z)<1.1;
+ if(!same||!Array.isArray(ud.cameraTrail)||!ud.cameraTrail.length||ud.cameraTrailAt<=0){
+  ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;ud.cameraTrailGoal={x:goal.x,z:goal.z};ud.cameraTrailAt=.22;
+ }
+ ud.cameraTrailAt=Math.max(0,(ud.cameraTrailAt||0)-dt);
+ let index=ud.cameraTrailIndex||0;
+ while(index<ud.cameraTrail.length-1&&Math.hypot(ud.cameraTrail[index].x-p.x,ud.cameraTrail[index].z-p.z)<.62)index++;
+ ud.cameraTrailIndex=index;
+ let waypoint=ud.cameraTrail[index]||goal;
+ if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){
+  ud.cameraTrail=rakeGetNavigationChain(actor,goal);ud.cameraTrailIndex=0;waypoint=ud.cameraTrail[0]||goal;
+  if(!rakeRaySegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)){actor.screenSteeringStatus='trail-blocked';return false;}
+ }
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,len=Math.hypot(dx,dz)||1,move=Math.min(step,len),vx=dx/len,vz=dz/len,nx=p.x+vx*move,nz=p.z+vz*move;
+ if(!rakeRaySegmentClear(p.x,p.z,nx,nz,.58)){actor.screenSteeringStatus='trail-collision-guard';return false;}
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;
- actor.group.rotation.y=Math.atan2(direction.x,direction.z);
- actor.candidateChain=null;actor.candidateIndex=0;actor.candidateTarget={x:goal.x,z:goal.z};
+ actor.group.rotation.y=Math.atan2(vx,vz);actor.screenSteeringStatus='following-camera-trail';
+ ud.cameraTrailWorld=[{x:p.x,z:p.z},...ud.cameraTrail.slice(index)];updateRakeTrailMonitor(actor,goal);
  return true;
+}
+function updateRakeTrailMonitor(actor,goal){
+ let canvas=document.getElementById('rakeTrailMonitor');
+ if(!canvas){canvas=document.createElement('canvas');canvas.id='rakeTrailMonitor';canvas.width=260;canvas.height=190;Object.assign(canvas.style,{position:'fixed',right:'14px',bottom:'14px',width:'260px',height:'190px',zIndex:'30',border:'1px solid #48e6ef',background:'rgba(3,12,18,.88)',borderRadius:'8px',pointerEvents:'none'});document.body.appendChild(canvas);}
+ const ctx=canvas.getContext('2d'),p=actor.pos,range=14,scale=canvas.width/(range*2),cx=canvas.width/2,cy=canvas.height/2;
+ ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#07131b';ctx.fillRect(0,0,canvas.width,canvas.height);
+ const sx=x=>cx+(x-p.x)*scale,sy=z=>cy+(z-p.z)*scale;
+ for(const o of obstacles){if(Math.abs(o.x-p.x)>range+o.r||Math.abs(o.z-p.z)>range+o.r)continue;ctx.fillStyle='#52616b';ctx.beginPath();ctx.arc(sx(o.x),sy(o.z),Math.max(2,o.r*scale),0,Math.PI*2);ctx.fill();}
+ const trail=actor.userData.cameraTrailWorld||[];
+ if(trail.length){ctx.strokeStyle='#35f2ff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(sx(p.x),sy(p.z));for(const q of trail)ctx.lineTo(sx(q.x),sy(q.z));ctx.stroke();}
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(cx,cy,4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#35f2ff';ctx.font='11px sans-serif';ctx.fillText('LIVE TOP-DOWN CAMERA · TRAIL',8,14);
 }
 function setPath(actor,target){
  if(!actor?.pos||!target||![actor.pos.x,actor.pos.z,target.x,target.z].every(Number.isFinite)){if(actor){actor.pathGoal=null;actor.pathFailed=true}return}
