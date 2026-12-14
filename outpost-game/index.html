@@ -256,11 +256,12 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),footY=rakeFootHeight(group);
  const sameGoal=actor.cameraTrailGoal&&Math.hypot(actor.cameraTrailGoal.x-goal.x,actor.cameraTrailGoal.z-goal.z)<1.35;
  const rebuild=()=>{
+  const wasDrawn=!!actor.cameraTrailDrawn;
   actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);
   actor.cameraTrailPath=sampleOutpostCameraTrail([{x:p.x,z:p.z},...actor.cameraTrail],.2);
-  actor.cameraTrailIndex=1;actor.cameraTrailGoal={x:goal.x,z:goal.z};actor.cameraTrailDrawn=false;actor.cameraTrailReadyAt=0;
+  actor.cameraTrailIndex=1;actor.cameraTrailGoal={x:goal.x,z:goal.z};actor.cameraTrailDrawn=wasDrawn;actor.cameraTrailReadyAt=0;
  };
- if(!sameGoal||!Array.isArray(actor.cameraTrailPath)||!actor.cameraTrailPath.length)rebuild();
+ if(!Array.isArray(actor.cameraTrailPath)||!actor.cameraTrailPath.length||(actor.cameraTrailDrawn&&!sameGoal))rebuild();
   if(!actor.cameraTrailDrawn){updateOutpostRakeTrailMonitor(actor);actor.cameraTrailReadyAt=actor.cameraTrailReadyAt||performance.now()+700;if(performance.now()<actor.cameraTrailReadyAt){ud.rakeNavigationMode='drawing-camera-trail';return false;}actor.cameraTrailDrawn=true;}
  let index=actor.cameraTrailIndex||1;
  while(index<actor.cameraTrailPath.length-1&&Math.hypot(actor.cameraTrailPath[index].x-p.x,actor.cameraTrailPath[index].z-p.z)<.22)index++;
