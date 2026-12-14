@@ -265,8 +265,6 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   return heading+THREE.MathUtils.clamp(turn,-7*frameDt,7*frameDt);
  };
  const dirX=dx/distance,dirZ=dz/distance,footY=rakeFootHeight(group),originY=footY+1.05;
- const raycaster=ud.rakeTargetRaycaster||(ud.rakeTargetRaycaster=new THREE.Raycaster());
- const navRaycaster=ud.rakeNavigationRaycaster||(ud.rakeNavigationRaycaster=new THREE.Raycaster());
 
  // Camera projection controls only the extra width of the ray-search arc.
  // It never supplies a movement direction or overrides world-space clearance.
@@ -300,10 +298,6 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   let ti=actor.cameraTrailIndex||0;while(ti<actor.cameraTrail.length-1&&Math.hypot(actor.cameraTrail[ti].x-p.x,actor.cameraTrail[ti].z-p.z)<.62)ti++;actor.cameraTrailIndex=ti;
   const wp=actor.cameraTrail[ti]||goal;desiredYaw=Math.atan2(wp.x-p.x,wp.z-p.z);updateOutpostRakeTrailMonitor(actor);
  }
- const targetOrigin=new THREE.Vector3(p.x,originY,p.z);
- raycaster.set(targetOrigin,new THREE.Vector3(dx,firetowerGroundHeight(goal.x,goal.z)+1.05-originY,dz).normalize());
- raycaster.far=distance+.15;
- const targetHits=obstacleMeshes.length?raycaster.intersectObjects(obstacleMeshes,true):[];
  const corridorRadius=Math.max(.22,agentRadius*.72);let recordBlockers=0;
  for(const o of obstacles){
   const along=(o.x-p.x)*dirX+(o.z-p.z)*dirZ;
@@ -313,9 +307,9 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  }
  const step=Math.min(speed*frameDt,distance);
  const directX=p.x+dirX*step,directZ=p.z+dirZ*step;
- const targetBlocked=targetHits.some(hit=>hit.distance<distance-.05)||recordBlockers>0||
+ const targetBlocked=recordBlockers>0||
   !rakeSegmentClear3D(p.x,footY,p.z,directX,firetowerGroundHeight(directX,directZ),directZ,agentRadius,obstacles);
- ud.rakeTargetRayBlocked=targetBlocked;ud.rakeTargetRayHitCount=recordBlockers+targetHits.length;
+ ud.rakeTargetBlocked=targetBlocked;ud.rakeTargetBlockerCount=recordBlockers;
 
  // Screen-visible objects alone control detour timing; target line-of-sight
  // never releases the route lock. Direct pursuit resumes only at timer zero.
@@ -345,7 +339,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
    // full navigation-ray fan choose a fresh route this frame; never wait
    // motionless for the old heading to become clear again.
    ud.rakeLockedSteeringHeading=null;
-   ud.rakeNavigationMode='ray-navigation-reselect';
+   ud.rakeNavigationMode='collision-reselect';
    navigationActive=true;
   }
  }
@@ -356,25 +350,18 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
   else navigationActive=true;
  }
  if(navigationActive&&!chosen){
-  // Perspective-camera object count controls lock duration; navigation rays
-  // choose the alternate heading directly, without screen-space gap scoring.
-  const probeDistance=Math.max(3,Math.min(8,distance)),navOrigin=new THREE.Vector3(p.x,originY,p.z),candidates=[];
+  // Screen-visible obstacle count controls lock duration. Candidate headings
+  // are accepted only by the existing swept-volume collision test.
+  const candidates=[];
   for(const degrees of [0,12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
    const yaw=desiredYaw+THREE.MathUtils.degToRad(degrees),vx=Math.sin(yaw),vz=Math.cos(yaw);
-   navRaycaster.set(navOrigin,new THREE.Vector3(vx,0,vz));navRaycaster.far=probeDistance;
-   const hits=obstacleMeshes.length?navRaycaster.intersectObjects(obstacleMeshes,true):[];
-   const meshClearance=hits.length?hits[0].distance:probeDistance;
-   // Long-range rays rank clearance; only the immediate movement step must
-   // pass full collision validation. Requiring the entire probe corridor to
-   // be empty made survivors freeze in dense forest layouts.
-   if(meshClearance<Math.min(step+.12,agentRadius*.7))continue;
    const nextHeading=interpolateSteeringHeading(yaw),nx=p.x+Math.sin(nextHeading)*step,nz=p.z+Math.cos(nextHeading)*step;
    if(!rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))continue;
    const progress=distance-Math.hypot(goal.x-nx,goal.z-nz),alignment=vx*dirX+vz*dirZ;
    const turn=Math.abs(Math.atan2(Math.sin(yaw-heading),Math.cos(yaw-heading)));
-   candidates.push({yaw,score:progress*2.4+alignment*.8-turn*.18+Math.min(meshClearance,probeDistance)*.12});
+   candidates.push({yaw,score:progress*2.4+alignment*.8-turn*.18});
   }
-  candidates.sort((a,b)=>b.score-a.score);ud.rakeNavigationRayCandidateCount=candidates.length;
+  candidates.sort((a,b)=>b.score-a.score);ud.rakeCollisionCandidateCount=candidates.length;
   const best=candidates[0];
   if(best){
    ud.rakeLockedSteeringHeading=best.yaw;
@@ -383,11 +370,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
    if(rakeSegmentClear3D(p.x,footY,p.z,nx,firetowerGroundHeight(nx,nz),nz,agentRadius,obstacles))chosen={x:nx,z:nz,heading:nextHeading};
   }
  }
- if(!chosen){ud.rakeNavigationMode='ray-navigation-blocked';return false}
+ if(!chosen){ud.rakeNavigationMode='collision-blocked';return false}
  p.x=chosen.x;p.z=chosen.z;group.position.x=chosen.x;group.position.z=chosen.z;
  actor.heading=chosen.heading;group.rotation.y=chosen.heading;
  actor.steerX=Math.sin(chosen.heading);actor.steerZ=Math.cos(chosen.heading);
- ud.rakeNavigationMode=navigationActive?'ray-navigation':'direct-ray-chase';
+ ud.rakeNavigationMode=navigationActive?'collision-navigation':'direct-trail-chase';
  return true;
 }const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
 
