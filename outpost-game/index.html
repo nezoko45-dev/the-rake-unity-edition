@@ -225,6 +225,23 @@ function rakeChoose360ObjectEscape(actor,goal,agentRadius){
  candidates.sort((a,b)=>b.score-a.score);
  return candidates[0]||null;
 }
+function buildOutpostRakeCameraTrail(actor,goal,agentRadius=.55){
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,len=Math.hypot(dx,dz)||1,dirX=dx/len,dirZ=dz/len,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,4);
+ let blocker=null,best=Infinity;
+ for(const o of near){const t=THREE.MathUtils.clamp(((o.x-p.x)*dirX+(o.z-p.z)*dirZ),0,len),side=Math.hypot(o.x-(p.x+dirX*t),o.z-(p.z+dirZ*t)),r=rakeObstacleAvoidRadius(o,agentRadius);if(t>0&&t<len&&side<r+1&&t<best){best=t;blocker=o;}}
+ if(!blocker)return [{x:goal.x,z:goal.z}];
+ const radius=rakeObstacleAvoidRadius(blocker,agentRadius)+.55,points=[];
+ for(let i=0;i<72;i++){const a=i*Math.PI*2/72,q={x:blocker.x+Math.cos(a)*radius,z:blocker.z+Math.sin(a)*radius};if(rakeSegmentClear3D(p.x,rakeFootHeight(actor.group),p.z,q.x,rakeFootHeight(actor.group),q.z,agentRadius,obstacles))points.push(q);}
+ points.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z));
+ const chosen=points.find(q=>rakeSegmentClear3D(q.x,rakeFootHeight(actor.group),q.z,goal.x,rakeFootHeight(actor.group),goal.z,agentRadius,obstacles));
+ return chosen?[chosen,{x:goal.x,z:goal.z}]:[];
+}
+function updateOutpostRakeTrailMonitor(actor){
+ let c=document.getElementById('outpostRakeTrailMonitor');if(!c){c=document.createElement('canvas');c.id='outpostRakeTrailMonitor';c.width=250;c.height=180;Object.assign(c.style,{position:'fixed',right:'12px',bottom:'12px',width:'250px',height:'180px',zIndex:'30',background:'#07131b',border:'1px solid #43e8f0',pointerEvents:'none'});document.body.appendChild(c);}
+ const p=actor.pos,ctx=c.getContext('2d'),scale=250/32;ctx.clearRect(0,0,250,180);ctx.fillStyle='#07131b';ctx.fillRect(0,0,250,180);const sx=x=>125+(x-p.x)*scale,sy=z=>90+(z-p.z)*scale;
+ for(const o of obstacles){if(Math.abs(o.x-p.x)>17||Math.abs(o.z-p.z)>17)continue;ctx.fillStyle='#596873';ctx.beginPath();ctx.arc(sx(o.x),sy(o.z),Math.max(2,(o.r||.7)*scale),0,7);ctx.fill();}
+ const path=actor.cameraTrail||[];ctx.strokeStyle='#35f2ff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(125,90);for(const q of path)ctx.lineTo(sx(q.x),sy(q.z));ctx.stroke();ctx.fillStyle='white';ctx.beginPath();ctx.arc(125,90,4,0,7);ctx.fill();ctx.fillStyle='#35f2ff';ctx.font='10px sans-serif';ctx.fillText('TOP-DOWN CAMERA · TRAIL',7,13);
+}
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=false){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -272,7 +289,15 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55,showGizmos=fal
  ud.rakeProjectedObstacleCount=projectedObstacleCount;ud.rakeSteeringClusterCount=cluster.length;
  ud.rakeSteeringClusterX=clusterCenterX;ud.rakeSteeringClusterZ=clusterCenterZ;ud.rakeSteeringCircleRadius=clusterOrbitRadius;
 
- const desiredYaw=Math.atan2(dx,dz),targetOrigin=new THREE.Vector3(p.x,originY,p.z);
+ let desiredYaw=Math.atan2(dx,dz);
+ if(actor.group===rake){
+  const same=actor.cameraTrailGoal&&Math.hypot(actor.cameraTrailGoal.x-goal.x,actor.cameraTrailGoal.z-goal.z)<1;
+  if(!same||!actor.cameraTrail?.length||actor.cameraTrailRefresh<=0){actor.cameraTrail=buildOutpostRakeCameraTrail(actor,goal,agentRadius);actor.cameraTrailIndex=0;actor.cameraTrailGoal={x:goal.x,z:goal.z};actor.cameraTrailRefresh=.2;}
+  actor.cameraTrailRefresh=Math.max(0,(actor.cameraTrailRefresh||0)-frameDt);
+  let ti=actor.cameraTrailIndex||0;while(ti<actor.cameraTrail.length-1&&Math.hypot(actor.cameraTrail[ti].x-p.x,actor.cameraTrail[ti].z-p.z)<.62)ti++;actor.cameraTrailIndex=ti;
+  const wp=actor.cameraTrail[ti]||goal;desiredYaw=Math.atan2(wp.x-p.x,wp.z-p.z);updateOutpostRakeTrailMonitor(actor);
+ }
+ const targetOrigin=new THREE.Vector3(p.x,originY,p.z);
  raycaster.set(targetOrigin,new THREE.Vector3(dx,firetowerGroundHeight(goal.x,goal.z)+1.05-originY,dz).normalize());
  raycaster.far=distance+.15;
  const targetHits=obstacleMeshes.length?raycaster.intersectObjects(obstacleMeshes,true):[];
