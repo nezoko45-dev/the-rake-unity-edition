@@ -211,6 +211,15 @@ function rakeGetNavigationChain(actor,goal){
 }
 
 const rakeScreenNavCamera=new THREE.PerspectiveCamera(76,1,.1,160);
+// Real scene markers placed at fixed world coordinates around each obstacle.
+const rakeWorldCandidateGroup=new THREE.Group();rakeWorldCandidateGroup.name='Rake obstacle world candidates';scene.add(rakeWorldCandidateGroup);
+const rakeWorldCandidateGeometry=new THREE.SphereGeometry(.105,8,6);
+const rakeWorldCandidateMaterial=new THREE.MeshBasicMaterial({color:0x40dbe8,transparent:true,opacity:.9,depthTest:true});
+const rakeWorldCandidatePool=[];
+function showRakeWorldCandidates(candidates){
+ while(rakeWorldCandidatePool.length<candidates.length){const marker=new THREE.Mesh(rakeWorldCandidateGeometry,rakeWorldCandidateMaterial);marker.renderOrder=3;rakeWorldCandidateGroup.add(marker);rakeWorldCandidatePool.push(marker);}
+ for(let i=0;i<rakeWorldCandidatePool.length;i++){const marker=rakeWorldCandidatePool[i],c=candidates[i];marker.visible=!!c;if(c)marker.position.set(c.x,.12,c.z);}
+}
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;
  if(!actor?.pos||!actor.group||!goal)return false;
@@ -254,6 +263,7 @@ function movePath(actor,speed,dt){
    }
   }
  }
+ if(actor.isRake)showRakeWorldCandidates(worldCandidates);
  const directClear=rakeTrailSegmentClear(p.x,p.z,goal.x,goal.z,.58);
  let waypoint=null;
  if(directClear){
