@@ -164,6 +164,15 @@ function showRakeWorldCandidates(candidates){
  while(rakeWorldCandidatePool.length<safe.length){const marker=new THREE.Mesh(rakeWorldCandidateGeometry,rakeWorldCandidateMaterial);marker.renderOrder=3;rakeWorldCandidateGroup.add(marker);rakeWorldCandidatePool.push(marker);}
  for(let i=0;i<rakeWorldCandidatePool.length;i++){const marker=rakeWorldCandidatePool[i],c=safe[i];marker.visible=!!c;if(c)marker.position.set(c.x,.09,c.z);}
 }
+function worldCandidateSegmentClear(ax,az,bx,bz,radius=.58){
+ const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
+ const samples=Math.max(1,Math.ceil(len/.32));
+ for(let i=1;i<=samples;i++){
+  const t=i/samples;
+  if(blocked(ax+dx*t,az+dz*t,radius))return false;
+ }
+ return true;
+}
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;
  if(!actor?.pos||!actor.group||!goal)return false;
@@ -174,59 +183,63 @@ function movePath(actor,speed,dt){
  const step=Math.min(Math.max(0,speed*frameDt),remaining);
  if(step<=.0001)return false;
 
- // The actor's perspective camera decides which world obstacles may create
- // detour candidates. Candidate coordinates themselves remain world-space.
+ // The actor's own perspective camera decides which world obstacles can
+ // contribute candidate positions. Candidate coordinates remain world-space.
  const cam=rakeObstacleViewCamera;
+ cam.aspect=1.6;
  cam.position.set(p.x,p.y+1.55,p.z);
  cam.lookAt(goal.x,p.y+.9,goal.z);
- cam.updateMatrixWorld(true);cam.updateProjectionMatrix();
+ cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  const frustum=new THREE.Frustum();
  frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
+ const visible=[],worldCandidates=[];
  const viewRange=Math.min(72,Math.max(28,remaining+8));
- const visible=[];
+ const characterPositions=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)]
+  .filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
  for(const o of obstacles){
   const dx=o.x-p.x,dz=o.z-p.z;
   if(dx*dx+dz*dz>viewRange*viewRange)continue;
-  if(frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(o.x,p.y+.9,o.z),Math.max(.5,o.r))))visible.push(o);
- }
- const worldCandidates=[];
- const characterPositions=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)].filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
- for(const o of visible){
-  const radii=[o.r+.82,o.r+1.65,o.r+2.55];
-  for(let ring=0;ring<radii.length;ring++)for(let n=0;n<16;n++){
-   const angle=n*Math.PI/8,radius=radii[ring];
+  if(!frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(o.x,p.y+.9,o.z),Math.max(.5,o.r))))continue;
+  // Never create an obstacle ring on top of the Rake, player, or survivors.
+  if(characterPositions.some(q=>Math.hypot(o.x-q.x,o.z-q.z)<o.r+1.8))continue;
+  visible.push(o);
+  const radii=[o.r+.82,o.r+1.5,o.r+2.25];
+  for(let ring=0;ring<radii.length;ring++)for(let n=0;n<24;n++){
+   const angle=n*Math.PI/12,radius=radii[ring];
    const x=o.x+Math.cos(angle)*radius,z=o.z+Math.sin(angle)*radius;
-   if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<1.15)||blocked(x,z,.62))continue;
+   if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<1.15))continue;
+   if(blocked(x,z,.60))continue;
    worldCandidates.push({x,z,sourceX:o.x,sourceZ:o.z,ring});
   }
  }
  if(actor.isRake)showRakeWorldCandidates(worldCandidates);
 
- // Test a complete world-space segment against obstacle circles. This is
- // geometry-based clearance, not navigation raycasting.
- function segmentClear(a,b,radius){
-  const vx=b.x-a.x,vz=b.z-a.z,lenSq=vx*vx+vz*vz;
-  for(const o of obstacles){
-   const t=lenSq>1e-8?Math.max(0,Math.min(1,((o.x-a.x)*vx+(o.z-a.z)*vz)/lenSq)):0;
-   const dx=a.x+vx*t-o.x,dz=a.z+vz*t-o.z;
-   if(dx*dx+dz*dz<(o.r+radius)*(o.r+radius))return false;
-  }
-  return true;
- }
-
+ // Check the complete direct corridor, not only this frame's movement step.
+ // This lets the camera prepare a detour before the actor reaches the obstacle.
  let destination=goal,usingCandidate=false;
- const directClear=segmentClear(p,goal,.58);
- if(!directClear){
+ let nx=p.x,nz=p.z;
+ const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x,goal.z,.58);
+ if(directClear){
+  const heading=Math.atan2(goal.x-p.x,goal.z-p.z);
+  nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
+  ud.worldCandidate=null;
+ }else{
   let best=null,bestScore=Infinity;
   const cached=ud.worldCandidate;
   if(cached){
-   const current=worldCandidates.find(c=>Math.hypot(c.x-cached.x,c.z-cached.z)<.08);
-   if(current&&segmentClear(p,current,.58)&&segmentClear(current,goal,.58))best=current;
+   const match=worldCandidates.find(c=>Math.hypot(c.x-cached.x,c.z-cached.z)<.12);
+   if(match&&worldCandidateSegmentClear(p.x,p.z,match.x,match.z,.58))best=match;
   }
-  if(!best)for(const c of worldCandidates){
-   if(!segmentClear(p,c,.58)||!segmentClear(c,goal,.58))continue;
-   const score=Math.hypot(c.x-p.x,c.z-p.z)+Math.hypot(c.x-goal.x,c.z-goal.z)+c.ring*.12;
-   if(score<bestScore){bestScore=score;best=c;}
+  if(!best){
+   const goalDx=goal.x-p.x,goalDz=goal.z-p.z,goalLen=Math.max(.001,Math.hypot(goalDx,goalDz));
+   for(const c of worldCandidates){
+    const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz);
+    if(len<.22||!worldCandidateSegmentClear(p.x,p.z,c.x,c.z,.58))continue;
+    const forward=(dx*goalDx+dz*goalDz)/(len*goalLen);
+    const backwardPenalty=forward<-.15?7:0;
+    const score=Math.hypot(c.x-goal.x,c.z-goal.z)+len*.24+c.ring*.08+backwardPenalty;
+    if(score<bestScore){bestScore=score;best=c;}
+   }
   }
   if(!best){
    actor.obstacleCandidateStatus='no-clear-world-candidate';
@@ -234,21 +247,23 @@ function movePath(actor,speed,dt){
    return false;
   }
   destination=best;usingCandidate=true;
+  const dx=destination.x-p.x,dz=destination.z-p.z,len=Math.hypot(dx,dz);
+  if(len<.28){
+   ud.worldCandidate=null;
+   actor.obstacleCandidateStatus='candidate-reached-rechecking-camera';
+   return false;
+  }
+  const heading=Math.atan2(dx,dz),travel=Math.min(step,len);
+  nx=p.x+Math.sin(heading)*travel;nz=p.z+Math.cos(heading)*travel;
+  if(blocked(nx,nz,.58)){
+   actor.obstacleCandidateStatus='candidate-step-rejected';ud.worldCandidate=null;return false;
+  }
+  ud.worldCandidate={x:destination.x,z:destination.z};
  }
- const dx=destination.x-p.x,dz=destination.z-p.z,len=Math.hypot(dx,dz);
- if(len<.16&&usingCandidate){
-  ud.worldCandidate=null;
-  actor.obstacleCandidateStatus='candidate-reached';
-  return false;
- }
- const travel=Math.min(step,len),heading=Math.atan2(dx,dz);
- const nx=p.x+Math.sin(heading)*travel,nz=p.z+Math.cos(heading)*travel;
- if(blocked(nx,nz,.58)){
-  actor.obstacleCandidateStatus='candidate-step-rejected';ud.worldCandidate=null;return false;
- }
+ if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='blocked-step-rejected';ud.worldCandidate=null;return false;}
+ const heading=Math.atan2(nx-p.x,nz-p.z);
  p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;actor.group.rotation.y=heading;
  actor.obstacleCandidateStatus=usingCandidate?'moving-to-world-candidate':'direct-clear';
- ud.worldCandidate=usingCandidate?{x:destination.x,z:destination.z}:null;
  ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;
  return true;
 }
