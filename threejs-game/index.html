@@ -160,56 +160,6 @@ function rakeTrailSegmentClear(ax,az,bx,bz,radius=.58){
  }
  return true;
 }
-function rakeFindTrailBlocker(actor,goal){
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,lenSq=dx*dx+dz*dz;let best=null;
- for(const obstacle of obstacles){
-  const t=THREE.MathUtils.clamp(((obstacle.x-p.x)*dx+(obstacle.z-p.z)*dz)/(lenSq||1),0,1);
-  const x=p.x+dx*t,z=p.z+dz*t;
-  if(Math.hypot(x-obstacle.x,z-obstacle.z)<obstacle.r+.58&&(!best||t<best.t))best={obstacle,t};
- }
- return best;
-}
-function rakeBuildCurvedCandidateChain(actor,goal,blocker){
- const p=actor.pos,o=blocker.obstacle;
- // Project the blocker through a lightweight camera facing the current goal.
- // Its horizontal screen position determines which screen-side gap to take.
- const navCamera=new THREE.PerspectiveCamera(76,1,.1,160);
- navCamera.position.set(p.x,p.y+1.55,p.z);
- navCamera.lookAt(goal.x,p.y+.9,goal.z);
- navCamera.updateMatrixWorld(true);
- const screenPoint=new THREE.Vector3(o.x,p.y+.9,o.z).project(navCamera);
- const right=new THREE.Vector3(1,0,0).applyQuaternion(navCamera.quaternion).setY(0).normalize();
- const screenSide=screenPoint.x>=0?-1:1;
- const baseRadius=o.r+.95;
- let best=null;
- for(const side of [screenSide,-screenSide]){
-  for(const scale of [1,1.35,1.7]){
-   const waypoint={x:o.x+right.x*baseRadius*scale*side,z:o.z+right.z*baseRadius*scale*side,direct:false};
-   if(!rakeTrailSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.58)||!rakeTrailSegmentClear(waypoint.x,waypoint.z,goal.x,goal.z,.58))continue;
-   const cost=Math.hypot(waypoint.x-p.x,waypoint.z-p.z)+Math.hypot(goal.x-waypoint.x,goal.z-waypoint.z);
-   const preference=side===screenSide?0:1.5;
-   if(!best||cost+preference<best.score)best={waypoint,score:cost+preference};
-  }
- }
- return best?[best.waypoint,{x:goal.x,z:goal.z,direct:true}]:[];
-}
-function rakeSmoothRoute(points,segmentClear){
- // Keep every generated obstacle candidate as an exact trail waypoint.
- // The 64-point candidate contour already defines the curved path; do not
- // interpolate between candidates and let the visible trail drift off-chain.
- return Array.isArray(points)?points.map(p=>({x:p.x,z:p.z,direct:!!p.direct})):[];
-}
-function rakeSetRouteLine(actor,points){
- // Vector-only candidate navigation: keep the ordered points, never create trail geometry.
- if(actor.routeLine){scene.remove(actor.routeLine);actor.routeLine.geometry?.dispose();actor.routeLine.material?.dispose();delete actor.routeLine}
- return Array.isArray(points)?points.map(p=>({x:p.x,z:p.z,direct:!!p.direct})):[];
-}
-function rakeGetNavigationChain(actor,goal){
-  const blocker=rakeFindTrailBlocker(actor,goal);
-  const chain=!blocker?[{x:goal.x,z:goal.z,direct:true}]:rakeBuildCurvedCandidateChain(actor,goal,blocker);
-  return rakeSetRouteLine(actor,[{x:actor.pos.x,z:actor.pos.z},...chain]).slice(1);
-}
-
 const rakeObstacleViewCamera=new THREE.PerspectiveCamera(76,1,.1,160);
 // Real scene markers placed at fixed world coordinates around each obstacle.
 const rakeWorldCandidateGroup=new THREE.Group();rakeWorldCandidateGroup.name='Rake obstacle world candidates';scene.add(rakeWorldCandidateGroup);
@@ -218,10 +168,13 @@ const rakeWorldCandidateMaterial=new THREE.MeshBasicMaterial({color:0x40dbe8,tra
 const rakeWorldCandidatePool=[];
 function showRakeWorldCandidates(candidates){
  const actors=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)].filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
- // A candidate is displayed only when it is clearly separated from every
- // character. This prevents obstacle rings from visually forming halos under
- // the Rake, player, or survivors as they move through the forest.
- const safe=candidates.filter(c=>actors.every(q=>Math.hypot(c.x-q.x,c.z-q.z)>=6));
+ // Only display a ring when its SOURCE OBSTACLE is well away from every
+ // character. This prevents a nearby tree's ring from visually reading as a
+ // candidate formation attached to the Rake or a survivor.
+ const safe=candidates.filter(c=>
+  actors.every(q=>Math.hypot(c.sourceX-q.x,c.sourceZ-q.z)>=12)&&
+  actors.every(q=>Math.hypot(c.x-q.x,c.z-q.z)>=10)
+ );
  while(rakeWorldCandidatePool.length<safe.length){const marker=new THREE.Mesh(rakeWorldCandidateGeometry,rakeWorldCandidateMaterial);marker.renderOrder=3;rakeWorldCandidateGroup.add(marker);rakeWorldCandidatePool.push(marker);}
  for(let i=0;i<rakeWorldCandidatePool.length;i++){const marker=rakeWorldCandidatePool[i],c=safe[i];marker.visible=!!c;if(c)marker.position.set(c.x,.09,c.z);}
 }
