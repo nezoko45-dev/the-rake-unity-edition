@@ -150,7 +150,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const yawToTarget=Math.atan2(dx,dz),cam=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(76,1.5,.1,42));
  cam.aspect=1.5;cam.fov=76;cam.near=.1;cam.far=42;cam.position.set(p.x,(group.position.y||0)+1.5,p.z);
  if(!ud.agentMouseLook)ud.agentMouseLook={yaw:yawToTarget+Math.PI,pitch:-.08};
- smoothAgentMouseLook(cam,ud,{x:goal.x,y:(group.position.y||0)+.8,z:goal.z},frameDt,yawToTarget+Math.PI);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ // The sensor camera independently looks toward the nearest obstacle, never following body rotation.
+ let nearestWall=null,nearestWallD=Infinity;for(const o of rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1)){const d=(o.x-p.x)**2+(o.z-p.z)**2;if(d>0.04&&d<nearestWallD){nearestWallD=d;nearestWall={x:o.x,y:(group.position.y||0)+.8,z:o.z}}}if(nearestWall)smoothAgentMouseLook(cam,ud,nearestWall,frameDt,yawToTarget+Math.PI);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible){if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeFullScreenCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
  const visible=rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1),projected=[];
  const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,yawToTarget,visible.map(o=>{const r=rakeObstacleAvoidRadius(o,agentRadius);return {minX:o.x-r,maxX:o.x+r,minZ:o.z-r,maxZ:o.z+r}}),0);
@@ -178,14 +179,13 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(x,z)-wallTraceYaw)),score=empty*5+progress*1.4+wallBias*3-Math.abs(sx)*.01;
   if(score>best){best=score;vx=x;vz=z}
  }
- // The camera physically turns toward empty screen space; Rake/survivors
- // move along the camera's current forward direction, not a separate yaw.
- smoothAgentMouseLook(cam,ud,{x:p.x+vx*5,y:(group.position.y||0)+.8,z:p.z+vz*5},frameDt,Math.atan2(vx,vz)+Math.PI);
- cam.updateMatrixWorld(true);const cameraForward=new THREE.Vector3();cam.getWorldDirection(cameraForward);cameraForward.y=0;cameraForward.normalize();vx=cameraForward.x;vz=cameraForward.z;
+ // Lock steering while any projected obstacle remains visible; release as soon as the view clears.
+ if(projected.length){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(vx,vz);const locked=ud.cameraObjectDirectionLockYaw;vx=Math.sin(locked);vz=Math.cos(locked)}else{ud.cameraObjectDirectionLockYaw=null}
+ cam.updateMatrixWorld(true);
  const step=Math.min(speed*frameDt,distance),nx=p.x+vx*step,nz=p.z+vz*step;
  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='full-screen-step-blocked';return false}
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=Math.atan2(vx,vz);actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
- const look={x:p.x+vx*5,y:(group.position.y||0)+.8,z:p.z+vz*5};smoothAgentMouseLook(cam,ud,look,frameDt,heading+Math.PI);cam.updateMatrixWorld(true);
+ cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper)ud.rakeFrustumHelper.update();
  ud.rakeNavigationMode=projected.length?'full-screen-empty-space':'direct-move';return true;
 }
