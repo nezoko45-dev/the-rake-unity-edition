@@ -159,6 +159,10 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),score=empty*5+progress*1.4-Math.abs(sx)*.01;
   if(score>best){best=score;vx=x;vz=z}
  }
+ // The camera physically turns toward empty screen space; Rake/survivors
+ // move along the camera's current forward direction, not a separate yaw.
+ smoothAgentMouseLook(cam,ud,{x:p.x+vx*5,y:(group.position.y||0)+.8,z:p.z+vz*5},frameDt,Math.atan2(vx,vz)+Math.PI);
+ cam.updateMatrixWorld(true);const cameraForward=new THREE.Vector3();cam.getWorldDirection(cameraForward);cameraForward.y=0;cameraForward.normalize();vx=cameraForward.x;vz=cameraForward.z;
  const step=Math.min(speed*frameDt,distance),nx=p.x+vx*step,nz=p.z+vz*step;
  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='full-screen-step-blocked';return false}
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=Math.atan2(vx,vz);actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
