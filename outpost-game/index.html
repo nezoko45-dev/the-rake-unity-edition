@@ -19,7 +19,7 @@ function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
   for(const [origin,dir,min,max,axis] of [[px,dx,minX,maxX,0],[pz,dz,minZ,maxZ,1]]){
    if(Math.abs(dir)<1e-8){if(origin<min||origin>max){ok=false;break}continue}
    let a=(min-origin)/dir,c=(max-origin)/dir,nearSide=dir>0?-1:1;
-   if(a>c){const t=a;a=c;c=t;nearSide=-nearSide}
+   if(a>c){const t=a;a=c;c=t}
    if(a>enter){enter=a;side=axis===0?{x:nearSide,z:0}:{x:0,z:nearSide}}
    leave=Math.min(leave,c);if(leave<enter){ok=false;break}
   }
