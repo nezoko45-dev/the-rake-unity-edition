@@ -179,8 +179,12 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(x,z)-wallTraceYaw)),score=empty*5+progress*1.4+wallBias*3-Math.abs(sx)*.01;
   if(score>best){best=score;vx=x;vz=z}
  }
- // Keep the visibility lock, but allow collision checks to bend it around corners.
- if(projected.length){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(vx,vz);const locked=ud.cameraObjectDirectionLockYaw;vx=Math.sin(locked);vz=Math.cos(locked)}else ud.cameraObjectDirectionLockYaw=null;
+ // Choose an empty-screen heading first. Lock only when the sensor camera is actually aimed at its nearest wall.
+ const cameraForward=new THREE.Vector3();cam.getWorldDirection(cameraForward);
+ const nearestWallDirection=nearestWall?new THREE.Vector3(nearestWall.x-cam.position.x,nearestWall.y-cam.position.y,nearestWall.z-cam.position.z).normalize():null;
+ const nearestWallCameraLocked=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.88;
+ ud.nearestWallCameraLocked=nearestWallCameraLocked;
+ if(nearestWallCameraLocked){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(vx,vz);const locked=ud.cameraObjectDirectionLockYaw;vx=Math.sin(locked);vz=Math.cos(locked)}else ud.cameraObjectDirectionLockYaw=null;
  cam.updateMatrixWorld(true);
  const step=Math.min(speed*frameDt,distance),baseYaw=Math.atan2(vx,vz);
  const offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
@@ -195,7 +199,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   if(moved)break;
  }
  if(!moved){ud.rakeNavigationMode='empty-screen-no-safe-step';return false}
- vx=Math.sin(moveYaw);vz=Math.cos(moveYaw);if(projected.length)ud.cameraObjectDirectionLockYaw=moveYaw;
+ vx=Math.sin(moveYaw);vz=Math.cos(moveYaw);if(ud.nearestWallCameraLocked)ud.cameraObjectDirectionLockYaw=moveYaw;
  const nx=p.x+vx*moveStep,nz=p.z+vz*moveStep;
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=moveYaw;actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
  cam.updateMatrixWorld(true);
