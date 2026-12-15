@@ -128,61 +128,44 @@ function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12){ud.rakeNavigationMode='direct-arrived';ud.rakeCandidateWaypoint=null;return false}
- const goalYaw=Math.atan2(dx,dz),cam=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(76,1.5,.1,42));
- cam.aspect=1.5;cam.fov=76;cam.near=.1;cam.far=42;cam.position.set(p.x,(group.position.y||0)+1.5,p.z);if(!ud.agentMouseLook)ud.agentMouseLook={yaw:goalYaw+Math.PI,pitch:-.08};smoothAgentMouseLook(cam,ud,{x:goal.x,y:(group.position.y||0)+.8,z:goal.z},frameDt,goalYaw+Math.PI);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);if(rakeCameraFrustumsVisible){if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeCandidateCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
- let waypoint=ud.rakeCandidateWaypoint;
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.85){ud.rakeCandidateWaypoint=null;waypoint=null}
- const directClear=rakeCandidateSegmentClear(p.x,p.z,goal.x,goal.z,agentRadius,group.position.y||0);
- if(directClear){waypoint=null;ud.rakeCandidateWaypoint=null;ud.rakeCandidateScan=null}
- else if(!waypoint&&!ud.rakeCandidateScan){
-  // Generate obstacle candidates only when the direct path is blocked.
-  // Previously this expensive 16-point-per-obstacle pass ran on every frame.
-  const visible=rakeNearbyObstacles(p.x-42,p.z-42,p.x+42,p.z+42,2),projected=new THREE.Vector3(),candidates=[];
-  for(const o of visible){
-   const oy=Number.isFinite(o.height)?o.height*.5:.8;projected.set(o.x,oy,o.z).project(cam);
-   if(projected.z < -1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1)continue;
-   const pad=rakeObstacleAvoidRadius(o,agentRadius)+.42;
-   for(let i=0;i<16;i++){
-    const a=i*Math.PI/8,x=o.x+Math.cos(a)*pad,z=o.z+Math.sin(a)*pad,head=Math.hypot(x-p.x,z-p.z);
-    if(head<.7||head>13||!rakeCandidateSegmentClear(p.x,p.z,x,z,agentRadius,group.position.y||0))continue;
-    const onwardX=x+Math.sin(goalYaw)*1.8,onwardZ=z+Math.cos(goalYaw)*1.8;
-    const onward=rakeCandidateSegmentClear(x,z,onwardX,onwardZ,agentRadius,group.position.y||0);
-    const tail=Math.hypot(goal.x-x,goal.z-z),yaw=Math.atan2(x-p.x,z-p.z),turn=Math.atan2(Math.sin(yaw-goalYaw),Math.cos(yaw-goalYaw));
-    candidates.push({x,z,score:head+tail*1.08+turn*turn*.18+(onward?-1.4:1.8)});
-   }
+ if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
+ const yawToTarget=Math.atan2(dx,dz),cam=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(76,1.5,.1,42));
+ cam.aspect=1.5;cam.fov=76;cam.near=.1;cam.far=42;cam.position.set(p.x,(group.position.y||0)+1.5,p.z);
+ if(!ud.agentMouseLook)ud.agentMouseLook={yaw:yawToTarget+Math.PI,pitch:-.08};
+ smoothAgentMouseLook(cam,ud,{x:goal.x,y:(group.position.y||0)+.8,z:goal.z},frameDt,yawToTarget+Math.PI);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ if(rakeCameraFrustumsVisible){if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeFullScreenCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
+ const visible=rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1),projected=[];
+ for(const o of visible){
+  const radius=rakeObstacleAvoidRadius(o,agentRadius),height=Number.isFinite(o.height)?o.height:2;
+  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
+  for(const x of [o.x-radius,o.x+radius])for(const y of [0,height])for(const z of [o.z-radius,o.z+radius]){
+   const q=new THREE.Vector3(x,y,z).project(cam);if(q.z< -1||q.z>1)continue;
+   front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
   }
-  candidates.sort((a,b)=>a.score-b.score);
-  ud.candidatePositions=candidates.map(c=>({x:c.x,z:c.z}));ud.candidateClearPositions=ud.candidatePositions.slice();
-  ud.rakeCandidateScan={items:candidates,index:0,best:null,timer:0};
+  if(front&&right>=-1&&left<=1&&top>=-1&&bottom<=1)projected.push({left:Math.max(-1,left),right:Math.min(1,right),bottom:Math.max(-1,bottom),top:Math.min(1,top)});
  }
- const scan=ud.rakeCandidateScan;
- if(!directClear&&!waypoint&&scan){
-  if(scan.index<scan.items.length){
-   const candidate=scan.items[scan.index],aligned=smoothAgentMouseLook(cam,ud,{x:candidate.x,y:(group.position.y||0)+.8,z:candidate.z},frameDt,goalYaw+Math.PI);cam.updateMatrixWorld(true);if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper){ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
-   const view=new THREE.Vector3(candidate.x,(group.position.y||0)+.8,candidate.z).project(cam);
-   if(aligned){scan.timer+=frameDt;if(scan.timer>=.12){if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&rakeCandidateSegmentClear(p.x,p.z,candidate.x,candidate.z,agentRadius,group.position.y||0)&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;scan.timer=0;scan.index++}}
-   ud.rakeNavigationMode='camera-scanning-object-candidates';return false;
-  }
-  if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.rakeCandidateWaypoint=waypoint}
-  ud.rakeCandidateScan=null;
+ let vx=dx/(distance||1),vz=dz/(distance||1),best=-Infinity;
+ if(projected.length)for(let i=0;i<41;i++){
+  const sx=-1+i*.05,intervals=[];
+  for(const r of projected)if(sx>=r.left-.008&&sx<=r.right+.008)intervals.push([Math.max(-1,r.bottom-.008),Math.min(1,r.top+.008)]);
+  intervals.sort((a,b)=>a[0]-b[0]);let covered=0,lo=-2,hi=-2;
+  for(const v of intervals){if(v[0]>hi){if(hi>=-1)covered+=Math.max(0,hi-lo);lo=v[0];hi=v[1]}else hi=Math.max(hi,v[1])}
+  if(hi>=-1)covered+=Math.max(0,hi-lo);
+  const far=new THREE.Vector3(sx,-.72,.5).unproject(cam),ray=far.sub(cam.position),t=((group.position.y||0)-cam.position.y)/ray.y;
+  if(ray.y>=-.015||!Number.isFinite(t)||t<1.35||t>14)continue;
+  const ground=cam.position.clone().addScaledVector(ray,t),gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);if(len<.2)continue;
+  const x=gx/len,z=gz/len,step=Math.min(speed*frameDt,.65);
+  if(!rakeCandidateSegmentClear(p.x,p.z,p.x+x*step,p.z+z*step,agentRadius,group.position.y||0))continue;
+  const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),score=empty*5+progress*1.4-Math.abs(sx)*.01;
+  if(score>best){best=score;vx=x;vz=z}
  }
- if(!directClear&&!waypoint){ud.rakeNavigationMode='waiting-for-clear-candidate';return false}
- const destination=waypoint||goal,wx=destination.x-p.x,wz=destination.z-p.z,wd=Math.hypot(wx,wz);
- if(wd<.05){ud.rakeCandidateWaypoint=null;return false}
- const step=Math.min(speed*frameDt,wd),heading=Math.atan2(wx,wz),nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeCandidateWaypoint=null;ud.rakeNavigationMode='candidate-step-blocked';return false}
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=heading;group.rotation.y=heading;actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- ud.rakeNavigationMode=waypoint?'camera-object-candidate-waypoint':'direct-move';return true;
+ const step=Math.min(speed*frameDt,distance),nx=p.x+vx*step,nz=p.z+vz*step;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='full-screen-step-blocked';return false}
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=Math.atan2(vx,vz);actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
+ const look={x:p.x+vx*5,y:(group.position.y||0)+.8,z:p.z+vz*5};smoothAgentMouseLook(cam,ud,look,frameDt,heading+Math.PI);cam.updateMatrixWorld(true);
+ if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper)ud.rakeFrustumHelper.update();
+ ud.rakeNavigationMode=projected.length?'full-screen-empty-space':'direct-move';return true;
 }
-const trail=new THREE.Mesh(new THREE.PlaneGeometry(12,260),mat(0x3c3b32));trail.rotation.x=-Math.PI/2;trail.position.y=.012;scene.add(trail);const trail2=new THREE.Mesh(new THREE.PlaneGeometry(180,9),mat(0x3c3b32));trail2.rotation.x=-Math.PI/2;trail2.position.y=.015;scene.add(trail2);
-
-// Modular firetower: visible structural beams, collidable supports, a real stair run,
-// and a continuous walkable ramp-height surface beneath the stair treads.
-const firetowerBeamColliders=[];
-const firetowerBounds={xMin:-1.65,xMax:1.65,zTop:-39,zBottom:-27,yTop:7.2};
-const firetowerPlatform={xMin:-4.8,xMax:4.8,zMin:-45.2,zMax:-38.6,y:7};
-const firetowerMaterial=mat(0x57483a,.78),firetowerDark=mat(0x302b27,.82),firetowerDeck=mat(0x665744,.9);
 function firetowerBeam(a,b,r=.12,material=firetowerMaterial,collide=true){
  const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),delta=B.clone().sub(A),len=delta.length();
  const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,7),material);
