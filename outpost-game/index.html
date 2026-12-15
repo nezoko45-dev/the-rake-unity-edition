@@ -11,6 +11,24 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
+function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
+ const dx=Math.sin(targetYaw),dz=Math.cos(targetYaw);let best=null,bestT=Infinity;
+ for(const b of boxes){if(!b||![b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite))continue;
+  const minX=b.minX-padding,maxX=b.maxX+padding,minZ=b.minZ-padding,maxZ=b.maxZ+padding;
+  let enter=0,leave=16,side=0,ok=true;
+  for(const [origin,dir,min,max,axis] of [[px,dx,minX,maxX,0],[pz,dz,minZ,maxZ,1]]){
+   if(Math.abs(dir)<1e-8){if(origin<min||origin>max){ok=false;break}continue}
+   let a=(min-origin)/dir,c=(max-origin)/dir,nearSide=dir>0?-1:1;
+   if(a>c){const t=a;a=c;c=t;nearSide=-nearSide}
+   if(a>enter){enter=a;side=axis===0?{x:nearSide,z:0}:{x:0,z:nearSide}}
+   leave=Math.min(leave,c);if(leave<enter){ok=false;break}
+  }
+  if(ok&&enter>=0&&enter<bestT&&leave>=0){bestT=enter;best={normal:side}}
+ }
+ if(!best||bestT>12)return null;
+ const tx=-best.normal.z,tz=best.normal.x,forward=tx*dx+tz*dz,sign=forward>=0?1:-1;
+ return Math.atan2(tx*sign,tz*sign);
+}
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);camera.position.set(0,2,14);
 let rakeCameraFrustumsVisible=false;const rakeCamToggle=document.createElement('button');rakeCamToggle.id='cameraGizmoToggle';rakeCamToggle.textContent='CAMERA GIZMOS: OFF';rakeCamToggle.style.cssText='position:fixed;right:16px;top:16px;z-index:20;padding:10px 14px;background:#06202b;border:2px solid #00e5ff;color:#bff7ff;border-radius:7px;font:700 12px system-ui;letter-spacing:.06em;cursor:pointer';document.body.appendChild(rakeCamToggle);function setRakeCameraGizmos(v){rakeCameraFrustumsVisible=!!v;rakeCamToggle.textContent='CAMERA GIZMOS: '+(v?'ON':'OFF');for(const a of allies){if(a.group.userData.rakeFrustumHelper)a.group.userData.rakeFrustumHelper.visible=rakeCameraFrustumsVisible}if(rake?.userData?.rakeFrustumHelper)rake.userData.rakeFrustumHelper.visible=rakeCameraFrustumsVisible;}rakeCamToggle.addEventListener('click',()=>setRakeCameraGizmos(!rakeCameraFrustumsVisible));const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.0));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
@@ -135,6 +153,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  smoothAgentMouseLook(cam,ud,{x:goal.x,y:(group.position.y||0)+.8,z:goal.z},frameDt,yawToTarget+Math.PI);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible){if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeFullScreenCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
  const visible=rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1),projected=[];
+ const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,yawToTarget,visible.map(o=>{const r=rakeObstacleAvoidRadius(o,agentRadius);return {minX:o.x-r,maxX:o.x+r,minZ:o.z-r,maxZ:o.z+r}}),0);
  for(const o of visible){
   const radius=rakeObstacleAvoidRadius(o,agentRadius),height=Number.isFinite(o.height)?o.height:2;
   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
@@ -156,7 +175,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   const ground=cam.position.clone().addScaledVector(ray,t),gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);if(len<.2)continue;
   const x=gx/len,z=gz/len,step=Math.min(speed*frameDt,.65);
   if(!rakeCandidateSegmentClear(p.x,p.z,p.x+x*step,p.z+z*step,agentRadius,group.position.y||0))continue;
-  const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),score=empty*5+progress*1.4-Math.abs(sx)*.01;
+  const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(x,z)-wallTraceYaw)),score=empty*5+progress*1.4+wallBias*3-Math.abs(sx)*.01;
   if(score>best){best=score;vx=x;vz=z}
  }
  // The camera physically turns toward empty screen space; Rake/survivors
