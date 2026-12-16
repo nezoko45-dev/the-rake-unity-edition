@@ -210,7 +210,9 @@ function movePath(actor,speed,dt){
   }
  }
  ud.worldSampleQueue||(ud.worldSampleQueue=[]);
- if(!ud.worldSamplePositions)ud.worldSamplePositions=worldCandidates.map(c=>({...c}));
+ ud.worldSamplePositions||(ud.worldSamplePositions=[]);
+ // Add fixed samples around every newly detected visible obstacle; don't relocate old samples.
+ for(const c of worldCandidates)if(!ud.worldSamplePositions.some(old=>Math.hypot(old.x-c.x,old.z-c.z)<.38))ud.worldSamplePositions.push({...c});
  worldCandidates.splice(0,worldCandidates.length,...ud.worldSamplePositions.map(c=>({...c})));
  if(actor.isRake)showRakeWorldCandidates(worldCandidates);
 
@@ -219,7 +221,7 @@ function movePath(actor,speed,dt){
  let destination=goal,usingCandidate=false;
  let nx=p.x,nz=p.z;
  const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x,goal.z,.58);
- if(directClear){ud.worldSampleQueue=[];ud.worldSamplePositions=[];
+ if(directClear){ud.worldSampleQueue=[];
   const heading=Math.atan2(goal.x-p.x,goal.z-p.z);
   nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
   ud.worldCandidate=null;
