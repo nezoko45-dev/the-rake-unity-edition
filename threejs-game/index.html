@@ -210,7 +210,7 @@ function movePath(actor,speed,dt){
   }
  }
  ud.worldSampleQueue||(ud.worldSampleQueue=[]);
- if(!ud.worldSamplePositions||!ud.worldSampleQueue.length)ud.worldSamplePositions=worldCandidates.map(c=>({...c}));
+ if(!ud.worldSamplePositions)ud.worldSamplePositions=worldCandidates.map(c=>({...c}));
  worldCandidates.splice(0,worldCandidates.length,...ud.worldSamplePositions.map(c=>({...c})));
  if(actor.isRake)showRakeWorldCandidates(worldCandidates);
 
