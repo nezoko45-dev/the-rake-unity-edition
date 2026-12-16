@@ -178,7 +178,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
    const key=keyBase+':'+slot,angle=slot*Math.PI/4;
    if(samples.some(s=>s.key===key))continue;
    const sx=o.x+Math.cos(angle)*ring,sz=o.z+Math.sin(angle)*ring,sy=firetowerGroundHeight(sx,sz);
-   if(!groundPointWalkable(sx,sz))continue;
+   if(!groundPointWalkable(sx,sz)||!obstacleClear(sx,sz,agentRadius)||firetowerBeamBlocks(sx,sz,sy,agentRadius,1.9))continue;
    const q=new THREE.Vector3(sx,sy+.18,sz).project(cam);
    if(q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1)continue;
    samples.push({key,x:sx,z:sz,mesh:null});
@@ -195,33 +195,33 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
    s.mesh.position.set(s.x,firetowerGroundHeight(s.x,s.z)+.2,s.z);s.mesh.visible=true;
   }else if(s.mesh)s.mesh.visible=false;
  }
- // Always follow a generated sample first. Route-clearance tests never
- // override, reject, or replace the chosen sample.
- let selectedSample=samples.find(s=>s.key===ud.rakeLockedSampleKey)||null;
+ // Follow only clear samples whose position advances toward the target.
+ // A locked sample is retained only while its approach segment remains clear.
+ let selectedSample=samples.find(s=>s.key===ud.rakeLockedSampleKey&&rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))||null;
  if(!selectedSample){
   ud.rakeLockedSampleKey=null;
   let selectedScore=Infinity;
   for(const s of samples){
    const sx=s.x-p.x,sz=s.z-p.z,sd=Math.hypot(sx,sz);
-   if(sd<.12)continue;
+   if(sd<.12||!rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))continue;
    const progress=(sx*dx+sz*dz)/(sd*(distance||1));
-   if(progress<-.12)continue;
-   const score=sd+Math.hypot(goal.x-s.x,goal.z-s.z)*.08;
+   if(progress<.05)continue;
+   const remaining=Math.hypot(goal.x-s.x,goal.z-s.z);
+   const score=sd+remaining*.08;
    if(score<selectedScore){selectedScore=score;selectedSample=s}
   }
   if(selectedSample)ud.rakeLockedSampleKey=selectedSample.key;
  }
- // Move straight toward the selected sample. Do not run route-clearance
- // checks, angle sweeps, or substitute a different heading.
- let vx=dx/(distance||1),vz=dz/(distance||1);
- const waypointDistance=selectedSample?Math.hypot(selectedSample.x-p.x,selectedSample.z-p.z):distance;
- if(selectedSample){
-  const sx=selectedSample.x-p.x,sz=selectedSample.z-p.z,sl=waypointDistance||1;
-  vx=sx/sl;vz=sz/sl;
- }
+ // Never fall back to direct target chasing. Wait for a clear target-leading sample.
+ if(!selectedSample){ud.rakeNavigationMode='waiting-for-clear-sample';return false}
+ const sx=selectedSample.x-p.x,sz=selectedSample.z-p.z,waypointDistance=Math.hypot(sx,sz);
+ const vx=sx/(waypointDistance||1),vz=sz/(waypointDistance||1);
  const moveStep=Math.min(speed*frameDt,waypointDistance);
  const moveYaw=Math.atan2(vx,vz);
  const nx=p.x+vx*moveStep,nz=p.z+vz*moveStep;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
+  ud.rakeLockedSampleKey=null;ud.rakeNavigationMode='waiting-for-clear-sample';return false;
+ }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=moveYaw;actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
  cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper)ud.rakeFrustumHelper.update();
