@@ -178,7 +178,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
    const key=keyBase+':'+slot,angle=slot*Math.PI/4;
    if(samples.some(s=>s.key===key))continue;
    const sx=o.x+Math.cos(angle)*ring,sz=o.z+Math.sin(angle)*ring,sy=firetowerGroundHeight(sx,sz);
-   if(!groundPointWalkable(sx,sz)||!obstacleClear(sx,sz,agentRadius)||firetowerBeamBlocks(sx,sz,sy,agentRadius,1.9))continue;
+   if(!groundPointWalkable(sx,sz))continue;
    const q=new THREE.Vector3(sx,sy+.18,sz).project(cam);
    if(q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1)continue;
    samples.push({key,x:sx,z:sz,mesh:null});
@@ -195,53 +195,32 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
    s.mesh.position.set(s.x,firetowerGroundHeight(s.x,s.z)+.2,s.z);s.mesh.visible=true;
   }else if(s.mesh)s.mesh.visible=false;
  }
- // If the direct route is clear, abandon detours and chase the target directly.
- const directRouteClear=rakeCandidateSegmentClear(p.x,p.z,goal.x,goal.z,agentRadius,group.position.y||0);
- let selectedSample=null,selectedScore=Infinity;
- if(directRouteClear){
+ // Always follow a generated sample first. Route-clearance tests never
+ // override, reject, or replace the chosen sample.
+ let selectedSample=samples.find(s=>s.key===ud.rakeLockedSampleKey)||null;
+ if(!selectedSample){
   ud.rakeLockedSampleKey=null;
- }else{
-  // Keep following the same waypoint until it is reached; only choose another
-  // when the locked waypoint is gone or its route has become blocked.
-  selectedSample=samples.find(s=>s.key===ud.rakeLockedSampleKey&&rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))||null;
-  if(!selectedSample){
-   ud.rakeLockedSampleKey=null;
-   for(const s of samples){
-    const sx=s.x-p.x,sz=s.z-p.z,sd=Math.hypot(sx,sz);
-    if(sd<.12||!rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))continue;
-    const progress=(sx*dx+sz*dz)/(sd*(distance||1));
-    if(progress<-.12)continue;
-    const score=sd+Math.hypot(goal.x-s.x,goal.z-s.z)*.08;
-    if(score<selectedScore){selectedScore=score;selectedSample=s}
-   }
-   if(selectedSample)ud.rakeLockedSampleKey=selectedSample.key;
+  let selectedScore=Infinity;
+  for(const s of samples){
+   const sx=s.x-p.x,sz=s.z-p.z,sd=Math.hypot(sx,sz);
+   if(sd<.12)continue;
+   const progress=(sx*dx+sz*dz)/(sd*(distance||1));
+   if(progress<-.12)continue;
+   const score=sd+Math.hypot(goal.x-s.x,goal.z-s.z)*.08;
+   if(score<selectedScore){selectedScore=score;selectedSample=s}
   }
+  if(selectedSample)ud.rakeLockedSampleKey=selectedSample.key;
  }
- let vx=dx/(distance||1),vz=dz/(distance||1),best=-Infinity;
+ // Move straight toward the selected sample. Do not run route-clearance
+ // checks, angle sweeps, or substitute a different heading.
+ let vx=dx/(distance||1),vz=dz/(distance||1);
+ const waypointDistance=selectedSample?Math.hypot(selectedSample.x-p.x,selectedSample.z-p.z):distance;
  if(selectedSample){
-  const sx=selectedSample.x-p.x,sz=selectedSample.z-p.z,sl=Math.hypot(sx,sz)||1;
+  const sx=selectedSample.x-p.x,sz=selectedSample.z-p.z,sl=waypointDistance||1;
   vx=sx/sl;vz=sz/sl;
  }
- // Steering is waypoint-only: move toward the locked sample (or target)
- // and use local collision checks solely to pick a safe physical step.
- // Choose an empty-screen heading first. Lock only when the sensor camera is actually aimed at its nearest wall.
- // No nearest-wall camera lock: it caused the Rake to preserve sideways headings
- // after the obstacle was no longer in its route. The selected waypoint is the lock.
- cam.updateMatrixWorld(true);
- const step=Math.min(speed*frameDt,distance),baseYaw=Math.atan2(vx,vz);
- const offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
- let moveYaw=baseYaw,moveStep=0,moved=false;
- for(const scale of [1,.7,.4,.2,.1]){
-  const attempt=step*scale;
-  for(const off of offsets){
-   const yaw=baseYaw+off,nx=p.x+Math.sin(yaw)*attempt,nz=p.z+Math.cos(yaw)*attempt;
-   if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0))continue;
-   moveYaw=yaw;moveStep=attempt;moved=true;break;
-  }
-  if(moved)break;
- }
- if(!moved){ud.rakeNavigationMode='empty-screen-no-safe-step';return false}
- vx=Math.sin(moveYaw);vz=Math.cos(moveYaw);
+ const moveStep=Math.min(speed*frameDt,waypointDistance);
+ const moveYaw=Math.atan2(vx,vz);
  const nx=p.x+vx*moveStep,nz=p.z+vz*moveStep;
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=moveYaw;actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
  cam.updateMatrixWorld(true);
