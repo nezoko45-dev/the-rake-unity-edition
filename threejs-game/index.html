@@ -209,6 +209,9 @@ function movePath(actor,speed,dt){
    worldCandidates.push({x,z,sourceX:o.x,sourceZ:o.z,ring});
   }
  }
+ ud.worldSampleQueue||(ud.worldSampleQueue=[]);
+ if(!ud.worldSamplePositions||!ud.worldSampleQueue.length)ud.worldSamplePositions=worldCandidates.map(c=>({...c}));
+ worldCandidates.splice(0,worldCandidates.length,...ud.worldSamplePositions.map(c=>({...c})));
  if(actor.isRake)showRakeWorldCandidates(worldCandidates);
 
  // Check the complete direct corridor, not only this frame's movement step.
@@ -216,7 +219,7 @@ function movePath(actor,speed,dt){
  let destination=goal,usingCandidate=false;
  let nx=p.x,nz=p.z;
  const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x,goal.z,.58);
- if(directClear){
+ if(directClear){ud.worldSampleQueue=[];ud.worldSamplePositions=[];
   const heading=Math.atan2(goal.x-p.x,goal.z-p.z);
   nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
   ud.worldCandidate=null;
