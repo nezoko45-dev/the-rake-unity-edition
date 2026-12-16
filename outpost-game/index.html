@@ -143,6 +143,9 @@ function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  return remainingYaw<.075&&Math.abs(targetPitch-state.pitch)<.065;
 }
 
+const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);
+const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});
+let rakeSampleGizmosVisible=false;
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
@@ -162,10 +165,51 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
    const q=new THREE.Vector3(x,y,z).project(cam);if(q.z< -1||q.z>1)continue;
    front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
   }
-  if(front&&right>=-1&&left<=1&&top>=-1&&bottom<=1)projected.push({left:Math.max(-1,left),right:Math.min(1,right),bottom:Math.max(-1,bottom),top:Math.min(1,top)});
+  if(front&&right>=-1&&left<=1&&top>=-1&&bottom<=1)projected.push({left:Math.max(-1,left),right:Math.min(1,right),bottom:Math.max(-1,bottom),top:Math.min(1,top),obstacle:o});
+ }
+ const samples=ud.rakeSamples||(ud.rakeSamples=[]);
+ // Each camera-detected obstacle creates a fixed ring of reachable ground samples.
+ for(const item of projected){
+  const o=item.obstacle;if(!o)continue;
+  const keyBase=o.id||((o.type||'object')+':'+o.x.toFixed(2)+':'+o.z.toFixed(2));
+  const ring=rakeObstacleAvoidRadius(o,agentRadius)+.72;
+  for(let slot=0;slot<8;slot++){
+   const key=keyBase+':'+slot,angle=slot*Math.PI/4;
+   if(samples.some(s=>s.key===key))continue;
+   const sx=o.x+Math.cos(angle)*ring,sz=o.z+Math.sin(angle)*ring,sy=firetowerGroundHeight(sx,sz);
+   if(!groundPointWalkable(sx,sz)||!obstacleClear(sx,sz,agentRadius)||firetowerBeamBlocks(sx,sz,sy,agentRadius,1.9))continue;
+   const q=new THREE.Vector3(sx,sy+.18,sz).project(cam);
+   if(q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1)continue;
+   samples.push({key,x:sx,z:sz,mesh:null});
+  }
+ }
+ // Samples are stationary world points. Remove them only when reached or no longer in this actor camera's view.
+ for(let i=samples.length-1;i>=0;i--){
+  const s=samples[i],q=new THREE.Vector3(s.x,firetowerGroundHeight(s.x,s.z)+.18,s.z).project(cam);
+  if(Math.hypot(s.x-p.x,s.z-p.z)<.72||q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1){
+   if(s.mesh)scene.remove(s.mesh);
+   samples.splice(i,1);
+  }else if(rakeSampleGizmosVisible){
+   if(!s.mesh){s.mesh=new THREE.Mesh(rakeSampleGeometry,rakeSampleMaterial);s.mesh.name='RakeNavigationSample';scene.add(s.mesh)}
+   s.mesh.position.set(s.x,firetowerGroundHeight(s.x,s.z)+.2,s.z);s.mesh.visible=true;
+  }else if(s.mesh)s.mesh.visible=false;
+ }
+ // Select the nearest sample that makes forward progress toward the actual target.
+ let selectedSample=null,selectedScore=Infinity;
+ for(const s of samples){
+  const sx=s.x-p.x,sz=s.z-p.z,sd=Math.hypot(sx,sz);
+  if(sd<.12)continue;
+  const progress=(sx*dx+sz*dz)/(sd*(distance||1));
+  if(progress<-.12)continue;
+  const score=sd+Math.hypot(goal.x-s.x,goal.z-s.z)*.08;
+  if(score<selectedScore){selectedScore=score;selectedSample=s}
  }
  let vx=dx/(distance||1),vz=dz/(distance||1),best=-Infinity;
- if(projected.length)for(let i=0;i<41;i++){
+ if(selectedSample){
+  const sx=selectedSample.x-p.x,sz=selectedSample.z-p.z,sl=Math.hypot(sx,sz)||1;
+  vx=sx/sl;vz=sz/sl;
+ }
+ if(!selectedSample&&projected.length)for(let i=0;i<41;i++){
   const sx=-1+i*.05,intervals=[];
   for(const r of projected)if(sx>=r.left-.008&&sx<=r.right+.008)intervals.push([Math.max(-1,r.bottom-.008),Math.min(1,r.top+.008)]);
   intervals.sort((a,b)=>a[0]-b[0]);let covered=0,lo=-2,hi=-2;
@@ -184,7 +228,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const nearestWallDirection=nearestWall?new THREE.Vector3(nearestWall.x-cam.position.x,nearestWall.y-cam.position.y,nearestWall.z-cam.position.z).normalize():null;
  const nearestWallCameraLocked=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.88;
  ud.nearestWallCameraLocked=nearestWallCameraLocked;
- if(nearestWallCameraLocked){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(vx,vz);const locked=ud.cameraObjectDirectionLockYaw;vx=Math.sin(locked);vz=Math.cos(locked)}else ud.cameraObjectDirectionLockYaw=null;
+ if(nearestWallCameraLocked&&!selectedSample){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(vx,vz);const locked=ud.cameraObjectDirectionLockYaw;vx=Math.sin(locked);vz=Math.cos(locked)}else ud.cameraObjectDirectionLockYaw=null;
  cam.updateMatrixWorld(true);
  const step=Math.min(speed*frameDt,distance),baseYaw=Math.atan2(vx,vz);
  const offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
@@ -323,7 +367,7 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosVisible=!rakeSampleGizmosVisible;for(const a of allies)for(const s of a.group.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;if(rake)for(const s of rake.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;notice('SAMPLE GIZMOS '+(rakeSampleGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
@@ -431,6 +475,6 @@ function updatePlayer(dt){
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
 updateChunks();
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · SCREEN POSITIONS · '+(navMode==='screen-space-steering'?'STEERING AROUND OBJECTS':navMode==='screen-no-clear-direction'?'NO CLEAR DIRECTION':navMode==='screen-recovery'?'RECOVERING':navMode==='simple-attacking'?'ATTACKING':navMode==='screen-arrived'?'AT TARGET':'IDLE');}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · CAMERA SAMPLES · '+(navMode==='screen-space-steering'?'STEERING AROUND OBJECTS':navMode==='screen-no-clear-direction'?'NO CLEAR DIRECTION':navMode==='screen-recovery'?'RECOVERING':navMode==='simple-attacking'?'ATTACKING':navMode==='screen-arrived'?'AT TARGET':navMode==='full-screen-empty-space'?'FOLLOWING SAMPLE':'IDLE')+' · '+(rake?.userData?.rakeSamples?.length||0)+' SAMPLES';}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
