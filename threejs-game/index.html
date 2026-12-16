@@ -224,29 +224,17 @@ function movePath(actor,speed,dt){
   nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
   ud.worldCandidate=null;
  }else{
-  let best=null,bestScore=Infinity;
-  const cached=ud.worldCandidate;
-  if(cached){
-   const match=worldCandidates.find(c=>Math.hypot(c.x-cached.x,c.z-cached.z)<.12);
-   if(match&&worldCandidateSegmentClear(p.x,p.z,match.x,match.z,.58))best=match;
+  const goalDx=goal.x-p.x,goalDz=goal.z-p.z,goalLen=Math.max(.001,Math.hypot(goalDx,goalDz));
+  ud.worldSampleQueue||(ud.worldSampleQueue=[]);
+  if(ud.worldSampleQueue[0]&&Math.hypot(p.x-ud.worldSampleQueue[0].x,p.z-ud.worldSampleQueue[0].z)<.42)ud.worldSampleQueue.shift();
+  if(ud.worldSampleQueue[0]&&!worldCandidateSegmentClear(p.x,p.z,ud.worldSampleQueue[0].x,ud.worldSampleQueue[0].z,.58))ud.worldSampleQueue.shift();
+  if(!ud.worldSampleQueue.length){
+   const alternates=worldCandidates.filter(c=>worldCandidateSegmentClear(p.x,p.z,c.x,c.z,.58)).map(c=>{const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz),forward=(dx*goalDx+dz*goalDz)/(Math.max(.001,len)*goalLen),backwardPenalty=forward<-.15?7:0;return {sample:c,score:Math.hypot(c.x-goal.x,c.z-goal.z)+len*.24+c.ring*.08+backwardPenalty}}).sort((a,b)=>a.score-b.score);
+   ud.worldSampleQueue=alternates.map(q=>q.sample);
   }
-  if(!best){
-   const goalDx=goal.x-p.x,goalDz=goal.z-p.z,goalLen=Math.max(.001,Math.hypot(goalDx,goalDz));
-   for(const c of worldCandidates){
-    const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz);
-    if(len<.22||!worldCandidateSegmentClear(p.x,p.z,c.x,c.z,.58))continue;
-    const forward=(dx*goalDx+dz*goalDz)/(len*goalLen);
-    const backwardPenalty=forward<-.15?7:0;
-    const score=Math.hypot(c.x-goal.x,c.z-goal.z)+len*.24+c.ring*.08+backwardPenalty;
-    if(score<bestScore){bestScore=score;best=c;}
-   }
-  }
-  if(!best){
-   actor.obstacleCandidateStatus='no-clear-world-candidate';
-   ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;ud.worldCandidate=null;
-   return false;
-  }
-  destination=best;usingCandidate=true;
+  const best=ud.worldSampleQueue[0]||null;
+  if(!best){actor.obstacleCandidateStatus='no-clear-world-candidate';ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;ud.worldCandidate=null;return false;}
+  destination=best;usingCandidate=true;ud.worldCandidate=best;
   const dx=destination.x-p.x,dz=destination.z-p.z,len=Math.hypot(dx,dz);
   if(len<.28){
    ud.worldCandidate=null;
