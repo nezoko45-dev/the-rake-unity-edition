@@ -206,6 +206,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper)ud.rakeFrustumHelper.update();
  ud.rakeNavigationMode=projected.length?'full-screen-empty-space':'direct-move';return true;
 }
+// Firetower materials, walkable surfaces, and beam collision records.
+const firetowerMaterial=mat(0x514638),firetowerDark=mat(0x292722),firetowerDeck=mat(0x765d3e);
+const firetowerBeamColliders=[];
+const firetowerPlatform={xMin:-4.6,xMax:4.6,zMin:-45.325,zMax:-37.975,y:7};
+const firetowerBounds={xMin:-1.525,xMax:1.525,zTop:-39.05,zBottom:-27.15,yTop:7};
 function firetowerBeam(a,b,r=.12,material=firetowerMaterial,collide=true){
  const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),delta=B.clone().sub(A),len=delta.length();
  const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,7),material);
