@@ -211,8 +211,11 @@ function movePath(actor,speed,dt){
  }
  ud.worldSampleQueue||(ud.worldSampleQueue=[]);
  ud.worldSamplePositions||(ud.worldSamplePositions=[]);
- // Add fixed samples around every newly detected visible obstacle; don't relocate old samples.
+ // Add samples around newly detected obstacles, then remove every stored sample outside the Rake camera frustum.
  for(const c of worldCandidates)if(!ud.worldSamplePositions.some(old=>Math.hypot(old.x-c.x,old.z-c.z)<.38))ud.worldSamplePositions.push({...c});
+ const sampleInCameraView=q=>frustum.containsPoint(new THREE.Vector3(q.x,p.y+.2,q.z));
+ ud.worldSamplePositions=ud.worldSamplePositions.filter(sampleInCameraView);
+ ud.worldSampleQueue=ud.worldSampleQueue.filter(sampleInCameraView);
  worldCandidates.splice(0,worldCandidates.length,...ud.worldSamplePositions.map(c=>({...c})));
  if(actor.isRake)showRakeWorldCandidates(worldCandidates);
 
