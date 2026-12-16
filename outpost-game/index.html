@@ -223,6 +223,16 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   ud.rakeLockedSampleKey=null;ud.rakeNavigationMode='waiting-for-clear-sample';return false;
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=moveYaw;actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
+ // Immediately remove a reached waypoint and its visible gizmo from the scene.
+ if(selectedSample&&Math.hypot(selectedSample.x-p.x,selectedSample.z-p.z)<.72){
+  const reachedIndex=samples.findIndex(s=>s.key===selectedSample.key);
+  if(reachedIndex!==-1){
+   const reached=samples[reachedIndex];
+   if(reached.mesh){scene.remove(reached.mesh);reached.mesh.visible=false;}
+   samples.splice(reachedIndex,1);
+  }
+  if(ud.rakeLockedSampleKey===selectedSample.key)ud.rakeLockedSampleKey=null;
+ }
  cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper)ud.rakeFrustumHelper.update();
  ud.rakeNavigationMode=selectedSample?'sample-follow':'direct-chase';return true;
