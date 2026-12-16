@@ -159,7 +159,6 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible){if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeFullScreenCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
  const visible=rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1),projected=[];
- const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,yawToTarget,visible.map(o=>{const r=rakeObstacleAvoidRadius(o,agentRadius);return {minX:o.x-r,maxX:o.x+r,minZ:o.z-r,maxZ:o.z+r}}),0);
  for(const o of visible){
   const radius=rakeObstacleAvoidRadius(o,agentRadius),height=Number.isFinite(o.height)?o.height:2;
   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
@@ -223,20 +222,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   const sx=selectedSample.x-p.x,sz=selectedSample.z-p.z,sl=Math.hypot(sx,sz)||1;
   vx=sx/sl;vz=sz/sl;
  }
- if(!selectedSample&&projected.length)for(let i=0;i<41;i++){
-  const sx=-1+i*.05,intervals=[];
-  for(const r of projected)if(sx>=r.left-.008&&sx<=r.right+.008)intervals.push([Math.max(-1,r.bottom-.008),Math.min(1,r.top+.008)]);
-  intervals.sort((a,b)=>a[0]-b[0]);let covered=0,lo=-2,hi=-2;
-  for(const v of intervals){if(v[0]>hi){if(hi>=-1)covered+=Math.max(0,hi-lo);lo=v[0];hi=v[1]}else hi=Math.max(hi,v[1])}
-  if(hi>=-1)covered+=Math.max(0,hi-lo);
-  const far=new THREE.Vector3(sx,-.72,.5).unproject(cam),ray=far.sub(cam.position),t=((group.position.y||0)-cam.position.y)/ray.y;
-  if(ray.y>=-.015||!Number.isFinite(t)||t<1.35||t>14)continue;
-  const ground=cam.position.clone().addScaledVector(ray,t),gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);if(len<.2)continue;
-  const x=gx/len,z=gz/len,step=Math.min(speed*frameDt,.65);
-  if(!rakeCandidateSegmentClear(p.x,p.z,p.x+x*step,p.z+z*step,agentRadius,group.position.y||0))continue;
-  const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(x,z)-wallTraceYaw)),score=empty*5+progress*1.4+wallBias*3-Math.abs(sx)*.01;
-  if(score>best){best=score;vx=x;vz=z}
- }
+ // Steering is waypoint-only: move toward the locked sample (or target)
+ // and use local collision checks solely to pick a safe physical step.
  // Choose an empty-screen heading first. Lock only when the sensor camera is actually aimed at its nearest wall.
  // No nearest-wall camera lock: it caused the Rake to preserve sideways headings
  // after the obstacle was no longer in its route. The selected waypoint is the lock.
@@ -259,7 +246,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=moveYaw;actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
  cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper)ud.rakeFrustumHelper.update();
- ud.rakeNavigationMode=projected.length?'full-screen-empty-space':'direct-move';return true;
+ ud.rakeNavigationMode=selectedSample?'sample-follow':'direct-chase';return true;
 }
 // Firetower materials, walkable surfaces, and beam collision records.
 const firetowerMaterial=mat(0x514638),firetowerDark=mat(0x292722),firetowerDeck=mat(0x765d3e);
