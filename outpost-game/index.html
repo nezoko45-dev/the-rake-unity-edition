@@ -206,8 +206,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
    if(sd<.12||!rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))continue;
    const progress=(sx*dx+sz*dz)/(sd*(distance||1));
    if(progress<.05)continue;
-   const remaining=Math.hypot(goal.x-s.x,goal.z-s.z);
-   const score=sd+remaining*.08;
+   // Among clear samples that lead toward the target, choose the nearest one.
+   const score=sd;
    if(score<selectedScore){selectedScore=score;selectedSample=s}
   }
   if(selectedSample)ud.rakeLockedSampleKey=selectedSample.key;
