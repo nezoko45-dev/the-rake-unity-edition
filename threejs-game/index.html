@@ -115,7 +115,7 @@ window.__startGameAudio=()=>{
  // user-gesture requirement for audio playback.
  void playMusicMode(mode);
 };
-const clock=new THREE.Clock();let elapsed=0,night=false,gameStarted=false;const DAY_LENGTH=600;const keys={};addEventListener('keydown',e=>{if(e.code==='KeyF'&&!e.repeat){setFlashlight(!flashlightOn);return}keys[e.code]=true});addEventListener('keyup',e=>keys[e.code]=false);
+const clock=new THREE.Clock();let elapsed=0,night=false,gameStarted=false;const DAY_LENGTH=600;let rakeSampleGizmosEnabled=false;const keys={};addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosEnabled=!rakeSampleGizmosEnabled;rakeWorldCandidateGroup.visible=rakeSampleGizmosEnabled;console.log('Rake sample gizmos:',rakeSampleGizmosEnabled?'ON':'OFF')}if(e.code==='KeyF'&&!e.repeat){setFlashlight(!flashlightOn);return}keys[e.code]=true});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{gameStarted=true;window.__gameStartedRequested=true;if(window.__startGameAudio)window.__startGameAudio();document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look');}};controls.addEventListener('lock',()=>document.getElementById('overlay').style.display='none');controls.addEventListener('unlock',()=>{if(!gameStarted)document.getElementById('overlay').style.display='grid';else document.getElementById('overlay').style.display='none'});renderer.domElement.addEventListener('click',()=>{if(gameStarted&&player.alive&&!controls.isLocked)controls.lock()});
 function makeHealthBar(){const el=document.createElement('div');el.className='worldbar';el.innerHTML='<i></i>';document.getElementById('worldBars').appendChild(el);return el}
 function updateHealthBar(a){if(!a?.healthBar||!a.pos||!Number.isFinite(a.pos.x)||!Number.isFinite(a.pos.z))return;const el=a.healthBar;if(!a.alive||a.isRake){el.style.display='none';return}el.style.display='block';el.classList.toggle('downed',!!a.downed);if(a.kind==='ally'&&player.alive&&!hasLineOfSight(player,a)){el.style.display='none';return}const p=new THREE.Vector3(a.pos.x,a.pos.y+(a.kind==='player'?2.55:2.25),a.pos.z).project(camera);if(p.z>1||p.z< -1){el.style.display='none';return}el.style.left=((p.x*.5+.5)*innerWidth)+'px';el.style.top=((-p.y*.5+.5)*innerHeight)+'px';el.firstElementChild.style.width=(Math.max(0,a.hp/(a.maxHp||100))*100)+'%'}
@@ -148,7 +148,7 @@ function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;c
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
 const rakeObstacleViewCamera=new THREE.PerspectiveCamera(76,1,.1,160);
 // Real scene markers placed at fixed world coordinates around each obstacle.
-const rakeWorldCandidateGroup=new THREE.Group();rakeWorldCandidateGroup.name='Rake obstacle world candidates';scene.add(rakeWorldCandidateGroup);
+const rakeWorldCandidateGroup=new THREE.Group();rakeWorldCandidateGroup.name='Rake obstacle world candidates';rakeWorldCandidateGroup.visible=false;scene.add(rakeWorldCandidateGroup);
 const rakeWorldCandidateGeometry=new THREE.SphereGeometry(.045,6,5);
 const rakeWorldCandidateMaterial=new THREE.MeshBasicMaterial({color:0x40dbe8,transparent:true,opacity:.82,depthTest:true});
 const rakeWorldCandidatePool=[];
@@ -157,10 +157,7 @@ function showRakeWorldCandidates(candidates){
  // Only display a ring when its SOURCE OBSTACLE is well away from every
  // character. This prevents a nearby tree's ring from visually reading as a
  // candidate formation attached to the Rake or a survivor.
- const safe=candidates.filter(c=>
-  actors.every(q=>Math.hypot(c.sourceX-q.x,c.sourceZ-q.z)>=12)&&
-  actors.every(q=>Math.hypot(c.x-q.x,c.z-q.z)>=10)
- );
+ const safe=candidates;
  while(rakeWorldCandidatePool.length<safe.length){const marker=new THREE.Mesh(rakeWorldCandidateGeometry,rakeWorldCandidateMaterial);marker.renderOrder=3;rakeWorldCandidateGroup.add(marker);rakeWorldCandidatePool.push(marker);}
  for(let i=0;i<rakeWorldCandidatePool.length;i++){const marker=rakeWorldCandidatePool[i],c=safe[i];marker.visible=!!c;if(c)marker.position.set(c.x,.09,c.z);}
 }
