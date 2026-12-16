@@ -153,8 +153,10 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const yawToTarget=Math.atan2(dx,dz),cam=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(76,1.5,.1,42));
  cam.aspect=1.5;cam.fov=76;cam.near=.1;cam.far=42;cam.position.set(p.x,(group.position.y||0)+1.5,p.z);
  if(!ud.agentMouseLook)ud.agentMouseLook={yaw:yawToTarget+Math.PI,pitch:-.08};
- // The sensor camera independently looks toward the nearest obstacle, never following body rotation.
- let nearestWall=null,nearestWallD=Infinity;for(const o of rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1)){const d=(o.x-p.x)**2+(o.z-p.z)**2;if(d>0.04&&d<nearestWallD){nearestWallD=d;nearestWall={x:o.x,y:(group.position.y||0)+.8,z:o.z}}}if(nearestWall)smoothAgentMouseLook(cam,ud,nearestWall,frameDt,yawToTarget+Math.PI);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ // Keep the sensor camera aimed at the actual destination. Nearby side/back obstacles
+ // must not swing the camera away from the route and churn the generated waypoints.
+ smoothAgentMouseLook(cam,ud,{x:goal.x,y:firetowerGroundHeight(goal.x,goal.z)+.8,z:goal.z},frameDt,yawToTarget+Math.PI);
+ cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  if(rakeCameraFrustumsVisible){if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeFullScreenCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
  const visible=rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1),projected=[];
  const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,yawToTarget,visible.map(o=>{const r=rakeObstacleAvoidRadius(o,agentRadius);return {minX:o.x-r,maxX:o.x+r,minZ:o.z-r,maxZ:o.z+r}}),0);
@@ -186,7 +188,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  // Samples are stationary world points. Remove them only when reached or no longer in this actor camera's view.
  for(let i=samples.length-1;i>=0;i--){
   const s=samples[i],q=new THREE.Vector3(s.x,firetowerGroundHeight(s.x,s.z)+.18,s.z).project(cam);
-  if(Math.hypot(s.x-p.x,s.z-p.z)<.72||q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1){
+  if(Math.hypot(s.x-p.x,s.z-p.z)<.72||((q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1)&&s.key!==ud.rakeLockedSampleKey)){
    if(s.mesh)scene.remove(s.mesh);
    samples.splice(i,1);
   }else if(rakeSampleGizmosVisible){
@@ -194,15 +196,27 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
    s.mesh.position.set(s.x,firetowerGroundHeight(s.x,s.z)+.2,s.z);s.mesh.visible=true;
   }else if(s.mesh)s.mesh.visible=false;
  }
- // Select the nearest sample that makes forward progress toward the actual target.
+ // If the direct route is clear, abandon detours and chase the target directly.
+ const directRouteClear=rakeCandidateSegmentClear(p.x,p.z,goal.x,goal.z,agentRadius,group.position.y||0);
  let selectedSample=null,selectedScore=Infinity;
- for(const s of samples){
-  const sx=s.x-p.x,sz=s.z-p.z,sd=Math.hypot(sx,sz);
-  if(sd<.12)continue;
-  const progress=(sx*dx+sz*dz)/(sd*(distance||1));
-  if(progress<-.12)continue;
-  const score=sd+Math.hypot(goal.x-s.x,goal.z-s.z)*.08;
-  if(score<selectedScore){selectedScore=score;selectedSample=s}
+ if(directRouteClear){
+  ud.rakeLockedSampleKey=null;
+ }else{
+  // Keep following the same waypoint until it is reached; only choose another
+  // when the locked waypoint is gone or its route has become blocked.
+  selectedSample=samples.find(s=>s.key===ud.rakeLockedSampleKey&&rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))||null;
+  if(!selectedSample){
+   ud.rakeLockedSampleKey=null;
+   for(const s of samples){
+    const sx=s.x-p.x,sz=s.z-p.z,sd=Math.hypot(sx,sz);
+    if(sd<.12||!rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))continue;
+    const progress=(sx*dx+sz*dz)/(sd*(distance||1));
+    if(progress<-.12)continue;
+    const score=sd+Math.hypot(goal.x-s.x,goal.z-s.z)*.08;
+    if(score<selectedScore){selectedScore=score;selectedSample=s}
+   }
+   if(selectedSample)ud.rakeLockedSampleKey=selectedSample.key;
+  }
  }
  let vx=dx/(distance||1),vz=dz/(distance||1),best=-Infinity;
  if(selectedSample){
@@ -224,11 +238,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   if(score>best){best=score;vx=x;vz=z}
  }
  // Choose an empty-screen heading first. Lock only when the sensor camera is actually aimed at its nearest wall.
- const cameraForward=new THREE.Vector3();cam.getWorldDirection(cameraForward);
- const nearestWallDirection=nearestWall?new THREE.Vector3(nearestWall.x-cam.position.x,nearestWall.y-cam.position.y,nearestWall.z-cam.position.z).normalize():null;
- const nearestWallCameraLocked=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.88;
- ud.nearestWallCameraLocked=nearestWallCameraLocked;
- if(nearestWallCameraLocked&&!selectedSample){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=Math.atan2(vx,vz);const locked=ud.cameraObjectDirectionLockYaw;vx=Math.sin(locked);vz=Math.cos(locked)}else ud.cameraObjectDirectionLockYaw=null;
+ // No nearest-wall camera lock: it caused the Rake to preserve sideways headings
+ // after the obstacle was no longer in its route. The selected waypoint is the lock.
  cam.updateMatrixWorld(true);
  const step=Math.min(speed*frameDt,distance),baseYaw=Math.atan2(vx,vz);
  const offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
@@ -243,7 +254,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   if(moved)break;
  }
  if(!moved){ud.rakeNavigationMode='empty-screen-no-safe-step';return false}
- vx=Math.sin(moveYaw);vz=Math.cos(moveYaw);if(ud.nearestWallCameraLocked)ud.cameraObjectDirectionLockYaw=moveYaw;
+ vx=Math.sin(moveYaw);vz=Math.cos(moveYaw);
  const nx=p.x+vx*moveStep,nz=p.z+vz*moveStep;
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=moveYaw;actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
  cam.updateMatrixWorld(true);
