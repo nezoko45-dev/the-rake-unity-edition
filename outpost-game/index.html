@@ -197,11 +197,13 @@ function rakeNearestCameraMaskPoint(actor,goal,maxDistance=6){
  const p=actor.pos;let best=null,bestD=Infinity;for(const q of rakeCameraMaskPoints(actor,goal)){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
 }
 function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6,goal=null){const p=actor.pos;return rakeNearestCameraMaskPoint(actor,goal||{x:p.x+Math.sin(actor.heading||0)*12,z:p.z+Math.cos(actor.heading||0)*12},maxDistance)}
-function rakeNearestMaskPointTo(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of rakeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}\nfunction scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
+function rakeNearestMaskPointTo(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of rakeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
+function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
- const goalLevel=firetowerGroundHeight(goal.x,goal.z),goalOnMask=!!rakeMaskPointAt(goal.x,goal.z,goalLevel,.24),goalMaskPoint=goalOnMask?null:rakeNearestMaskPointTo(goal.x,goal.z,goalLevel,8),navGoal=goalOnMask?goal:(goalMaskPoint||goal);\n const dx=navGoal.x-p.x,dz=navGoal.z-p.z,distance=Math.hypot(dx,dz);
+ const goalLevel=firetowerGroundHeight(goal.x,goal.z),goalOnMask=!!rakeMaskPointAt(goal.x,goal.z,goalLevel,.24),goalMaskPoint=goalOnMask?null:rakeNearestMaskPointTo(goal.x,goal.z,goalLevel,8),navGoal=goalOnMask?goal:(goalMaskPoint||goal);
+ const dx=navGoal.x-p.x,dz=navGoal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
  const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
  const lock=ud.rakeFloorGeometryLock||(ud.rakeFloorGeometryLock={heading:null,offMask:false,side:1});
