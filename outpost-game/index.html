@@ -37,7 +37,7 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,bounds:null};const RAKE_ROUTE_CONFIG={};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}
+const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,bounds:null};const RAKE_ROUTE_CONFIG={};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map(),rakeFloorMaskMeshes=[],rakeNavigationRaycaster=new THREE.Raycaster();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+agentRadius}
 function rakeObstacleAvoidRadius(o,agentRadius=0){const padding=Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding;const baseRadius=(o.shape==='circle'||o.type==='tree'||!Number.isFinite(o.halfX)||!Number.isFinite(o.halfZ))?(o.r||.7):Math.max(o.r||.7,Math.min(o.halfX,o.halfZ));return baseRadius+padding+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}const TREE_LEAF_COUNT=112;
 const treeBeamGeometry=new THREE.CylinderGeometry(.045,.105,1,5);
 const treeBeamMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.94});
@@ -96,10 +96,13 @@ function makeChunk(cx,cz){
   const record={id:'rock:'+x.toFixed(2)+':'+z.toFixed(2),type:'rock',shape:'circle',x,z,r:rr,clearance:0,meshes:[o]};
   o.position.set(x,rr*.55,z);o.userData.rakeObstacle=record;scene.add(o);items.push(o);obs.push(record);
  }
- chunkMap.set(key,{items,obs,cx,cz});obstacles.push(...obs);
+ const floorShape=new THREE.Shape();floorShape.moveTo(-CHUNK/2,CHUNK/2);floorShape.lineTo(CHUNK/2,CHUNK/2);floorShape.lineTo(CHUNK/2,-CHUNK/2);floorShape.lineTo(-CHUNK/2,-CHUNK/2);floorShape.closePath();
+ for(const o of obs){const radius=rakeObstacleAvoidRadius(o,.68),hole=new THREE.Path();hole.absarc(o.x-cx*CHUNK,-(o.z-cz*CHUNK),radius,0,Math.PI*2,true);floorShape.holes.push(hole)}
+ const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.set(cx*CHUNK,-.012,cz*CHUNK);floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.raycastOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);items.push(floorMask);rakeFloorMaskMeshes.push(floorMask);
+ chunkMap.set(key,{items,obs,cx,cz,floorMask});obstacles.push(...obs);
  for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
 }
-function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
+function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);if(o.userData?.navigationFloorMask){const mi=rakeFloorMaskMeshes.indexOf(o);if(mi>=0)rakeFloorMaskMeshes.splice(mi,1);o.geometry.dispose()}}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
 /* Scored steering with obstacle cutouts.
    Each tree/rock contributes an expanded circular forbidden footprint.
@@ -146,96 +149,53 @@ function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
 const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);
 const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});
 let rakeSampleGizmosVisible=false;
+function rakeRaycastFloor(actor,dx,dz,reach){
+ const p=actor.pos,origin=new THREE.Vector3(p.x,(actor.group.position.y||0)+1.45,p.z);
+ rakeNavigationRaycaster.set(origin,new THREE.Vector3(dx,-.38,dz).normalize());
+ rakeNavigationRaycaster.near=0;rakeNavigationRaycaster.far=Math.max(2,reach*1.6);
+ return rakeNavigationRaycaster.intersectObjects(rakeFloorMaskMeshes,false)[0]||null;
+}
+function rakeRaycastTarget(actor,goal,radius){
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return null;
+ const vx=dx/dist,vz=dz/dist,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,2);
+ let best=null,bestT=dist;
+ for(const o of near){
+  const rr=rakeObstacleAvoidRadius(o,radius),ox=p.x-o.x,oz=p.z-o.z;
+  const b=2*(ox*vx+oz*vz),cc=ox*ox+oz*oz-rr*rr,disc=b*b-4*cc;
+  if(disc<0)continue;
+  const t=(-b-Math.sqrt(disc))*.5;
+  if(t>=0&&t<bestT){bestT=t;const hx=p.x+vx*t-o.x,hz=p.z+vz*t-o.z,n=Math.hypot(hx,hz)||1;best={distance:t,normal:{x:hx/n,z:hz/n},obstacle:o}}
+ }
+ return best;
+}
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
- const yawToTarget=Math.atan2(dx,dz),cam=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(76,1.5,.1,42));
- cam.aspect=1.5;cam.fov=76;cam.near=.1;cam.far=42;cam.position.set(p.x,(group.position.y||0)+1.5,p.z);
- if(!ud.agentMouseLook)ud.agentMouseLook={yaw:yawToTarget+Math.PI,pitch:-.08};
- // Keep the sensor camera aimed at the actual destination. Nearby side/back obstacles
- // must not swing the camera away from the route and churn the generated waypoints.
- smoothAgentMouseLook(cam,ud,{x:goal.x,y:firetowerGroundHeight(goal.x,goal.z)+.8,z:goal.z},frameDt,yawToTarget+Math.PI);
- cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- if(rakeCameraFrustumsVisible){if(!ud.rakeFrustumHelper){ud.rakeFrustumHelper=new THREE.CameraHelper(cam);ud.rakeFrustumHelper.name='RakeFullScreenCameraFrustum';ud.rakeFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.rakeFrustumHelper.material.depthTest=false;ud.rakeFrustumHelper.material.transparent=true;ud.rakeFrustumHelper.renderOrder=999;ud.rakeFrustumHelper.frustumCulled=false;scene.add(ud.rakeFrustumHelper)}ud.rakeFrustumHelper.visible=true;ud.rakeFrustumHelper.update()}
- const visible=rakeNearbyObstacles(p.x-22,p.z-22,p.x+22,p.z+22,1),projected=[];
- for(const o of visible){
-  const radius=rakeObstacleAvoidRadius(o,agentRadius),height=Number.isFinite(o.height)?o.height:2;
-  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
-  for(const x of [o.x-radius,o.x+radius])for(const y of [0,height])for(const z of [o.z-radius,o.z+radius]){
-   const q=new THREE.Vector3(x,y,z).project(cam);if(q.z< -1||q.z>1)continue;
-   front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
-  }
-  if(front&&right>=-1&&left<=1&&top>=-1&&bottom<=1)projected.push({left:Math.max(-1,left),right:Math.min(1,right),bottom:Math.max(-1,bottom),top:Math.min(1,top),obstacle:o});
+ const gx=dx/distance,gz=dz/distance,targetHit=rakeRaycastTarget(actor,goal,agentRadius);
+ const dirs=[];
+ if(!targetHit&&rakeRaycastFloor(actor,gx,gz,Math.min(8,distance)))dirs.push({x:gx,z:gz,direct:true});
+ if(targetHit?.normal){const n=targetHit.normal;dirs.push({x:-n.z,z:n.x},{x:n.z,z:-n.x})}
+ const base=Math.atan2(gz,gx);
+ for(const deg of [35,-35,65,-65,90,-90,125,-125,155,-155,180]){
+  const a=base+deg*Math.PI/180;dirs.push({x:Math.cos(a),z:Math.sin(a)});
  }
- const samples=ud.rakeSamples||(ud.rakeSamples=[]);
- // Each camera-detected obstacle creates a fixed ring of reachable ground samples.
- for(const item of projected){
-  const o=item.obstacle;if(!o)continue;
-  const keyBase=o.id||((o.type||'object')+':'+o.x.toFixed(2)+':'+o.z.toFixed(2));
-  const ring=rakeObstacleAvoidRadius(o,agentRadius)+.72;
-  for(let slot=0;slot<8;slot++){
-   const key=keyBase+':'+slot,angle=slot*Math.PI/4;
-   if(samples.some(s=>s.key===key))continue;
-   const sx=o.x+Math.cos(angle)*ring,sz=o.z+Math.sin(angle)*ring,sy=firetowerGroundHeight(sx,sz);
-   if(!groundPointWalkable(sx,sz)||!obstacleClear(sx,sz,agentRadius)||firetowerBeamBlocks(sx,sz,sy,agentRadius,1.9))continue;
-   const q=new THREE.Vector3(sx,sy+.18,sz).project(cam);
-   if(q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1)continue;
-   samples.push({key,x:sx,z:sz,mesh:null});
-  }
+ let best=null,bestScore=-Infinity;
+ const requested=Math.min(4,Math.max(.8,distance)),step=Math.min(speed*frameDt,requested);
+ for(const v of dirs){
+  const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
+  const floor=rakeRaycastFloor(actor,vx,vz,requested);if(!floor)continue;
+  const reach=Math.max(.18,Math.hypot(floor.point.x-p.x,floor.point.z-p.z)),amount=Math.min(step,requested,reach);
+  const nx=p.x+vx*amount,nz=p.z+vz*amount,groundY=firetowerGroundHeight(nx,nz);
+  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,groundY,agentRadius,1.9))continue;
+  const progress=vx*gx+vz*gz,score=progress*2.4+amount*.22+(v.direct?.12:0);
+  if(score>bestScore)bestScore=score,best={x:vx,z:vz,nx,nz};
  }
- // Samples are stationary world points. Remove them only when reached or no longer in this actor camera's view.
- for(let i=samples.length-1;i>=0;i--){
-  const s=samples[i],q=new THREE.Vector3(s.x,firetowerGroundHeight(s.x,s.z)+.18,s.z).project(cam);
-  if(Math.hypot(s.x-p.x,s.z-p.z)<.72||((q.z< -1||q.z>1||q.x< -1||q.x>1||q.y< -1||q.y>1)&&s.key!==ud.rakeLockedSampleKey)){
-   if(s.mesh)scene.remove(s.mesh);
-   samples.splice(i,1);
-  }else if(rakeSampleGizmosVisible){
-   if(!s.mesh){s.mesh=new THREE.Mesh(rakeSampleGeometry,rakeSampleMaterial);s.mesh.name='RakeNavigationSample';scene.add(s.mesh)}
-   s.mesh.position.set(s.x,firetowerGroundHeight(s.x,s.z)+.2,s.z);s.mesh.visible=true;
-  }else if(s.mesh)s.mesh.visible=false;
- }
- // Follow only clear samples whose position advances toward the target.
- // A locked sample is retained only while its approach segment remains clear.
- let selectedSample=samples.find(s=>s.key===ud.rakeLockedSampleKey&&rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))||null;
- if(!selectedSample){
-  ud.rakeLockedSampleKey=null;
-  let selectedScore=Infinity;
-  for(const s of samples){
-   const sx=s.x-p.x,sz=s.z-p.z,sd=Math.hypot(sx,sz);
-   if(sd<.12||!rakeCandidateSegmentClear(p.x,p.z,s.x,s.z,agentRadius,group.position.y||0))continue;
-   const progress=(sx*dx+sz*dz)/(sd*(distance||1));
-   if(progress<.05)continue;
-   // Among clear samples that lead toward the target, choose the nearest one.
-   const score=sd;
-   if(score<selectedScore){selectedScore=score;selectedSample=s}
-  }
-  if(selectedSample)ud.rakeLockedSampleKey=selectedSample.key;
- }
- // Never fall back to direct target chasing. Wait for a clear target-leading sample.
- if(!selectedSample){ud.rakeNavigationMode='waiting-for-clear-sample';return false}
- const sx=selectedSample.x-p.x,sz=selectedSample.z-p.z,waypointDistance=Math.hypot(sx,sz);
- const vx=sx/(waypointDistance||1),vz=sz/(waypointDistance||1);
- const moveStep=Math.min(speed*frameDt,waypointDistance);
- const moveYaw=Math.atan2(vx,vz);
- const nx=p.x+vx*moveStep,nz=p.z+vz*moveStep;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
-  ud.rakeLockedSampleKey=null;ud.rakeNavigationMode='waiting-for-clear-sample';return false;
- }
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;const heading=moveYaw;actor.heading=heading;group.rotation.y=heading;actor.steerX=vx;actor.steerZ=vz;
- // Immediately remove a reached waypoint and its visible gizmo from the scene.
- if(selectedSample&&Math.hypot(selectedSample.x-p.x,selectedSample.z-p.z)<.72){
-  const reachedIndex=samples.findIndex(s=>s.key===selectedSample.key);
-  if(reachedIndex!==-1){
-   const reached=samples[reachedIndex];
-   if(reached.mesh){scene.remove(reached.mesh);reached.mesh.visible=false;}
-   samples.splice(reachedIndex,1);
-  }
-  if(ud.rakeLockedSampleKey===selectedSample.key)ud.rakeLockedSampleKey=null;
- }
- cam.updateMatrixWorld(true);
- if(rakeCameraFrustumsVisible&&ud.rakeFrustumHelper)ud.rakeFrustumHelper.update();
- ud.rakeNavigationMode=selectedSample?'sample-follow':'direct-chase';return true;
+ if(!best){ud.rakeNavigationMode='raycast-waiting-for-floor';return false}
+ p.x=best.nx;p.z=best.nz;group.position.x=best.nx;group.position.z=best.nz;
+ const heading=Math.atan2(best.x,best.z);actor.heading=heading;group.rotation.y=heading;actor.steerX=best.x;actor.steerZ=best.z;
+ ud.rakeNavigationMode=targetHit?'raycast-tangent':'raycast-direct';return true;
 }
 // Firetower materials, walkable surfaces, and beam collision records.
 const firetowerMaterial=mat(0x514638),firetowerDark=mat(0x292722),firetowerDeck=mat(0x765d3e);
