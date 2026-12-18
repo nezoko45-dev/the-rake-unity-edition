@@ -63,6 +63,27 @@ function rakeRebuildJoinedFloorMask(){
 }
 
 const rakeFloorNavigationRaycaster=new THREE.Raycaster();
+function rakeFloorMaskProbe(actor,dx=0,dz=0){
+ if(!rakeJoinedFloorMask||!actor?.pos)return null;
+ const p=actor.pos;
+ rakeFloorNavigationRaycaster.set(new THREE.Vector3(p.x+dx,p.y+2.2,p.z+dz),new THREE.Vector3(0,-1,0));
+ rakeFloorNavigationRaycaster.near=0;rakeFloorNavigationRaycaster.far=6;
+ return rakeFloorNavigationRaycaster.intersectObject(rakeJoinedFloorMask,false)[0]||null;
+}
+function rakeFloorMaskRing(actor,yaw,radius=1.45,count=16){
+ const samples=[];let frontGap=false,frontHits=0;
+ for(let i=0;i<count;i++){
+  const angle=i*Math.PI*2/count,dx=Math.sin(angle)*radius,dz=Math.cos(angle)*radius;
+  const hit=rakeFloorMaskProbe(actor,dx,dz);
+  const forward=Math.sin(yaw)*Math.sin(angle)+Math.cos(yaw)*Math.cos(angle);
+  const front=forward>.25;
+  if(front){if(hit)frontHits++;else frontGap=true}
+  samples.push({dx,dz,hit:!!hit,front});
+ }
+ actor.userData||(actor.userData={});
+ actor.userData.floorMaskRing=samples;
+ return {frontGap,frontHits,samples};
+}
 function rakeFloorRay(actor,dx,dz,reach){
  if(!rakeJoinedFloorMask)return null;const p=actor.pos,len=Math.hypot(dx,dz);if(len<1e-5)return null;
  rakeFloorNavigationRaycaster.set(new THREE.Vector3(p.x,p.y+1.35,p.z),new THREE.Vector3(dx/len,-.36,dz/len).normalize());
@@ -203,17 +224,30 @@ function movePath(actor,speed,dt){
  const frameDt=Math.min(Math.max(dt||0,0),.05);
  const step=Math.min(Math.max(0,speed*frameDt),remaining);
  if(step<=.0001)return false;
- const rayLock=ud.floorRayLock||(ud.floorRayLock={heading:null});
+ const rayLock=ud.floorRayLock||(ud.floorRayLock={heading:null,offMask:false,pending:false});
+ const ringYaw=Math.atan2(goal.x-p.x,goal.z-p.z);
+ const floorRing=actor.isRake?rakeFloorMaskRing(actor,ringYaw,1.45,16):null;
  if(rayLock.heading!==null){
-  const vx=Math.sin(rayLock.heading),vz=Math.cos(rayLock.heading);
-  if(rayLock.pending){rayLock.pending=false;const nx=p.x+vx*step,nz=p.z+vz*step;if(worldCandidateSegmentClear(p.x,p.z,nx,nz,.58)){p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=rayLock.heading;actor.obstacleCandidateStatus='RAYCAST_LOCKED_TANGENT';return true}}
-  if(rakeFloorRay(actor,vx,vz,Math.min(4,remaining))){
-   rayLock.heading=null;
-  }else{
+  const underfootHit=!!rakeFloorMaskProbe(actor,0,0);
+  if(!underfootHit)rayLock.offMask=true;
+  else if(rayLock.offMask){
+   // The Rake has regained the joined floor mask: release the tangent lock
+   // and immediately refresh its chase goal from the current living target.
+   rayLock.heading=null;rayLock.offMask=false;rayLock.pending=false;
+   const liveTarget=actor.target?.alive?actor.target:null;
+   if(liveTarget){goal.x=liveTarget.pos.x;goal.z=liveTarget.pos.z;actor.pathGoal={x:goal.x,z:goal.z};}
+  }else if(!floorRing?.frontGap){
+   // Early ring steering has cleared the cutout while the Rake stayed on
+   // walkable floor; resume direct pursuit instead of retaining a stale lock.
+   rayLock.heading=null;rayLock.pending=false;
+  }
+  if(rayLock.heading!==null){
+   const vx=Math.sin(rayLock.heading),vz=Math.cos(rayLock.heading);
    const nx=p.x+vx*step,nz=p.z+vz*step;
    if(worldCandidateSegmentClear(p.x,p.z,nx,nz,.58)){
     p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=rayLock.heading;
-    actor.obstacleCandidateStatus='RAYCAST_LOCKED_TANGENT';return true;
+    actor.obstacleCandidateStatus=rayLock.offMask?'RAYCAST_OFF_MASK_DIRECTION_LOCKED':'RAYCAST_RING_EARLY_STEER';
+    return true;
    }
    actor.obstacleCandidateStatus='RAYCAST_LOCKED_BLOCKED';return false;
   }
@@ -262,7 +296,7 @@ function movePath(actor,speed,dt){
  // This lets the camera prepare a detour before the actor reaches the obstacle.
  let destination=goal,usingCandidate=false;
  let nx=p.x,nz=p.z;
- const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x,goal.z,.58)&&!!rakeFloorRay(actor,goal.x-p.x,goal.z-p.z,Math.min(4,remaining));
+ const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x-p.x,goal.z-p.z,.58)&&!!rakeFloorRay(actor,goal.x-p.x,goal.z-p.z,Math.min(4,remaining))&&!(floorRing?.frontGap);
  if(!ud.worldDetourGoal||Math.hypot(goal.x-ud.worldDetourGoal.x,goal.z-ud.worldDetourGoal.z)>2.5){ud.worldDetourGoal={x:goal.x,z:goal.z};ud.worldDetourSide=0;ud.worldSampleQueue=[];}
  if(directClear){ud.worldSampleQueue=[];ud.worldDetourSide=0;
   const heading=Math.atan2(goal.x-p.x,goal.z-p.z);
@@ -284,7 +318,7 @@ function movePath(actor,speed,dt){
   const best=ud.worldSampleQueue[0]||null;
   if(!best){actor.obstacleCandidateStatus='no-clear-world-candidate';ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;ud.worldCandidate=null;return false;}
   destination=best;usingCandidate=true;ud.worldCandidate=best;
-  rayLock.heading=Math.atan2(best.x-p.x,best.z-p.z);rayLock.pending=true;
+  rayLock.heading=Math.atan2(best.x-p.x,best.z-p.z);rayLock.pending=false;rayLock.offMask=false;
   const dx=destination.x-p.x,dz=destination.z-p.z,len=Math.hypot(dx,dz);
   if(len<.28){
    ud.worldCandidate=null;
