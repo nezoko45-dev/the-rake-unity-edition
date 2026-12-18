@@ -232,7 +232,6 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   }
   p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=recoveryYaw;group.rotation.y=recoveryYaw;actor.steerX=Math.sin(recoveryYaw);actor.steerZ=Math.cos(recoveryYaw);
   ud.rakeNavigationMode='off-mask-return-to-remaining-mask';
-  if((rakeNearestCameraMaskPoint(actor,goal,.58)?.distance??Infinity)<.58){lock.recoveryHeading=null;lock.heading=null;lock.offMask=false;lock.side=1}
   return true;
  }
  lock.recoveryHeading=null;
