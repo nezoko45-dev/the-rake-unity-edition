@@ -149,6 +149,11 @@ function rakeFloorMaskProbe(actor,dx=0,dz=0){
  rakeNavigationRaycaster.near=0;rakeNavigationRaycaster.far=8;
  return rakeNavigationRaycaster.intersectObjects(rakeFloorMaskMeshes,false)[0]||null;
 }
+function rakeFloorMaskSegmentClear(actor,yaw,distance,maxStride=.16){
+ const steps=Math.max(1,Math.ceil(distance/maxStride)),dx=Math.sin(yaw),dz=Math.cos(yaw);
+ for(let i=1;i<=steps;i++){const d=distance*i/steps;if(!rakeFloorMaskProbe(actor,dx*d,dz*d))return false}
+ return true;
+}
 function rakeFloorMaskRing(actor,targetYaw,radius=1.6,count=16){
  const samples=[];let frontGap=false;
  for(let i=0;i<count;i++){
@@ -224,13 +229,16 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   if(!underfoot||!tangentFloor){lock.heading=yaw;lock.offMask=true;}
  }
  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+ // Sweep the complete movement segment, not just its endpoint: a short
+ // step can otherwise land beyond a narrow cutout after crossing the hole.
+ const maskSegmentClear=underfoot?rakeFloorMaskSegmentClear(actor,yaw,step):false;
  const nextMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(yaw)*step,Math.cos(yaw)*step);
  const beamBlocked=firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9);
  // The floor mask already contains the full obstacle cutouts and agent clearance.
  // Do not reject a valid on-mask step a second time with the older, over-sized
  // analytic obstacle corridor test; that duplicate test could veto every heading.
  const legacyBlocked=!underfoot&&(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz));
- const floorBlocked=!nextMaskHit&&!lock.offMask;
+ const floorBlocked=underfoot?!maskSegmentClear:(!nextMaskHit&&!lock.offMask);
  if(beamBlocked||legacyBlocked||floorBlocked){
   if(needsTangent)lock.side=-(lock.side||1);
   ud.rakeNavigationMode=needsTangent?'raycast-tangent-blocked-switch-next-pass':'raycast-direct-blocked';
