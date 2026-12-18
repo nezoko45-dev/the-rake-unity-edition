@@ -216,7 +216,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
  const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
  const lock=ud.rakeFloorGeometryLock||(ud.rakeFloorGeometryLock={heading:null,offMask:false,side:1});
- const cameraMaskPoint=rakeNearestCameraMaskPoint(actor,goal,6),underfoot=!!cameraMaskPoint&&cameraMaskPoint.distance<.58;
+ const cameraMaskPoint=rakeNearestCameraMaskPoint(actor,goal,1.5),rawOnMask=!!cameraMaskPoint&&cameraMaskPoint.distance<.58;
+ if(lock.maskOn===undefined)lock.maskOn=rawOnMask;
+ if(rawOnMask){lock.maskHitFrames=(lock.maskHitFrames||0)+1;lock.maskMissFrames=0;if(lock.maskHitFrames>=2)lock.maskOn=true}
+ else{lock.maskMissFrames=(lock.maskMissFrames||0)+1;lock.maskHitFrames=0;if(lock.maskMissFrames>=4)lock.maskOn=false}
+ const underfoot=lock.maskOn;
  // If already off the mask, recover toward the nearest surviving walkable patch.
  // Keep one recovery heading until geometric mask membership is restored.
  if(!underfoot){
@@ -232,31 +236,22 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   return true;
  }
  lock.recoveryHeading=null;
- if(lock.offMask&&lock.heading!==null){
-  if(!underfoot){
+ if(lock.heading!==null){
+  const clearToTarget=underfoot&&rakeFloorMaskSegmentClear(actor,targetYaw,step)&&!rakeTargetBlocker(actor,goal,agentRadius);
+  if(clearToTarget)lock.directClearFrames=(lock.directClearFrames||0)+1;else lock.directClearFrames=0;
+  if(lock.directClearFrames>=3){lock.heading=null;lock.offMask=false;lock.directClearFrames=0;lock.side=1}
+  else{
    const yaw=lock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
-   if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
-    // A locked off-mask heading must not freeze forever against a blocker.
-    // Back up a short distance if clear, retain the original heading lock,
-    // then retry forward on the next update.
-    const back= Math.max(.12,Math.min(.28,step));
-    const bx=p.x-Math.sin(yaw)*back,bz=p.z-Math.cos(yaw)*back;
-    if(rakeCandidateSegmentClear(p.x,p.z,bx,bz,agentRadius,group.position.y||0)&&groundPointWalkable(bx,bz)&&!firetowerBeamBlocks(bx,bz,firetowerGroundHeight(bx,bz),agentRadius,1.9)){
-     p.x=bx;p.z=bz;group.position.x=bx;group.position.z=bz;
-     actor.heading=yaw;group.rotation.y=yaw;
-     // This heading has demonstrably failed; switch sides on the next pass.
-     lock.heading=null;lock.offMask=false;lock.side=-(lock.side||1);
-     ud.rakeNavigationMode='geometry-off-mask-recovery-switch-next-pass';return true;
-    }
-    // If backing up is also blocked, release the stale off-mask lock and
-    // defer choosing the opposite tangent side until the next frame.
-    lock.heading=null;lock.offMask=false;lock.side=-(lock.side||1);
-    ud.rakeNavigationMode='geometry-tangent-blocked-switch-next-pass';return false;
+   const maskClear=underfoot&&rakeFloorMaskSegmentClear(actor,yaw,step);
+   if(rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)&&maskClear&&!firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
+    p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
+    lock.sideFailFrames=0;ud.rakeNavigationMode='geometry-tangent-heading-locked';return true;
    }
-   p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;
-   ud.rakeNavigationMode='geometry-off-mask-heading-locked';return true;
+   lock.sideFailFrames=(lock.sideFailFrames||0)+1;
+   if(lock.sideFailFrames>=4){lock.heading=null;lock.offMask=false;lock.side=-(lock.side||1);lock.sideFailFrames=0;ud.rakeNavigationMode='geometry-tangent-side-switch-after-failure'}
+   else ud.rakeNavigationMode='geometry-tangent-side-held-after-transient-block';
+   return false;
   }
-  lock.heading=null;lock.offMask=false;
  }
  const targetHit=rakeTargetBlocker(actor,goal,agentRadius);
  const directMaskPathClear=underfoot&&rakeFloorMaskSegmentClear(actor,targetYaw,step);
@@ -265,10 +260,10 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(needsTangent){
   const side=lock.side||1;
   yaw=targetYaw+side*Math.PI*.5;
-  const tangentProbeDistance=1.8;
-  const tangentFloor=!!rakeFloorMaskProbe(actor,Math.sin(yaw)*tangentProbeDistance,Math.cos(yaw)*tangentProbeDistance);
-  mode=underfoot?'geometry-ring-tangent':'geometry-off-mask-heading-locked';
-  if(!underfoot||!tangentFloor){lock.heading=yaw;lock.offMask=true;}
+  mode='geometry-tangent-heading-locked';
+  // Commit the selected side even while standing on valid floor; do not
+  // recompute left/right from a moving target every frame.
+  lock.heading=yaw;lock.offMask=false;lock.directClearFrames=0;
  }
  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
  // Sweep the complete movement segment, not just its endpoint: a short
@@ -282,10 +277,11 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const legacyBlocked=!underfoot&&(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz));
  const floorBlocked=underfoot?!maskSegmentClear:(!nextMaskHit&&!lock.offMask);
  if(beamBlocked||legacyBlocked||floorBlocked){
-  if(needsTangent)lock.side=-(lock.side||1);
-  ud.rakeNavigationMode=needsTangent?'geometry-tangent-blocked-switch-next-pass':'geometry-direct-blocked';
+  if(needsTangent){lock.sideFailFrames=(lock.sideFailFrames||0)+1;if(lock.sideFailFrames>=4){lock.heading=null;lock.side=-(lock.side||1);lock.sideFailFrames=0}}
+  ud.rakeNavigationMode=needsTangent?'geometry-tangent-side-held-after-transient-block':'geometry-direct-blocked';
   return false;
  }
+ lock.sideFailFrames=0;
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
  ud.rakeNavigationMode=mode;return true;
