@@ -214,11 +214,9 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   }
   lock.heading=null;lock.offMask=false;
  }
- const ring=rakeFloorMaskRing(actor,targetYaw,1.6,16);
- const directDistance=Math.min(2.6,Math.max(1.2,distance));
- const directFloor=!!rakeFloorMaskProbe(actor,Math.sin(targetYaw)*directDistance,Math.cos(targetYaw)*directDistance);
  const targetHit=rakeRaycastTarget(actor,goal,agentRadius);
- const needsTangent=!!targetHit||!directFloor||ring.frontGap;
+ const directMaskPathClear=underfoot&&rakeFloorMaskSegmentClear(actor,targetYaw,step);
+ const needsTangent=!!targetHit||!directMaskPathClear;
  let yaw=targetYaw,mode='raycast-direct';
  if(needsTangent){
   const side=lock.side||1;
