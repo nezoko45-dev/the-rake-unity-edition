@@ -224,7 +224,8 @@ function movePath(actor,speed,dt){
  let destination=goal,usingCandidate=false;
  let nx=p.x,nz=p.z;
  const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x,goal.z,.58);
- if(directClear){ud.worldSampleQueue=[];
+ if(!ud.worldDetourGoal||Math.hypot(goal.x-ud.worldDetourGoal.x,goal.z-ud.worldDetourGoal.z)>2.5){ud.worldDetourGoal={x:goal.x,z:goal.z};ud.worldDetourSide=0;ud.worldSampleQueue=[];}
+ if(directClear){ud.worldSampleQueue=[];ud.worldDetourSide=0;
   const heading=Math.atan2(goal.x-p.x,goal.z-p.z);
   nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
   ud.worldCandidate=null;
@@ -234,9 +235,12 @@ function movePath(actor,speed,dt){
   if(ud.worldSampleQueue[0]&&Math.hypot(p.x-ud.worldSampleQueue[0].x,p.z-ud.worldSampleQueue[0].z)<.42){const done=ud.worldSampleQueue.shift();ud.worldSamplePositions=ud.worldSamplePositions.filter(q=>Math.hypot(q.x-done.x,q.z-done.z)>.001);worldCandidates.splice(0,worldCandidates.length,...ud.worldSamplePositions.map(q=>({...q})));}
   if(ud.worldSampleQueue[0]&&!worldCandidateSegmentClear(p.x,p.z,ud.worldSampleQueue[0].x,ud.worldSampleQueue[0].z,.58))ud.worldSampleQueue.shift();
   if(!ud.worldSampleQueue.length){
-   // Choose the nearest reachable sample to the Rake first; use target progress only as a tie-breaker.
-   const alternates=worldCandidates.filter(c=>worldCandidateSegmentClear(p.x,p.z,c.x,c.z,.58)).map(c=>{const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz);return {sample:c,distance:len,targetDistance:Math.hypot(c.x-goal.x,c.z-goal.z)}}).sort((a,b)=>a.distance-b.distance||a.targetDistance-b.targetDistance);
-   ud.worldSampleQueue=alternates.map(q=>q.sample);
+   // Select one obstacle side and keep every queued candidate on that side.
+   const alternates=worldCandidates.filter(c=>worldCandidateSegmentClear(p.x,p.z,c.x,c.z,.58)).map(c=>{const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz),cross=goalDx*dz-goalDz*dx;return {sample:c,distance:len,targetDistance:Math.hypot(c.x-goal.x,c.z-goal.z),side:Math.abs(cross)<.001?1:Math.sign(cross)}}).sort((a,b)=>a.distance-b.distance||a.targetDistance-b.targetDistance);
+   if(!ud.worldDetourSide&&alternates.length)ud.worldDetourSide=alternates[0].side;
+   let sameSide=alternates.filter(q=>q.side===ud.worldDetourSide);
+   if(!sameSide.length&&alternates.length){ud.worldDetourSide=-ud.worldDetourSide;sameSide=alternates.filter(q=>q.side===ud.worldDetourSide);}
+   ud.worldSampleQueue=sameSide.map(q=>q.sample);
   }
   const best=ud.worldSampleQueue[0]||null;
   if(!best){actor.obstacleCandidateStatus='no-clear-world-candidate';ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;ud.worldCandidate=null;return false;}
