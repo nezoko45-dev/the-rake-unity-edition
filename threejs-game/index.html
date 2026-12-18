@@ -201,6 +201,20 @@ function movePath(actor,speed,dt){
  const frameDt=Math.min(Math.max(dt||0,0),.05);
  const step=Math.min(Math.max(0,speed*frameDt),remaining);
  if(step<=.0001)return false;
+ const rayLock=ud.floorRayLock||(ud.floorRayLock={heading:null});
+ if(rayLock.heading!==null){
+  const vx=Math.sin(rayLock.heading),vz=Math.cos(rayLock.heading);
+  if(rakeFloorRay(actor,vx,vz,Math.min(4,remaining))){
+   rayLock.heading=null;
+  }else{
+   const nx=p.x+vx*step,nz=p.z+vz*step;
+   if(worldCandidateSegmentClear(p.x,p.z,nx,nz,.58)){
+    p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=rayLock.heading;
+    actor.obstacleCandidateStatus='RAYCAST_LOCKED_TANGENT';return true;
+   }
+   actor.obstacleCandidateStatus='RAYCAST_LOCKED_BLOCKED';return false;
+  }
+ }
 
  // The actor's own perspective camera decides which world obstacles can
  // contribute candidate positions. Candidate coordinates remain world-space.
@@ -267,6 +281,7 @@ function movePath(actor,speed,dt){
   const best=ud.worldSampleQueue[0]||null;
   if(!best){actor.obstacleCandidateStatus='no-clear-world-candidate';ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;ud.worldCandidate=null;return false;}
   destination=best;usingCandidate=true;ud.worldCandidate=best;
+  rayLock.heading=Math.atan2(best.x-p.x,best.z-p.z);
   const dx=destination.x-p.x,dz=destination.z-p.z,len=Math.hypot(dx,dz);
   if(len<.28){
    ud.worldCandidate=null;
