@@ -50,10 +50,14 @@ const FOREST_CHUNK=40,FOREST_RADIUS=1,forestChunks=new Map();let lastForestAncho
 const navFloorGeometry=new THREE.PlaneGeometry(FOREST_CHUNK*5,FOREST_CHUNK*5);
 let rakeJoinedFloorMask=null;
 function rakeRebuildJoinedFloorMask(){
- const positions=[],indices=[],weld=new Map();
- for(const chunk of forestChunks.values()){const mesh=chunk.floorMask;if(!mesh)continue;mesh.updateWorldMatrix(true,false);const a=mesh.geometry.attributes.position,v=new THREE.Vector3(),ix=mesh.geometry.index,baseMap=[];for(let i=0;i<a.count;i++){v.fromBufferAttribute(a,i).applyMatrix4(mesh.matrixWorld);const key=[v.x,v.y,v.z].map(n=>Math.round(n*1e4)).join(',');let id=weld.get(key);if(id===undefined){id=positions.length/3;weld.set(key,id);positions.push(v.x,v.y,v.z)}baseMap.push(id)}if(ix)for(let i=0;i<ix.count;i++)indices.push(baseMap[ix.getX(i)]);else for(const id of baseMap)indices.push(id)}
- if(!positions.length)return;const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_JoinedConnectedForestFloorMask';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});rakeJoinedFloorMask.frustumCulled=false;scene.add(rakeJoinedFloorMask)}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
+ const records=[...forestChunks.entries()];if(!records.length)return;
+ const coords=records.map(([key])=>key.split(',').map(Number)),xs=coords.map(q=>q[0]),zs=coords.map(q=>q[1]),minCX=Math.min(...xs),maxCX=Math.max(...xs),minCZ=Math.min(...zs),maxCZ=Math.max(...zs),minX=minCX*FOREST_CHUNK,maxX=(maxCX+1)*FOREST_CHUNK,minZ=minCZ*FOREST_CHUNK,maxZ=(maxCZ+1)*FOREST_CHUNK;
+ const shape=new THREE.Shape();shape.moveTo(minX,-minZ);shape.lineTo(maxX,-minZ);shape.lineTo(maxX,-maxZ);shape.lineTo(minX,-maxZ);shape.closePath();
+ const loaded=new Set(records.map(([k])=>k));
+ for(let x=minCX;x<=maxCX;x++)for(let z=minCZ;z<=maxCZ;z++)if(!loaded.has(x+','+z)){const h=new THREE.Path(),l=x*FOREST_CHUNK,t=z*FOREST_CHUNK,r=l+FOREST_CHUNK,b=t+FOREST_CHUNK;h.moveTo(l,-t);h.lineTo(l,-b);h.lineTo(r,-b);h.lineTo(r,-t);h.closePath();shape.holes.push(h)}
+ for(const [,c] of records)for(const tree of c.trees||[]){const h=new THREE.Path();h.absarc(tree.x,-tree.z,tree.r+.18,0,Math.PI*2,true);shape.holes.push(h)}
+ const geo=new THREE.ShapeGeometry(shape);geo.rotateX(-Math.PI/2);geo.translate(0,.012,0);
+ if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_SingleGroundPlane_WithCutouts';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});rakeJoinedFloorMask.frustumCulled=false;scene.add(rakeJoinedFloorMask)}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
 }
 const rakeFloorNavigationRaycaster=new THREE.Raycaster();
 function rakeFloorRay(actor,dx,dz,reach){
