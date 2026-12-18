@@ -54,9 +54,11 @@ function rakeRebuildJoinedFloorMask(){
  const coords=records.map(([key])=>key.split(',').map(Number)),xs=coords.map(q=>q[0]),zs=coords.map(q=>q[1]),minCX=Math.min(...xs),maxCX=Math.max(...xs),minCZ=Math.min(...zs),maxCZ=Math.max(...zs),minX=minCX*FOREST_CHUNK,maxX=(maxCX+1)*FOREST_CHUNK,minZ=minCZ*FOREST_CHUNK,maxZ=(maxCZ+1)*FOREST_CHUNK;
  const shape=new THREE.Shape();shape.moveTo(minX,-minZ);shape.lineTo(maxX,-minZ);shape.lineTo(maxX,-maxZ);shape.lineTo(minX,-maxZ);shape.closePath();
  const loaded=new Set(records.map(([k])=>k)),acceptedHoleBounds=[];
- const addHole=(h,l,t,r,b)=>{if(acceptedHoleBounds.some(q=>l<q.r-.015&&r>q.l+.015&&t<q.b-.015&&b>q.t+.015))return;acceptedHoleBounds.push({l,t,r,b});shape.holes.push(h)};
- for(let x=minCX;x<=maxCX;x++)for(let z=minCZ;z<=maxCZ;z++)if(!loaded.has(x+','+z)){const h=new THREE.Path(),l=x*FOREST_CHUNK,t=z*FOREST_CHUNK,r=l+FOREST_CHUNK,b=t+FOREST_CHUNK;h.moveTo(l,-t);h.lineTo(l,-b);h.lineTo(r,-b);h.lineTo(r,-t);h.closePath();addHole(h,l,t,r,b)}
- for(const [,c] of records)for(const tree of c.trees||[]){const h=new THREE.Path(),r=tree.r+.18;h.absarc(tree.x,-tree.z,r,0,Math.PI*2,true);addHole(h,tree.x-r,tree.z-r,tree.x+r,tree.z+r)}
+ const addRect=(l,t,r,b)=>{l=Math.max(l,minX);r=Math.min(r,maxX);t=Math.max(t,minZ);b=Math.min(b,maxZ);if(r-l>=.02&&b-t>=.02)acceptedHoleBounds.push({l,t,r,b})};
+ for(let x=minCX;x<=maxCX;x++)for(let z=minCZ;z<=maxCZ;z++)if(!loaded.has(x+','+z))addRect(x*FOREST_CHUNK,z*FOREST_CHUNK,(x+1)*FOREST_CHUNK,(z+1)*FOREST_CHUNK);
+ for(const [,c] of records)for(const tree of c.trees||[]){const r=tree.r+.18;addRect(tree.x-r,tree.z-r,tree.x+r,tree.z+r)}
+ const merged=[];for(const source of acceptedHoleBounds){let q={...source},changed=true;while(changed){changed=false;for(let i=merged.length-1;i>=0;i--){const a=merged[i];if(q.l<=a.r+.015&&q.r>=a.l-.015&&q.t<=a.b+.015&&q.b>=a.t-.015){q={l:Math.min(q.l,a.l),t:Math.min(q.t,a.t),r:Math.max(q.r,a.r),b:Math.max(q.b,a.b)};merged.splice(i,1);changed=true}}}merged.push(q)}
+ for(const q of merged){const h=new THREE.Path();h.moveTo(q.l,-q.t);h.lineTo(q.l,-q.b);h.lineTo(q.r,-q.b);h.lineTo(q.r,-q.t);h.closePath();shape.holes.push(h)}
  const geo=new THREE.ShapeGeometry(shape);geo.rotateX(-Math.PI/2);geo.translate(0,.04,0);
  if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_SingleGroundPlane_WithCutouts';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});rakeJoinedFloorMask.frustumCulled=false;scene.add(rakeJoinedFloorMask)}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
 }
