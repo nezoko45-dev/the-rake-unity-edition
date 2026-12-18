@@ -162,15 +162,22 @@ function rakeMaskContainsPoint(x,z){
  }
  return insideLoadedChunk&&obstacleClear(x,z,rakeNavMesh.agentRadius);
 }
-function rakeFloorMaskProbe(actor,dx=0,dz=0){
- const p=actor.pos,x=p.x+dx,z=p.z+dz;
- return rakeMaskContainsPoint(x,z)?{point:new THREE.Vector3(x,firetowerGroundHeight(x,z),z),walkable:true}:null;
+
+let rakeGeneratedMaskIndex=null;
+function rakeBuildMaskIndex(){
+ const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;mesh.updateWorldMatrix(true,false);
+ const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
+ if(rakeGeneratedMaskIndex?.mesh===mesh&&rakeGeneratedMaskIndex.stamp===stamp)return rakeGeneratedMaskIndex;
+ const cell=.16,grid=new Map(),points=[],v0=new THREE(),v1=new THREE(),v2=new THREE(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
+ const n=ix?ix.count:a.count;for(let i=0;i+2<n;i+=3){v0.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);v1.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);v2.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);const edge=Math.max(v0.distanceTo(v1),v1.distanceTo(v2),v2.distanceTo(v0)),steps=Math.max(1,Math.ceil(edge/cell));for(let u=0;u<=steps;u++)for(let v=0;v<=steps-u;v++){const b=u/steps,c=v/steps,d=1-b-c;add(v0.x*d+v1.x*b+v2.x*c,v0.y*d+v1.y*b+v2.y*c,v0.z*d+v1.z*c)}}
+ return rakeGeneratedMaskIndex={mesh,stamp,cell,grid,points};
 }
-function rakeFloorMaskSegmentClear(actor,yaw,distance,maxStride=.16){
- const steps=Math.max(1,Math.ceil(distance/maxStride)),dx=Math.sin(yaw),dz=Math.cos(yaw);
- for(let i=1;i<=steps;i++){const d=distance*i/steps;if(!rakeFloorMaskProbe(actor,dx*d,dz*d))return false}
- return true;
-}
+function rakeMaskPointAt(x,z,level=0,maxDistance=.24){const idx=rakeBuildMaskIndex();if(!idx)return null;const cx=Math.floor(x/idx.cell),cz=Math.floor(z/idx.cell),r=Math.ceil(maxDistance/idx.cell)+1;let best=null,bd=Infinity;for(let ix=cx-r;ix<=cx+r;ix++)for(let iz=cz-r;iz<=cz+r;iz++){const b=idx.grid.get(ix+','+iz);if(!b)continue;for(const q of b){const d=Math.hypot(q.x-x,q.z-z);if(d<=maxDistance&&Math.abs(q.y-level)<3.5&&d<bd){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}}return best}
+function rakeMaskTargetRayClear(x1,z1,x2,z2,level=0){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.16));for(let i=1;i<=n;i++){const t=i/n;if(!rakeMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.23))return false}return true}
+function rakeAllMaskPositions(){return rakeBuildMaskIndex()?.points||[]}
+
+function rakeFloorMaskProbe(actor,dx=0,dz=0){const p=actor.pos,x=p.x+dx,z=p.z+dz;return rakeMaskPointAt(x,z,firetowerGroundHeight(x,z),.25);}
+function rakeFloorMaskSegmentClear(actor,yaw,distance,maxStride=.16){const p=actor.pos,dx=Math.sin(yaw),dz=Math.cos(yaw);return rakeMaskTargetRayClear(p.x,p.z,p.x+dx*distance,p.z+dz*distance,firetowerGroundHeight(p.x,p.z));}
 function rakeTargetBlocker(actor,goal,radius){
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
@@ -185,25 +192,7 @@ function rakeTargetBlocker(actor,goal,radius){
  }
  return best;
 }
-function rakeCameraMaskPoints(actor,goal){
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),now=performance.now(),cache=ud.cameraMaskCache;
- if(cache&&now-cache.at<180&&Math.hypot(cache.goal.x-goal.x,cache.goal.z-goal.z)<1.2)return cache.points;
- const cam=ud.maskPerspectiveCamera||(ud.maskPerspectiveCamera=new THREE.PerspectiveCamera(100,1.35,.08,62));
- cam.position.set(p.x,p.y+1.55,p.z);cam.lookAt(goal.x,firetowerGroundHeight(goal.x,goal.z)+.08,goal.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return [];
- mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,ix=g.index,points=[],pa=new THREE.Vector3(),pb=new THREE.Vector3(),pc=new THREE.Vector3(),step=.05;
- for(let i=0;i+2<(ix?ix.count:a.count);i+=3){
-  pa.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);pb.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);pc.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);
-  const A=pa.clone().project(cam),B=pb.clone().project(cam),C=pc.clone().project(cam),area=(B.y-C.y)*(A.x-C.x)+(C.x-B.x)*(A.y-C.y);if(Math.abs(area)<1e-8)continue;
-  if(A.z>1&&B.z>1&&C.z>1||A.z< -1&&B.z< -1&&C.z< -1)continue;
-  const x0=Math.max(-1,Math.min(A.x,B.x,C.x)),x1=Math.min(1,Math.max(A.x,B.x,C.x)),y0=Math.max(-1,Math.min(A.y,B.y,C.y)),y1=Math.min(1,Math.max(A.y,B.y,C.y));
-  for(let sy=Math.ceil(y0/step)*step;sy<=y1;sy+=step)for(let sx=Math.ceil(x0/step)*step;sx<=x1;sx+=step){
-   const u=((B.y-C.y)*(sx-C.x)+(C.x-B.x)*(sy-C.y))/area,v=((C.y-A.y)*(sx-C.x)+(A.x-C.x)*(sy-C.y))/area,w=1-u-v;if(u<-.002||v<-.002||w<-.002)continue;
-   const q=pa.clone().multiplyScalar(u).addScaledVector(pb,v).addScaledVector(pc,w);if(q.clone().project(cam).z< -1||q.clone().project(cam).z>1)continue;points.push({x:q.x,y:q.y,z:q.z});
-  }
- }
- ud.cameraMaskCache={at:now,goal:{x:goal.x,z:goal.z},points};return points;
-}
+function rakeCameraMaskPoints(actor,goal){return rakeAllMaskPositions();}
 function rakeNearestCameraMaskPoint(actor,goal,maxDistance=6){
  const p=actor.pos;let best=null,bestD=Infinity;for(const q of rakeCameraMaskPoints(actor,goal)){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
 }
@@ -253,7 +242,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   }
  }
  const targetHit=rakeTargetBlocker(actor,goal,agentRadius);
- const directMaskPathClear=underfoot&&rakeFloorMaskSegmentClear(actor,targetYaw,step);
+ const directMaskPathClear=underfoot&&rakeMaskTargetRayClear(p.x,p.z,goal.x,goal.z,firetowerGroundHeight(p.x,p.z))&&rakeFloorMaskSegmentClear(actor,targetYaw,step);
  const needsTangent=!!targetHit||!directMaskPathClear;
  let yaw=targetYaw,mode='geometry-direct';
  if(needsTangent){
