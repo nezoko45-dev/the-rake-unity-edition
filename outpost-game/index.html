@@ -152,7 +152,7 @@ let rakeSampleGizmosVisible=false;
 function rakeRaycastFloor(actor,dx,dz,reach){
  const p=actor.pos,origin=new THREE.Vector3(p.x,(actor.group.position.y||0)+1.45,p.z);
  rakeNavigationRaycaster.set(origin,new THREE.Vector3(dx,-.38,dz).normalize());
- rakeNavigationRaycaster.near=0;rakeNavigationRaycaster.far=Math.max(2,reach*1.6);
+ rakeNavigationRaycaster.near=0;rakeNavigationRaycaster.far=Math.max(4.5,reach*1.6);
  return rakeNavigationRaycaster.intersectObjects(rakeFloorMaskMeshes,false)[0]||null;
 }
 function rakeRaycastTarget(actor,goal,radius){
