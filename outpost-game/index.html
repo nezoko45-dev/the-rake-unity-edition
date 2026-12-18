@@ -189,7 +189,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   const reach=Math.max(.18,Math.hypot(floor.point.x-p.x,floor.point.z-p.z)),amount=Math.min(step,requested,reach);
   const nx=p.x+vx*amount,nz=p.z+vz*amount,groundY=firetowerGroundHeight(nx,nz);
   if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,groundY,agentRadius,1.9))continue;
-  const progress=vx*gx+vz*gz,score=progress*2.4+amount*.22+(v.direct?.12:0);
+  const progress=vx*gx+vz*gz,score=progress*2.4+amount*.22+(v.direct?0.12:0);
   if(score>bestScore)bestScore=score,best={x:vx,z:vz,nx,nz};
  }
  if(!best){ud.rakeNavigationMode='raycast-waiting-for-floor';return false}
