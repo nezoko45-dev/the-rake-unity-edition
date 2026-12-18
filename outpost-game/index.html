@@ -194,7 +194,10 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
     const bx=p.x-Math.sin(yaw)*back,bz=p.z-Math.cos(yaw)*back;
     if(rakeCandidateSegmentClear(p.x,p.z,bx,bz,agentRadius,group.position.y||0)&&groundPointWalkable(bx,bz)&&!firetowerBeamBlocks(bx,bz,firetowerGroundHeight(bx,bz),agentRadius,1.9)){
      p.x=bx;p.z=bz;group.position.x=bx;group.position.z=bz;
-     actor.heading=yaw;group.rotation.y=yaw;ud.rakeNavigationMode='raycast-off-mask-recovery-backstep';return true;
+     actor.heading=yaw;group.rotation.y=yaw;
+     // This heading has demonstrably failed; switch sides on the next pass.
+     lock.heading=null;lock.offMask=false;lock.side=-(lock.side||1);
+     ud.rakeNavigationMode='raycast-off-mask-recovery-switch-next-pass';return true;
     }
     // If backing up is also blocked, release the stale off-mask lock and
     // defer choosing the opposite tangent side until the next frame.
