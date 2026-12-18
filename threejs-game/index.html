@@ -44,7 +44,7 @@ const obstacles=[],trees=[],treeMeshes=[];let seed=991;
 let rakeKills=0,rakeSpeed=7;
 const RAKE_CLOSE_CHASE_RANGE=45;
 function recordRakeKill(){rakeKills++;if(Math.random()<.03)rake.runAnimUntil=(elapsed||0)+2.5;console.info('Rake kill count:',rakeKills)}
-// Active NPC movement uses only each actor's PerspectiveCamera and reachable visible-obstacle candidates.
+// Rake navigation uses floor-mask raycasts and a radial ring of downward probes.
 function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
 const FOREST_CHUNK=40,FOREST_RADIUS=1,forestChunks=new Map();let lastForestAnchor='';
 const navFloorGeometry=new THREE.PlaneGeometry(FOREST_CHUNK*5,FOREST_CHUNK*5);
@@ -160,7 +160,7 @@ window.__startGameAudio=()=>{
  // user-gesture requirement for audio playback.
  void playMusicMode(mode);
 };
-const clock=new THREE.Clock();let elapsed=0,night=false,gameStarted=false;const DAY_LENGTH=600;let rakeSampleGizmosEnabled=false;const keys={};addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosEnabled=!rakeSampleGizmosEnabled;rakeWorldCandidateGroup.visible=rakeSampleGizmosEnabled;console.log('Rake sample gizmos:',rakeSampleGizmosEnabled?'ON':'OFF')}if(e.code==='KeyF'&&!e.repeat){setFlashlight(!flashlightOn);return}keys[e.code]=true});addEventListener('keyup',e=>keys[e.code]=false);
+const clock=new THREE.Clock();let elapsed=0,night=false,gameStarted=false;const DAY_LENGTH=600;const keys={};addEventListener('keydown',e=>{if(e.code==='KeyF'&&!e.repeat){setFlashlight(!flashlightOn);return}keys[e.code]=true});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{gameStarted=true;window.__gameStartedRequested=true;if(window.__startGameAudio)window.__startGameAudio();document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look');}};controls.addEventListener('lock',()=>document.getElementById('overlay').style.display='none');controls.addEventListener('unlock',()=>{if(!gameStarted)document.getElementById('overlay').style.display='grid';else document.getElementById('overlay').style.display='none'});renderer.domElement.addEventListener('click',()=>{if(gameStarted&&player.alive&&!controls.isLocked)controls.lock()});
 function makeHealthBar(){const el=document.createElement('div');el.className='worldbar';el.innerHTML='<i></i>';document.getElementById('worldBars').appendChild(el);return el}
 function updateHealthBar(a){if(!a?.healthBar||!a.pos||!Number.isFinite(a.pos.x)||!Number.isFinite(a.pos.z))return;const el=a.healthBar;if(!a.alive||a.isRake){el.style.display='none';return}el.style.display='block';el.classList.toggle('downed',!!a.downed);if(a.kind==='ally'&&player.alive&&!hasLineOfSight(player,a)){el.style.display='none';return}const p=new THREE.Vector3(a.pos.x,a.pos.y+(a.kind==='player'?2.55:2.25),a.pos.z).project(camera);if(p.z>1||p.z< -1){el.style.display='none';return}el.style.left=((p.x*.5+.5)*innerWidth)+'px';el.style.top=((-p.y*.5+.5)*innerHeight)+'px';el.firstElementChild.style.width=(Math.max(0,a.hp/(a.maxHp||100))*100)+'%'}
@@ -191,152 +191,68 @@ function nearestTarget(from,includePlayer=true){let best=null,bd=Infinity;if(inc
 function walkablePoint(x,z){return !blocked(x,z)}
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const targetY=-.035+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
-const rakeObstacleViewCamera=new THREE.PerspectiveCamera(76,1,.1,160);
-// Real scene markers placed at fixed world coordinates around each obstacle.
-const rakeWorldCandidateGroup=new THREE.Group();rakeWorldCandidateGroup.name='Rake obstacle world candidates';rakeWorldCandidateGroup.visible=false;scene.add(rakeWorldCandidateGroup);
-const rakeWorldCandidateGeometry=new THREE.SphereGeometry(.045,6,5);
-const rakeWorldCandidateMaterial=new THREE.MeshBasicMaterial({color:0x40dbe8,transparent:true,opacity:.82,depthTest:true});
-const rakeWorldCandidatePool=[];
-function showRakeWorldCandidates(candidates){
- const actors=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)].filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
- // Only display a ring when its SOURCE OBSTACLE is well away from every
- // character. This prevents a nearby tree's ring from visually reading as a
- // candidate formation attached to the Rake or a survivor.
- const safe=candidates;
- while(rakeWorldCandidatePool.length<safe.length){const marker=new THREE.Mesh(rakeWorldCandidateGeometry,rakeWorldCandidateMaterial);marker.renderOrder=3;rakeWorldCandidateGroup.add(marker);rakeWorldCandidatePool.push(marker);}
- for(let i=0;i<rakeWorldCandidatePool.length;i++){const marker=rakeWorldCandidatePool[i],c=safe[i];marker.visible=!!c;if(c)marker.position.set(c.x,.09,c.z);}
-}
-function worldCandidateSegmentClear(ax,az,bx,bz,radius=.58){
- const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
- const samples=Math.max(1,Math.ceil(len/.32));
- for(let i=1;i<=samples;i++){
-  const t=i/samples;
-  if(blocked(ax+dx*t,az+dz*t,radius))return false;
- }
- return true;
-}
+
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;
  if(!actor?.pos||!actor.group||!goal)return false;
  const p=actor.pos,ud=actor.userData||(actor.userData={});
  const remaining=Math.hypot(goal.x-p.x,goal.z-p.z);
- if(remaining<.18){actor.obstacleCandidateStatus='at-target';ud.worldCandidate=null;return false;}
- const frameDt=Math.min(Math.max(dt||0,0),.05);
- const step=Math.min(Math.max(0,speed*frameDt),remaining);
+ if(remaining<.18){actor.obstacleCandidateStatus='at-target';return false;}
+ const frameDt=Math.min(Math.max(dt||0,0),.05),step=Math.min(Math.max(0,speed*frameDt),remaining);
  if(step<=.0001)return false;
- const rayLock=ud.floorRayLock||(ud.floorRayLock={heading:null,offMask:false,pending:false});
- const ringYaw=Math.atan2(goal.x-p.x,goal.z-p.z);
- const floorRing=actor.isRake?rakeFloorMaskRing(actor,ringYaw,1.45,16):null;
- if(rayLock.heading!==null){
-  const underfootHit=!!rakeFloorMaskProbe(actor,0,0);
-  if(!underfootHit)rayLock.offMask=true;
-  else if(rayLock.offMask){
-   // The Rake has regained the joined floor mask: release the tangent lock
-   // and immediately refresh its chase goal from the current living target.
-   rayLock.heading=null;rayLock.offMask=false;rayLock.pending=false;
+ // Survivors retain simple collision-checked direct movement. The Rake alone
+ // uses floor-mask raycasts and a radial probe ring for all navigation.
+ if(!actor.isRake){
+  const yaw=Math.atan2(goal.x-p.x,goal.z-p.z),nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+  if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='blocked-step-rejected';return false;}
+  p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=yaw;return true;
+ }
+ const rayLock=ud.floorRayLock||(ud.floorRayLock={heading:null,offMask:false,side:1});
+ const targetYaw=Math.atan2(goal.x-p.x,goal.z-p.z);
+ const underfoot=!!rakeFloorMaskProbe(actor,0,0);
+ const ring=rakeFloorMaskRing(actor,targetYaw,1.55,16);
+ // Once genuinely off the mask, hold the chosen tangent heading until the
+ // underfoot ray confirms the floor mask has been reacquired.
+ if(rayLock.heading!==null&&rayLock.offMask){
+  if(underfoot){
+   rayLock.heading=null;rayLock.offMask=false;
    const liveTarget=actor.target?.alive?actor.target:null;
    if(liveTarget){goal.x=liveTarget.pos.x;goal.z=liveTarget.pos.z;actor.pathGoal={x:goal.x,z:goal.z};}
-  }else if(!floorRing?.frontGap){
-   // Early ring steering has cleared the cutout while the Rake stayed on
-   // walkable floor; resume direct pursuit instead of retaining a stale lock.
-   rayLock.heading=null;rayLock.pending=false;
-  }
-  if(rayLock.heading!==null){
-   const vx=Math.sin(rayLock.heading),vz=Math.cos(rayLock.heading);
-   const nx=p.x+vx*step,nz=p.z+vz*step;
-   if(worldCandidateSegmentClear(p.x,p.z,nx,nz,.58)){
-    p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=rayLock.heading;
-    actor.obstacleCandidateStatus=rayLock.offMask?'RAYCAST_OFF_MASK_DIRECTION_LOCKED':'RAYCAST_RING_EARLY_STEER';
-    return true;
-   }
-   actor.obstacleCandidateStatus='RAYCAST_LOCKED_BLOCKED';return false;
+  }else{
+   const yaw=rayLock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+   if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='RAYCAST_TANGENT_BLOCKED';return false;}
+   p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=yaw;
+   actor.obstacleCandidateStatus='RAYCAST_OFF_MASK_DIRECTION_LOCKED';return true;
   }
  }
-
- // The actor's own perspective camera decides which world obstacles can
- // contribute candidate positions. Candidate coordinates remain world-space.
- const cam=rakeObstacleViewCamera;
- cam.aspect=1.6;
- cam.position.set(p.x,p.y+1.55,p.z);
- cam.lookAt(goal.x,p.y+.9,goal.z);
- cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- const frustum=new THREE.Frustum();
- frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
- const visible=[],worldCandidates=[];
- const viewRange=Math.min(72,Math.max(28,remaining+8));
- const characterPositions=[rake?.pos,player?.pos,...allies.filter(a=>a.alive).map(a=>a.pos)]
-  .filter(q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z));
- for(const o of obstacles){
-  const dx=o.x-p.x,dz=o.z-p.z;
-  if(dx*dx+dz*dz>viewRange*viewRange)continue;
-  if(!frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(o.x,p.y+.9,o.z),Math.max(.5,o.r))))continue;
-  // Never create an obstacle ring on top of the Rake, player, or survivors.
-  if(characterPositions.some(q=>Math.hypot(o.x-q.x,o.z-q.z)<o.r+1.8))continue;
-  visible.push(o);
-  const radii=[o.r+.82,o.r+1.5,o.r+2.25];
-  for(let ring=0;ring<radii.length;ring++)for(let n=0;n<24;n++){
-   const angle=n*Math.PI/12,radius=radii[ring];
-   const x=o.x+Math.cos(angle)*radius,z=o.z+Math.sin(angle)*radius;
-   if(characterPositions.some(q=>Math.hypot(x-q.x,z-q.z)<1.15))continue;
-   if(blocked(x,z,.60))continue;
-   worldCandidates.push({x,z,sourceX:o.x,sourceZ:o.z,ring});
-  }
- }
- ud.worldSampleQueue||(ud.worldSampleQueue=[]);
- ud.worldSamplePositions||(ud.worldSamplePositions=[]);
- // Add samples around newly detected obstacles, then remove every stored sample outside the Rake camera frustum.
- for(const c of worldCandidates)if(!ud.worldSamplePositions.some(old=>Math.hypot(old.x-c.x,old.z-c.z)<.38))ud.worldSamplePositions.push({...c});
- const sampleInCameraView=q=>frustum.containsPoint(new THREE.Vector3(q.x,p.y+.2,q.z));
- ud.worldSamplePositions=ud.worldSamplePositions.filter(sampleInCameraView);
- ud.worldSampleQueue=ud.worldSampleQueue.filter(sampleInCameraView);
- worldCandidates.splice(0,worldCandidates.length,...ud.worldSamplePositions.map(c=>({...c})));
- if(actor.isRake)showRakeWorldCandidates(worldCandidates);
-
- // Check the complete direct corridor, not only this frame's movement step.
- // This lets the camera prepare a detour before the actor reaches the obstacle.
- let destination=goal,usingCandidate=false;
- let nx=p.x,nz=p.z;
- const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x,goal.z,.58)&&!!rakeFloorRay(actor,goal.x-p.x,goal.z-p.z,Math.min(4,remaining))&&!(floorRing?.frontGap);
- if(!ud.worldDetourGoal||Math.hypot(goal.x-ud.worldDetourGoal.x,goal.z-ud.worldDetourGoal.z)>2.5){ud.worldDetourGoal={x:goal.x,z:goal.z};ud.worldDetourSide=0;ud.worldSampleQueue=[];}
- if(directClear){ud.worldSampleQueue=[];ud.worldDetourSide=0;
-  const heading=Math.atan2(goal.x-p.x,goal.z-p.z);
-  nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
-  ud.worldCandidate=null;
- }else{
-  const goalDx=goal.x-p.x,goalDz=goal.z-p.z,goalLen=Math.max(.001,Math.hypot(goalDx,goalDz));
-  ud.worldSampleQueue||(ud.worldSampleQueue=[]);
-  if(ud.worldSampleQueue[0]&&Math.hypot(p.x-ud.worldSampleQueue[0].x,p.z-ud.worldSampleQueue[0].z)<.42){const done=ud.worldSampleQueue.shift();ud.worldSamplePositions=ud.worldSamplePositions.filter(q=>Math.hypot(q.x-done.x,q.z-done.z)>.001);worldCandidates.splice(0,worldCandidates.length,...ud.worldSamplePositions.map(q=>({...q})));}
-  if(ud.worldSampleQueue[0]&&!worldCandidateSegmentClear(p.x,p.z,ud.worldSampleQueue[0].x,ud.worldSampleQueue[0].z,.58))ud.worldSampleQueue.shift();
-  if(!ud.worldSampleQueue.length){
-   // Select one obstacle side and keep every queued candidate on that side.
-   const alternates=worldCandidates.filter(c=>worldCandidateSegmentClear(p.x,p.z,c.x,c.z,.58)).map(c=>{const dx=c.x-p.x,dz=c.z-p.z,len=Math.hypot(dx,dz),cross=goalDx*dz-goalDz*dx;return {sample:c,distance:len,targetDistance:Math.hypot(c.x-goal.x,c.z-goal.z),side:Math.abs(cross)<.001?1:Math.sign(cross)}}).sort((a,b)=>a.distance-b.distance||a.targetDistance-b.targetDistance);
-   if(!ud.worldDetourSide&&alternates.length)ud.worldDetourSide=alternates[0].side;
-   let sameSide=alternates.filter(q=>q.side===ud.worldDetourSide);
-   if(!sameSide.length&&alternates.length){ud.worldDetourSide=-ud.worldDetourSide;sameSide=alternates.filter(q=>q.side===ud.worldDetourSide);}
-   ud.worldSampleQueue=sameSide.map(q=>q.sample);
-  }
-  const best=ud.worldSampleQueue[0]||null;
-  if(!best){actor.obstacleCandidateStatus='no-clear-world-candidate';ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;ud.worldCandidate=null;return false;}
-  destination=best;usingCandidate=true;ud.worldCandidate=best;
-  rayLock.heading=Math.atan2(best.x-p.x,best.z-p.z);rayLock.pending=false;rayLock.offMask=false;
-  const dx=destination.x-p.x,dz=destination.z-p.z,len=Math.hypot(dx,dz);
-  if(len<.28){
-   ud.worldCandidate=null;
-   actor.obstacleCandidateStatus='candidate-reached-rechecking-camera';
+ // Direct target ray and forward ring must both see walkable mask.
+ const targetMaskHit=!!rakeFloorRay(actor,goal.x-p.x,goal.z-p.z,Math.min(5,remaining));
+ const needsDetour=!targetMaskHit||ring.frontGap;
+ let yaw=targetYaw;
+ if(needsDetour){
+  // Probe ONE tangent side per steering pass. Keep that side while it makes
+  // progress; only try the opposite side on a later pass if this side fails.
+  const side=rayLock.side||1;
+  const tangentYaw=targetYaw+side*Math.PI*.5;
+  const probeDistance=2.0;
+  const tangentMaskHit=!!rakeFloorRay(actor,Math.sin(tangentYaw)*probeDistance,Math.cos(tangentYaw)*probeDistance,probeDistance);
+  const tx=p.x+Math.sin(tangentYaw)*step,tz=p.z+Math.cos(tangentYaw)*step;
+  if(tangentMaskHit&&!blocked(tx,tz,.58)){
+   yaw=tangentYaw;
+   if(!underfoot){rayLock.heading=yaw;rayLock.offMask=true;}
+   actor.obstacleCandidateStatus=underfoot?'RAYCAST_RING_EARLY_STEER':'RAYCAST_OFF_MASK_DIRECTION_LOCKED';
+  }else{
+   rayLock.side=-side;
+   actor.obstacleCandidateStatus='RAYCAST_TANGENT_SIDE_BLOCKED_RETRY_NEXT_PASS';
    return false;
   }
-  const heading=Math.atan2(dx,dz),travel=Math.min(step,len);
-  nx=p.x+Math.sin(heading)*travel;nz=p.z+Math.cos(heading)*travel;
-  if(blocked(nx,nz,.58)){
-   actor.obstacleCandidateStatus='candidate-step-rejected';ud.worldCandidate=null;return false;
-  }
-  ud.worldCandidate={x:destination.x,z:destination.z};
+ }else{
+  rayLock.heading=null;rayLock.offMask=false;
+  actor.obstacleCandidateStatus='RAYCAST_DIRECT_TARGET_CLEAR';
  }
- if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='blocked-step-rejected';ud.worldCandidate=null;return false;}
- const heading=Math.atan2(nx-p.x,nz-p.z);
- p.x=nx;p.z=nz;actor.group.position.x=nx;actor.group.position.z=nz;actor.group.rotation.y=heading;
- actor.obstacleCandidateStatus=usingCandidate?'moving-to-world-candidate':'direct-clear';
- ud.obstacleCandidateCount=worldCandidates.length;ud.visibleObstacleCount=visible.length;
+ const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+ if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='RAYCAST_COLLISION_GUARD';return false;}
+ p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=yaw;
  return true;
 }
 function setPath(actor,target){
@@ -520,7 +436,7 @@ if(target){
 }
 floatRakeAboveGround(rake,dt)}
 function updateDayNight(){const t=elapsed%DAY_LENGTH;const isNight=t>=DAY_LENGTH*.25;if(isNight!==night){night=isNight;notify(night?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');}const k=night?1:0;scene.background.lerpColors(new THREE.Color(0x91a9b3),new THREE.Color(0x000000),k);scene.fog.color.copy(scene.background);scene.fog.near=night?2:48;scene.fog.far=night?24:150;sun.intensity=night?0:2.2;ambientLight.intensity=night?0.015:2.6;ambientLight.color.set(night?0x020309:0xd8e7f0);ambientLight.groundColor.set(night?0x000000:0x3d4932);fire.intensity=night?2:5;flashlight.intensity=flashlightOn?95:0}
-const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: CAMERA-SEEN OBJECT CANDIDATES</b><br>Steering status: '+(rake.obstacleCandidateStatus==='screen-space-steering'?'USING OBJECT CANDIDATES':rake.obstacleCandidateStatus==='trail-blocked'||rake.obstacleCandidateStatus==='trail-collision-guard'?'OBJECT CANDIDATE BLOCKED':'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
+const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: FLOOR-MASK RAYCASTS</b><br>Steering status: '+(rake.obstacleCandidateStatus||'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
