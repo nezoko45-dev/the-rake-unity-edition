@@ -104,13 +104,10 @@ function makeChunk(cx,cz){
 }
 function updateChunks(){const p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);if(o.userData?.navigationFloorMask){const mi=rakeFloorMaskMeshes.indexOf(o);if(mi>=0)rakeFloorMaskMeshes.splice(mi,1);o.geometry.dispose()}}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
-/* Scored steering with obstacle cutouts.
-   Each tree/rock contributes an expanded circular forbidden footprint.
-   Candidate travel directions are scored analytically against those
-   footprints; no navmesh, raycasts, triangle graph, or portal routing. */
-// Two-ray steering: a target ray checks the direct chase line, while a
-// wall ray finds the nearest obstacle and guides the Rake along its edge.
-/* Generate reachable obstacle candidates and steer directly toward the best one. */
+/* Rake Forest Hunt navigation: floor-mask raycasts + one-side tangent steering.
+   The target ray checks the chase corridor. A ring of vertical probes detects
+   floor-mask cutouts early. Once off-mask, hold one tangent heading until the
+   underfoot probe reacquires the mask; never test/blend both tangent sides. */
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding;
  const minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
@@ -127,13 +124,11 @@ function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  }
  return found;
 }
-function rakeFootHeight(group){const offset=Number.isFinite(group?.userData?.firetowerGroundOffset)?group.userData.firetowerGroundOffset:0;return (group?.position?.y||0)-offset}
 function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
  const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(2,Math.ceil(distance/.3));
  for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t,y=firetowerGroundHeight(x,z);if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,y,radius,1.9))return false}
  return true;
 }
-
 function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  const state=ud.agentMouseLook||(ud.agentMouseLook={yaw:Number.isFinite(cam.rotation.y)?cam.rotation.y:initialYaw,pitch:Number.isFinite(cam.rotation.x)?cam.rotation.x:-.08});
  const dx=point.x-cam.position.x,dz=point.z-cam.position.z,dy=point.y-cam.position.y;
@@ -145,15 +140,25 @@ function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  const remainingYaw=Math.abs(Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw)));
  return remainingYaw<.075&&Math.abs(targetPitch-state.pitch)<.065;
 }
-
 const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);
 const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});
 let rakeSampleGizmosVisible=false;
-function rakeRaycastFloor(actor,dx,dz,reach){
- const p=actor.pos,origin=new THREE.Vector3(p.x,(actor.group.position.y||0)+1.45,p.z);
- rakeNavigationRaycaster.set(origin,new THREE.Vector3(dx,-.38,dz).normalize());
- rakeNavigationRaycaster.near=0;rakeNavigationRaycaster.far=Math.max(4.5,reach*1.6);
+function rakeFloorMaskProbe(actor,dx=0,dz=0){
+ const p=actor.pos,origin=new THREE.Vector3(p.x+dx,(actor.group.position.y||0)+2.4,p.z+dz);
+ rakeNavigationRaycaster.set(origin,new THREE.Vector3(0,-1,0));
+ rakeNavigationRaycaster.near=0;rakeNavigationRaycaster.far=8;
  return rakeNavigationRaycaster.intersectObjects(rakeFloorMaskMeshes,false)[0]||null;
+}
+function rakeFloorMaskRing(actor,targetYaw,radius=1.6,count=16){
+ const samples=[];let frontGap=false;
+ for(let i=0;i<count;i++){
+  const a=i*Math.PI*2/count,dx=Math.sin(a)*radius,dz=Math.cos(a)*radius;
+  const hit=!!rakeFloorMaskProbe(actor,dx,dz),dot=Math.sin(a)*Math.sin(targetYaw)+Math.cos(a)*Math.cos(targetYaw);
+  samples.push({dx,dz,hit});
+  if(dot>.48&&!hit)frontGap=true;
+ }
+ actor.group.userData.rakeFloorMaskRing=samples;
+ return {samples,frontGap};
 }
 function rakeRaycastTarget(actor,goal,radius){
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
@@ -170,32 +175,48 @@ function rakeRaycastTarget(actor,goal,radius){
  return best;
 }
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
- const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ const frameDt=Math.min(Math.max(dt,0),.05);
+ if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
- const gx=dx/distance,gz=dz/distance,targetHit=rakeRaycastTarget(actor,goal,agentRadius);
- const dirs=[];
- if(!targetHit&&rakeRaycastFloor(actor,gx,gz,Math.min(8,distance)))dirs.push({x:gx,z:gz,direct:true});
- if(targetHit?.normal){const n=targetHit.normal;dirs.push({x:-n.z,z:n.x},{x:n.z,z:-n.x})}
- const base=Math.atan2(gz,gx);
- for(const deg of [35,-35,65,-65,90,-90,125,-125,155,-155,180]){
-  const a=base+deg*Math.PI/180;dirs.push({x:Math.cos(a),z:Math.sin(a)});
+ const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
+ const lock=ud.rakeFloorRayLock||(ud.rakeFloorRayLock={heading:null,offMask:false,side:1});
+ const underfoot=!!rakeFloorMaskProbe(actor,0,0);
+ if(lock.offMask&&lock.heading!==null){
+  if(!underfoot){
+   const yaw=lock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+   if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
+    lock.side=-(lock.side||1);ud.rakeNavigationMode='raycast-tangent-blocked-switch-next-pass';return false;
+   }
+   p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;
+   ud.rakeNavigationMode='raycast-off-mask-heading-locked';return true;
+  }
+  lock.heading=null;lock.offMask=false;
  }
- let best=null,bestScore=-Infinity;
- const requested=Math.min(4,Math.max(.8,distance)),step=Math.min(speed*frameDt,requested);
- for(const v of dirs){
-  const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
-  const floor=rakeRaycastFloor(actor,vx,vz,requested);if(!floor)continue;
-  const reach=Math.max(.18,Math.hypot(floor.point.x-p.x,floor.point.z-p.z)),amount=Math.min(step,requested,reach);
-  const nx=p.x+vx*amount,nz=p.z+vz*amount,groundY=firetowerGroundHeight(nx,nz);
-  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,groundY,agentRadius,1.9))continue;
-  const progress=vx*gx+vz*gz,score=progress*2.4+amount*.22+(v.direct?0.12:0);
-  if(score>bestScore)bestScore=score,best={x:vx,z:vz,nx,nz};
+ const ring=rakeFloorMaskRing(actor,targetYaw,1.6,16);
+ const directDistance=Math.min(2.6,Math.max(1.2,distance));
+ const directFloor=!!rakeFloorMaskProbe(actor,Math.sin(targetYaw)*directDistance,Math.cos(targetYaw)*directDistance);
+ const targetHit=rakeRaycastTarget(actor,goal,agentRadius);
+ const needsTangent=!!targetHit||!directFloor||ring.frontGap;
+ let yaw=targetYaw,mode='raycast-direct';
+ if(needsTangent){
+  const side=lock.side||1;
+  yaw=targetYaw+side*Math.PI*.5;
+  const tangentProbeDistance=1.8;
+  const tangentFloor=!!rakeFloorMaskProbe(actor,Math.sin(yaw)*tangentProbeDistance,Math.cos(yaw)*tangentProbeDistance);
+  mode=underfoot?'raycast-ring-tangent':'raycast-off-mask-heading-locked';
+  if(!underfoot||!tangentFloor){lock.heading=yaw;lock.offMask=true;}
  }
- if(!best){ud.rakeNavigationMode='raycast-waiting-for-floor';return false}
- p.x=best.nx;p.z=best.nz;group.position.x=best.nx;group.position.z=best.nz;
- const heading=Math.atan2(best.x,best.z);actor.heading=heading;group.rotation.y=heading;actor.steerX=best.x;actor.steerZ=best.z;
- ud.rakeNavigationMode=targetHit?'raycast-tangent':'raycast-direct';return true;
+ const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
+  if(needsTangent)lock.side=-(lock.side||1);
+  ud.rakeNavigationMode=needsTangent?'raycast-tangent-blocked-switch-next-pass':'raycast-direct-blocked';
+  return false;
+ }
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
+ actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
+ ud.rakeNavigationMode=mode;return true;
 }
 // Firetower materials, walkable surfaces, and beam collision records.
 const firetowerMaterial=mat(0x514638),firetowerDark=mat(0x292722),firetowerDeck=mat(0x765d3e);
