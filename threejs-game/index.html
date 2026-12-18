@@ -200,8 +200,6 @@ function movePath(actor,speed,dt){
  if(remaining<.18){actor.obstacleCandidateStatus='at-target';return false;}
  const frameDt=Math.min(Math.max(dt||0,0),.05),step=Math.min(Math.max(0,speed*frameDt),remaining);
  if(step<=.0001)return false;
- // Survivors retain simple collision-checked direct movement. The Rake alone
- // uses floor-mask raycasts and a radial probe ring for all navigation.
  if(!actor.isRake){
   const yaw=Math.atan2(goal.x-p.x,goal.z-p.z),nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
   if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='blocked-step-rejected';return false;}
@@ -211,44 +209,47 @@ function movePath(actor,speed,dt){
  const targetYaw=Math.atan2(goal.x-p.x,goal.z-p.z);
  const underfoot=!!rakeFloorMaskProbe(actor,0,0);
  const ring=rakeFloorMaskRing(actor,targetYaw,1.55,16);
- // Once genuinely off the mask, hold the chosen tangent heading until the
- // underfoot ray confirms the floor mask has been reacquired.
+ // Keep a committed tangent heading until a downward ray reacquires the mask.
  if(rayLock.heading!==null&&rayLock.offMask){
-  if(underfoot){
-   rayLock.heading=null;rayLock.offMask=false;
-   const liveTarget=actor.target?.alive?actor.target:null;
-   if(liveTarget){goal.x=liveTarget.pos.x;goal.z=liveTarget.pos.z;actor.pathGoal={x:goal.x,z:goal.z};}
-  }else{
+  if(!underfoot){
    const yaw=rayLock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
-   if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='RAYCAST_TANGENT_BLOCKED';return false;}
+   if(blocked(nx,nz,.58)){rayLock.side=-(rayLock.side||1);actor.obstacleCandidateStatus='RAYCAST_TANGENT_BLOCKED_SWITCH_NEXT_PASS';return false;}
    p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=yaw;
    actor.obstacleCandidateStatus='RAYCAST_OFF_MASK_DIRECTION_LOCKED';return true;
   }
+  rayLock.heading=null;rayLock.offMask=false;
+  const liveTarget=actor.target?.alive?actor.target:null;
+  if(liveTarget){goal.x=liveTarget.pos.x;goal.z=liveTarget.pos.z;actor.pathGoal={x:goal.x,z:goal.z};}
  }
- // Direct target ray and forward ring must both see walkable mask.
- const targetMaskHit=!!rakeFloorRay(actor,goal.x-p.x,goal.z-p.z,Math.min(5,remaining));
- const needsDetour=!targetMaskHit||ring.frontGap;
+ // Test the actual floor-mask mesh vertically at a point ahead. This avoids
+ // the old shallow diagonal ray, which could hit floor beneath the Rake and
+ // falsely report that the entire route was clear.
+ const directProbeDistance=Math.max(1.25,Math.min(2.5,remaining));
+ const directMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(targetYaw)*directProbeDistance,Math.cos(targetYaw)*directProbeDistance);
+ const needsDetour=!directMaskHit||ring.frontGap;
  let yaw=targetYaw;
  if(needsDetour){
-  // Probe ONE tangent side per steering pass. Keep that side while it makes
-  // progress; only try the opposite side on a later pass if this side fails.
+  // Commit to exactly one tangent side. Do not test the other side this pass.
   const side=rayLock.side||1;
   const tangentYaw=targetYaw+side*Math.PI*.5;
-  const probeDistance=2.0;
-  const tangentMaskHit=!!rakeFloorRay(actor,Math.sin(tangentYaw)*probeDistance,Math.cos(tangentYaw)*probeDistance,probeDistance);
-  const tx=p.x+Math.sin(tangentYaw)*step,tz=p.z+Math.cos(tangentYaw)*step;
-  if(tangentMaskHit&&!blocked(tx,tz,.58)){
-   yaw=tangentYaw;
-   if(!underfoot){rayLock.heading=yaw;rayLock.offMask=true;}
-   actor.obstacleCandidateStatus=underfoot?'RAYCAST_RING_EARLY_STEER':'RAYCAST_OFF_MASK_DIRECTION_LOCKED';
-  }else{
+  const tangentProbeDistance=1.8;
+  const tangentMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(tangentYaw)*tangentProbeDistance,Math.cos(tangentYaw)*tangentProbeDistance);
+  const nx=p.x+Math.sin(tangentYaw)*step,nz=p.z+Math.cos(tangentYaw)*step;
+  if(blocked(nx,nz,.58)){
    rayLock.side=-side;
-   actor.obstacleCandidateStatus='RAYCAST_TANGENT_SIDE_BLOCKED_RETRY_NEXT_PASS';
+   actor.obstacleCandidateStatus='RAYCAST_TANGENT_BLOCKED_SWITCH_NEXT_PASS';
    return false;
   }
+  yaw=tangentYaw;
+  // If already off the mask, lock this heading even when the tangent probe
+  // also misses; keep moving until the underfoot probe detects reacquisition.
+  if(!underfoot||(!directMaskHit&&!tangentMaskHit)){
+   rayLock.heading=yaw;rayLock.offMask=true;
+  }
+  actor.obstacleCandidateStatus=underfoot?'RAYCAST_RING_TANGENT_STEER':'RAYCAST_OFF_MASK_DIRECTION_LOCKED';
  }else{
   rayLock.heading=null;rayLock.offMask=false;
-  actor.obstacleCandidateStatus='RAYCAST_DIRECT_TARGET_CLEAR';
+  actor.obstacleCandidateStatus='RAYCAST_DIRECT_FLOOR_MASK_HIT';
  }
  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
  if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='RAYCAST_COLLISION_GUARD';return false;}
