@@ -171,17 +171,6 @@ function rakeFloorMaskSegmentClear(actor,yaw,distance,maxStride=.16){
  for(let i=1;i<=steps;i++){const d=distance*i/steps;if(!rakeFloorMaskProbe(actor,dx*d,dz*d))return false}
  return true;
 }
-function rakeFloorMaskRing(actor,targetYaw,radius=1.6,count=16){
- const samples=[];let frontGap=false;
- for(let i=0;i<count;i++){
-  const a=i*Math.PI*2/count,dx=Math.sin(a)*radius,dz=Math.cos(a)*radius;
-  const hit=!!rakeFloorMaskProbe(actor,dx,dz),dot=Math.sin(a)*Math.sin(targetYaw)+Math.cos(a)*Math.cos(targetYaw);
-  samples.push({dx,dz,hit});
-  if(dot>.48&&!hit)frontGap=true;
- }
- actor.group.userData.rakeFloorMaskRing=samples;
- return {samples,frontGap};
-}
 function rakeTargetBlocker(actor,goal,radius){
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
@@ -208,10 +197,10 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
  const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
- const lock=ud.rakeFloorRayLock||(ud.rakeFloorRayLock={heading:null,offMask:false,side:1});
+ const lock=ud.rakeFloorGeometryLock||(ud.rakeFloorGeometryLock={heading:null,offMask:false,side:1});
  const underfoot=!!rakeFloorMaskProbe(actor,0,0);
  // If already off the mask, recover toward the nearest surviving walkable patch.
- // Keep one recovery heading until the floor ray confirms the mask has been regained.
+ // Keep one recovery heading until geometric mask membership is restored.
  if(!underfoot){
   if(lock.recoveryHeading===undefined)lock.recoveryHeading=null;
   if(lock.recoveryHeading===null){const nearest=rakeFindNearestRemainingMaskPoint(actor,6);if(!nearest){ud.rakeNavigationMode='off-mask-no-remaining-floor';return false}lock.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
