@@ -296,7 +296,7 @@ function movePath(actor,speed,dt){
  // This lets the camera prepare a detour before the actor reaches the obstacle.
  let destination=goal,usingCandidate=false;
  let nx=p.x,nz=p.z;
- const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x-p.x,goal.z-p.z,.58)&&!!rakeFloorRay(actor,goal.x-p.x,goal.z-p.z,Math.min(4,remaining))&&!(floorRing?.frontGap);
+ const directClear=worldCandidateSegmentClear(p.x,p.z,goal.x,goal.z,.58)&&!!rakeFloorRay(actor,goal.x-p.x,goal.z-p.z,Math.min(4,remaining))&&!(floorRing?.frontGap);
  if(!ud.worldDetourGoal||Math.hypot(goal.x-ud.worldDetourGoal.x,goal.z-ud.worldDetourGoal.z)>2.5){ud.worldDetourGoal={x:goal.x,z:goal.z};ud.worldDetourSide=0;ud.worldSampleQueue=[];}
  if(directClear){ud.worldSampleQueue=[];ud.worldDetourSide=0;
   const heading=Math.atan2(goal.x-p.x,goal.z-p.z);
