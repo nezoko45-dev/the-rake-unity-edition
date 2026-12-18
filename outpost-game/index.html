@@ -224,7 +224,14 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   if(!underfoot||!tangentFloor){lock.heading=yaw;lock.offMask=true;}
  }
  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
+ const nextMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(yaw)*step,Math.cos(yaw)*step);
+ const beamBlocked=firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9);
+ // The floor mask already contains the full obstacle cutouts and agent clearance.
+ // Do not reject a valid on-mask step a second time with the older, over-sized
+ // analytic obstacle corridor test; that duplicate test could veto every heading.
+ const legacyBlocked=!underfoot&&(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz));
+ const floorBlocked=!nextMaskHit&&!lock.offMask;
+ if(beamBlocked||legacyBlocked||floorBlocked){
   if(needsTangent)lock.side=-(lock.side||1);
   ud.rakeNavigationMode=needsTangent?'raycast-tangent-blocked-switch-next-pass':'raycast-direct-blocked';
   return false;
