@@ -179,6 +179,11 @@ function rakeRaycastTarget(actor,goal,radius){
  }
  return best;
 }
+function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6){
+ const p=actor.pos;let best=null,bestD=Infinity;
+ for(let i=0;i<36;i++){const a=i*Math.PI*2/36,dx=Math.sin(a),dz=Math.cos(a);for(let d=.12;d<=maxDistance;d+=.12){if(rakeFloorMaskProbe(actor,dx*d,dz*d)){if(d<bestD){bestD=d;best={x:p.x+dx*d,z:p.z+dz*d,distance:d}}break}}}
+ return best;
+}
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -188,6 +193,21 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
  const lock=ud.rakeFloorRayLock||(ud.rakeFloorRayLock={heading:null,offMask:false,side:1});
  const underfoot=!!rakeFloorMaskProbe(actor,0,0);
+ // If already off the mask, recover toward the nearest surviving walkable patch.
+ // Keep one recovery heading until the floor ray confirms the mask has been regained.
+ if(!underfoot){
+  if(lock.recoveryHeading===undefined)lock.recoveryHeading=null;
+  if(lock.recoveryHeading===null){const nearest=rakeFindNearestRemainingMaskPoint(actor,6);if(!nearest){ud.rakeNavigationMode='off-mask-no-remaining-floor';return false}lock.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
+  const recoveryYaw=lock.recoveryHeading,nx=p.x+Math.sin(recoveryYaw)*step,nz=p.z+Math.cos(recoveryYaw)*step;
+  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
+   lock.recoveryHeading=null;ud.rakeNavigationMode='off-mask-recovery-blocked';return false;
+  }
+  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=recoveryYaw;group.rotation.y=recoveryYaw;actor.steerX=Math.sin(recoveryYaw);actor.steerZ=Math.cos(recoveryYaw);
+  ud.rakeNavigationMode='off-mask-return-to-remaining-mask';
+  if(rakeFloorMaskProbe(actor,0,0)){lock.recoveryHeading=null;lock.heading=null;lock.offMask=false;lock.side=1}
+  return true;
+ }
+ lock.recoveryHeading=null;
  if(lock.offMask&&lock.heading!==null){
   if(!underfoot){
    const yaw=lock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
