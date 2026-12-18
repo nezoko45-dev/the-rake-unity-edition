@@ -187,7 +187,19 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   if(!underfoot){
    const yaw=lock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
    if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
-    lock.side=-(lock.side||1);ud.rakeNavigationMode='raycast-tangent-blocked-switch-next-pass';return false;
+    // A locked off-mask heading must not freeze forever against a blocker.
+    // Back up a short distance if clear, retain the original heading lock,
+    // then retry forward on the next update.
+    const back= Math.max(.12,Math.min(.28,step));
+    const bx=p.x-Math.sin(yaw)*back,bz=p.z-Math.cos(yaw)*back;
+    if(rakeCandidateSegmentClear(p.x,p.z,bx,bz,agentRadius,group.position.y||0)&&groundPointWalkable(bx,bz)&&!firetowerBeamBlocks(bx,bz,firetowerGroundHeight(bx,bz),agentRadius,1.9)){
+     p.x=bx;p.z=bz;group.position.x=bx;group.position.z=bz;
+     actor.heading=yaw;group.rotation.y=yaw;ud.rakeNavigationMode='raycast-off-mask-recovery-backstep';return true;
+    }
+    // If backing up is also blocked, release the stale off-mask lock and
+    // defer choosing the opposite tangent side until the next frame.
+    lock.heading=null;lock.offMask=false;lock.side=-(lock.side||1);
+    ud.rakeNavigationMode='raycast-tangent-blocked-switch-next-pass';return false;
    }
    p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;
    ud.rakeNavigationMode='raycast-off-mask-heading-locked';return true;
