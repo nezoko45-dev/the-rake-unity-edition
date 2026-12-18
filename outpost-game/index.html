@@ -185,7 +185,29 @@ function rakeTargetBlocker(actor,goal,radius){
  }
  return best;
 }
-function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6){
+function rakeCameraMaskPoints(actor,goal){
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),now=performance.now(),cache=ud.cameraMaskCache;
+ if(cache&&now-cache.at<180&&Math.hypot(cache.goal.x-goal.x,cache.goal.z-goal.z)<1.2)return cache.points;
+ const cam=ud.maskPerspectiveCamera||(ud.maskPerspectiveCamera=new THREE.PerspectiveCamera(100,1.35,.08,62));
+ cam.position.set(p.x,p.y+1.55,p.z);cam.lookAt(goal.x,firetowerGroundHeight(goal.x,goal.z)+.08,goal.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return [];
+ mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,ix=g.index,points=[],pa=new THREE.Vector3(),pb=new THREE.Vector3(),pc=new THREE.Vector3(),step=.05;
+ for(let i=0;i+2<(ix?ix.count:a.count);i+=3){
+  pa.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);pb.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);pc.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);
+  const A=pa.clone().project(cam),B=pb.clone().project(cam),C=pc.clone().project(cam),area=(B.y-C.y)*(A.x-C.x)+(C.x-B.x)*(A.y-C.y);if(Math.abs(area)<1e-8)continue;
+  if(A.z>1&&B.z>1&&C.z>1||A.z< -1&&B.z< -1&&C.z< -1)continue;
+  const x0=Math.max(-1,Math.min(A.x,B.x,C.x)),x1=Math.min(1,Math.max(A.x,B.x,C.x)),y0=Math.max(-1,Math.min(A.y,B.y,C.y)),y1=Math.min(1,Math.max(A.y,B.y,C.y));
+  for(let sy=Math.ceil(y0/step)*step;sy<=y1;sy+=step)for(let sx=Math.ceil(x0/step)*step;sx<=x1;sx+=step){
+   const u=((B.y-C.y)*(sx-C.x)+(C.x-B.x)*(sy-C.y))/area,v=((C.y-A.y)*(sx-C.x)+(A.x-C.x)*(sy-C.y))/area,w=1-u-v;if(u<-.002||v<-.002||w<-.002)continue;
+   const q=pa.clone().multiplyScalar(u).addScaledVector(pb,v).addScaledVector(pc,w);if(q.clone().project(cam).z< -1||q.clone().project(cam).z>1)continue;points.push({x:q.x,y:q.y,z:q.z});
+  }
+ }
+ ud.cameraMaskCache={at:now,goal:{x:goal.x,z:goal.z},points};return points;
+}
+function rakeNearestCameraMaskPoint(actor,goal,maxDistance=6){
+ const p=actor.pos;let best=null,bestD=Infinity;for(const q of rakeCameraMaskPoints(actor,goal)){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
+}
+function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6,goal=null){
  const p=actor.pos;let best=null,bestD=Infinity;
  for(let i=0;i<36;i++){const a=i*Math.PI*2/36,dx=Math.sin(a),dz=Math.cos(a);for(let d=.12;d<=maxDistance;d+=.12){if(rakeFloorMaskProbe(actor,dx*d,dz*d)){if(d<bestD){bestD=d;best={x:p.x+dx*d,z:p.z+dz*d,distance:d}}break}}}
  return best;
@@ -198,19 +220,19 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
  const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
  const lock=ud.rakeFloorGeometryLock||(ud.rakeFloorGeometryLock={heading:null,offMask:false,side:1});
- const underfoot=!!rakeFloorMaskProbe(actor,0,0);
+ const cameraMaskPoint=rakeNearestCameraMaskPoint(actor,goal,6),underfoot=!!cameraMaskPoint&&cameraMaskPoint.distance<.58;
  // If already off the mask, recover toward the nearest surviving walkable patch.
  // Keep one recovery heading until geometric mask membership is restored.
  if(!underfoot){
   if(lock.recoveryHeading===undefined)lock.recoveryHeading=null;
-  if(lock.recoveryHeading===null){const nearest=rakeFindNearestRemainingMaskPoint(actor,6);if(!nearest){ud.rakeNavigationMode='off-mask-no-remaining-floor';return false}lock.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
+  if(lock.recoveryHeading===null){const nearest=rakeFindNearestRemainingMaskPoint(actor,6,goal);if(!nearest){ud.rakeNavigationMode='off-mask-no-remaining-floor';return false}lock.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
   const recoveryYaw=lock.recoveryHeading,nx=p.x+Math.sin(recoveryYaw)*step,nz=p.z+Math.cos(recoveryYaw)*step;
   if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
    lock.recoveryHeading=null;ud.rakeNavigationMode='off-mask-recovery-blocked';return false;
   }
   p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=recoveryYaw;group.rotation.y=recoveryYaw;actor.steerX=Math.sin(recoveryYaw);actor.steerZ=Math.cos(recoveryYaw);
   ud.rakeNavigationMode='off-mask-return-to-remaining-mask';
-  if(rakeFloorMaskProbe(actor,0,0)){lock.recoveryHeading=null;lock.heading=null;lock.offMask=false;lock.side=1}
+  if((rakeNearestCameraMaskPoint(actor,goal,.58)?.distance??Infinity)<.58){lock.recoveryHeading=null;lock.heading=null;lock.offMask=false;lock.side=1}
   return true;
  }
  lock.recoveryHeading=null;
