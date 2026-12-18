@@ -396,6 +396,34 @@ function damage(victim,amount){
  }
 }
 let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
+const rakeTargetMotion=new Map();
+let rakeTargetMotionOrder=0;
+function updateRakeTargetSelection(living){
+ let movingTarget=null,movingOrder=-1;
+ for(const candidate of living){
+  const x=candidate.pos.x,z=candidate.pos.z;
+  let state=rakeTargetMotion.get(candidate);
+  if(!state){state={x,z,until:0,order:0};rakeTargetMotion.set(candidate,state)}
+  else{
+   if(Math.hypot(x-state.x,z-state.z)>.012){state.until=elapsed+11;state.order=++rakeTargetMotionOrder}
+   state.x=x;state.z=z;
+  }
+  if(state.until>elapsed&&state.order>movingOrder){movingTarget=candidate;movingOrder=state.order}
+ }
+ for(const candidate of [...rakeTargetMotion.keys()])if(!living.includes(candidate))rakeTargetMotion.delete(candidate);
+ if(target&&living.includes(target)){
+  const state=rakeTargetMotion.get(target);
+  if(state&&state.until>elapsed)return target;
+ }
+ if(movingTarget)return movingTarget;
+ let nearestSurvivor=null,nearestDistance=Infinity;
+ for(const survivor of allies){
+  if(!survivor.alive)continue;
+  const range=dist(rake.position,survivor.pos);
+  if(range<nearestDistance){nearestDistance=range;nearestSurvivor=survivor}
+ }
+ return nearestSurvivor||(player.alive?player:null);
+}
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
 function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  const desired=Math.atan2(dx,dz);
@@ -423,13 +451,10 @@ function updateRake(dt){
  }
  // Re-select from living actors every frame. Never retain a dead target or
  // wait for a target-switch timer after a kill.
+ // Detect movement at any distance. Hold the most recently moving target
+ // for 11 seconds after its latest movement; otherwise choose nearest survivor.
  const living=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive&&a.pos)];
- target=null;
- let nearest=Infinity;
- for(const candidate of living){
-  const range=dist(rake.position,candidate.pos);
-  if(range<nearest){nearest=range;target=candidate}
- }
+ target=updateRakeTargetSelection(living);
  if(!target){
   setHuntMusic(false);rake.userData.rakeNavigationMode='simple-idle';
   playRake('idle');
