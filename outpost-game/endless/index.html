@@ -260,26 +260,30 @@ function rakeMaskGuideDirection(actor,goal,maxDistance,agentRadius){
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,targetDistance=Math.hypot(dx,dz);
  if(targetDistance<.001)return null;
  const direct=Math.atan2(dx,dz),rayAngles=[0];
- // The blue mask probes outward from the Rake in a fan. A ray is usable only
- // while the mask exists beneath it and the full corridor is obstacle-clear.
+ // Probe the direct route and progressively wider left/right corridors.
  for(let a=15;a<=165;a+=15){rayAngles.push(a,-a)}
- let best=null;
+ let best=null,rayIndex=0;
  for(const offset of rayAngles){
   const heading=direct+offset*Math.PI/180,sx=Math.sin(heading),sz=Math.cos(heading);
-  let clear=0;
+  let clear=0,endY=actor.group.position.y+.12,blocked=false;
   for(let d=.45;d<=maxDistance+.001;d+=.45){
    const x=p.x+sx*d,z=p.z+sz*d;
    const floorHit=rakeMaskFloorHit(x,z);
-   if(!floorHit||!obstacleClear(x,z,agentRadius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),agentRadius,1.9))break;
-   clear=d;
+   if(!floorHit||!obstacleClear(x,z,agentRadius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),agentRadius,1.9)){
+    blocked=true;break;
+   }
+   clear=d;endY=floorHit.point.y+.08;
   }
-  if(clear<.45)continue;
   const endX=p.x+sx*clear,endZ=p.z+sz*clear;
+  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,endX,endZ,endY,!blocked);
+  rayIndex++;
+  if(clear<.45)continue;
   if(!rakeMaskSegmentClear(p.x,p.z,endX,endZ)||!rakeCandidateSegmentClear(p.x,p.z,endX,endZ,agentRadius,actor.group.position.y||0))continue;
   const progress=(endX-p.x)*dx/targetDistance+(endZ-p.z)*dz/targetDistance;
   const score=progress-clear*.035;
   if(!best||score>best.score)best={heading,clear,score,offset};
  }
+ if(rakeRayGizmosVisible)hideUnusedRakeRayGizmos(rayIndex);
  return best;
 }
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
@@ -328,6 +332,24 @@ function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
  return true;
 }
 const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});let rakeSampleGizmosVisible=false;
+let rakeRayGizmosVisible=false;
+const rakeRayGizmoLines=[];
+function updateRakeRayGizmo(index,actor,endX,endZ,endY,clear){
+ let line=rakeRayGizmoLines[index];
+ if(!line){
+  const geometry=new THREE.BufferGeometry();
+  const material=new THREE.LineBasicMaterial({color:clear?0x35ff8a:0xff4055,depthTest:false,transparent:true,opacity:.95});
+  line=new THREE.Line(geometry,material);line.frustumCulled=false;line.renderOrder=999;
+  rakeRayGizmoLines[index]=line;scene.add(line);
+ }
+ line.material.color.setHex(clear?0x35ff8a:0xff4055);
+ line.visible=rakeRayGizmosVisible;
+ const originY=actor.group.position.y+.12;
+ line.geometry.setFromPoints([new THREE.Vector3(actor.pos.x,originY,actor.pos.z),new THREE.Vector3(endX,Math.max(endY,originY-.05),endZ)]);
+}
+function hideUnusedRakeRayGizmos(count){
+ for(let i=count;i<rakeRayGizmoLines.length;i++)rakeRayGizmoLines[i].visible=false;
+}
 function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  const state=ud.agentMouseLook||(ud.agentMouseLook={yaw:Number.isFinite(cam.rotation.y)?cam.rotation.y:initialYaw,pitch:Number.isFinite(cam.rotation.x)?cam.rotation.x:-.08});
  const dx=point.x-cam.position.x,dz=point.z-cam.position.z,dy=point.y-cam.position.y,targetYaw=Math.atan2(dx,dz)+Math.PI,targetPitch=Math.atan2(dy,Math.max(.001,Math.hypot(dx,dz))),blend=1-Math.exp(-Math.max(0,dt)*6.5);
@@ -508,7 +530,7 @@ const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3'
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosVisible=!rakeSampleGizmosVisible;for(const a of allies)for(const s of a.group.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;if(rake)for(const s of rake.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;notice('SAMPLE GIZMOS '+(rakeSampleGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeRayGizmosVisible=!rakeRayGizmosVisible;for(const line of rakeRayGizmoLines)line.visible=rakeRayGizmosVisible;notice('RAKE RAY GIZMOS '+(rakeRayGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
