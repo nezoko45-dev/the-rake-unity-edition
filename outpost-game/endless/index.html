@@ -4,7 +4,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · DIRECT CHASE · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: direct chase + obstacle steering<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · DIRECT CHASE · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: midpoint steering<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: ENDLESS FOREST</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER ENDLESS FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -123,31 +123,35 @@ function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  const yawDelta=Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw));state.yaw+=yawDelta*blend;state.pitch+=(THREE.MathUtils.clamp(targetPitch,-.72,.52)-state.pitch)*blend;
  cam.rotation.order='YXZ';cam.rotation.set(state.pitch,state.yaw,0,'YXZ');return Math.abs(Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw)))<.075&&Math.abs(targetPitch-state.pitch)<.065;
 }
-function rakeTargetBlocker(actor,goal,radius){
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return null;
- const vx=dx/dist,vz=dz/dist,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,2);let best=null,bestT=dist;
- for(const o of near){const rr=rakeObstacleAvoidRadius(o,radius),ox=p.x-o.x,oz=p.z-o.z,b=2*(ox*vx+oz*vz),cc=ox*ox+oz*oz-rr*rr,disc=b*b-4*cc;if(disc<0)continue;const t=(-b-Math.sqrt(disc))*.5;if(t>=0&&t<bestT){bestT=t;const hx=p.x+vx*t-o.x,hz=p.z+vz*t-o.z,n=Math.hypot(hx,hz)||1;best={distance:t,normal:{x:hx/n,z:hz/n},obstacle:o}}}
- return best;
-}
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
- const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance),lock=ud.rakeGroundSteering||(ud.rakeGroundSteering={heading:null,side:1,failFrames:0});
- const targetHit=rakeTargetBlocker(actor,goal,agentRadius),directClear=!targetHit&&rakeCandidateSegmentClear(p.x,p.z,goal.x,goal.z,agentRadius,group.position.y||0);
- if(lock.heading!==null){
-  const hx=p.x+Math.sin(lock.heading)*step,hz=p.z+Math.cos(lock.heading)*step;
-  if(rakeCandidateSegmentClear(p.x,p.z,hx,hz,agentRadius,group.position.y||0)){
-   const yaw=lock.heading;p.x=hx;p.z=hz;group.position.x=hx;group.position.z=hz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
-   if(directClear){lock.clearFrames=(lock.clearFrames||0)+1;if(lock.clearFrames>=3){lock.heading=null;lock.clearFrames=0}}else lock.clearFrames=0;
-   ud.rakeNavigationMode='obstacle-tangent-locked';return true;
-  }
-  lock.failFrames++;if(lock.failFrames>=3){lock.heading=null;lock.side=-lock.side;lock.failFrames=0}else{ud.rakeNavigationMode='obstacle-tangent-held';return false}
+ if(distance<.12){ud.rakeNavigationMode='midpoint-arrived';return false}
+ const forwardX=dx/distance,forwardZ=dz/distance,leftX=-forwardZ,leftZ=forwardX;
+ const lookAhead=Math.min(7,Math.max(3,distance)),scanEnd=Math.min(distance,lookAhead+2),near=rakeNearbyObstacles(p.x,p.z,p.x+forwardX*scanEnd,p.z+forwardZ*scanEnd,7);
+ let left=null,right=null;
+ for(const o of near){
+  const ox=o.x-p.x,oz=o.z-p.z,along=ox*forwardX+oz*forwardZ,lateral=ox*leftX+oz*leftZ;
+  if(along<-.5||along>scanEnd+2)continue;
+  const clearance=rakeObstacleAvoidRadius(o,agentRadius);
+  if(Math.abs(lateral)>clearance+4.5)continue;
+  const candidate={along,lateral,clearance};
+  if(lateral>=0){if(!left||along<left.along)left=candidate}
+  else if(!right||along<right.along)right=candidate;
  }
- let yaw=targetYaw,mode='direct-chase';
- if(!directClear){yaw=targetYaw+lock.side*Math.PI*.5;lock.heading=yaw;lock.failFrames=0;mode='obstacle-tangent-locked'}
- const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='movement-blocked';return false}
+ let offset=0,mode='midpoint-direct';
+ if(left&&right){
+  const leftInner=left.lateral-left.clearance,rightInner=right.lateral+right.clearance;
+  offset=(leftInner+rightInner)*.5;mode='midpoint-between-obstacles';
+ }else if(left){
+  offset=Math.min(3.2,left.lateral-left.clearance-1.15);mode='midpoint-left-clearance';
+ }else if(right){
+  offset=Math.max(-3.2,right.lateral+right.clearance+1.15);mode='midpoint-right-clearance';
+ }
+ const waypointDistance=Math.min(lookAhead,distance),waypointX=p.x+forwardX*waypointDistance+leftX*offset,waypointZ=p.z+forwardZ*waypointDistance+leftZ*offset;
+ const steerX=waypointX-p.x,steerZ=waypointZ-p.z,steerLength=Math.hypot(steerX,steerZ)||1,yaw=Math.atan2(steerX/steerLength,steerZ/steerLength);
+ const step=Math.min(speed*frameDt,distance),nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='midpoint-step-blocked';return false}
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);ud.rakeNavigationMode=mode;return true;
 }
 // Firetower materials, walkable surfaces, and beam collision records.
@@ -400,6 +404,6 @@ function updatePlayer(dt){
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
 updateChunks();
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · DIRECT / TANGENT · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='direct-arrived'?'AT TARGET':'IDLE');}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · MIDPOINT STEERING · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='direct-arrived'?'AT TARGET':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
