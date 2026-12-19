@@ -128,40 +128,50 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='midpoint-arrived';return false}
  const forwardX=dx/distance,forwardZ=dz/distance,leftX=-forwardZ,leftZ=forwardX;
- const lookAhead=Math.min(7,Math.max(3,distance)),scanEnd=Math.min(distance,lookAhead+2);
- const near=rakeNearbyObstacles(p.x,p.z,p.x+forwardX*scanEnd,p.z+forwardZ*scanEnd,8);
+ const lookAhead=Math.min(8,Math.max(3,distance)),waypointDistance=Math.min(lookAhead,distance);
+ const endX=p.x+forwardX*waypointDistance,endZ=p.z+forwardZ*waypointDistance;
+ const near=rakeNearbyObstacles(p.x,p.z,endX,endZ,9);
  const relevant=[];
  for(const o of near){
   const ox=o.x-p.x,oz=o.z-p.z,along=ox*forwardX+oz*forwardZ,lateral=ox*leftX+oz*leftZ;
-  if(along<-.5||along>scanEnd+2)continue;
-  const clearance=rakeObstacleAvoidRadius(o,agentRadius)+.18;
-  if(Math.abs(lateral)>clearance+5)continue;
+  if(along<-.5||along>waypointDistance+2)continue;
+  const clearance=rakeObstacleAvoidRadius(o,agentRadius)+.3;
+  if(Math.abs(lateral)>clearance+2)continue;
   relevant.push({along,lateral,clearance});
  }
- // Build candidate lanes from the midpoint of each obstacle's safe boundary.
- // Test the complete short movement segment before committing to any lane.
+ // Candidate offsets are expressed at the look-ahead waypoint. Scale them
+ // by obstacle distance so the actor has already cleared the object when it
+ // reaches its longitudinal position, rather than turning too late.
  const offsets=[0];
  for(const o of relevant){
-  offsets.push(o.lateral-o.clearance-.35,o.lateral+o.clearance+.35);
+  const scale=waypointDistance/Math.max(.75,o.along);
+  const sideClearance=o.clearance+.35;
+  offsets.push((o.lateral-sideClearance)*scale,(o.lateral+sideClearance)*scale);
  }
- // When obstacles form a narrow corridor, include its center as a candidate.
+ // Also test the midpoint of the nearest left/right clearance boundaries.
  const left=relevant.filter(o=>o.lateral>=0).sort((a,b)=>a.along-b.along)[0];
  const right=relevant.filter(o=>o.lateral<0).sort((a,b)=>a.along-b.along)[0];
- if(left&&right)offsets.push(((left.lateral-left.clearance)+(right.lateral+right.clearance))*.5);
- const unique=[...new Set(offsets.map(v=>THREE.MathUtils.clamp(v,-5,5).toFixed(3)))].map(Number).sort((a,b)=>Math.abs(a)-Math.abs(b));
- const step=Math.min(speed*frameDt,distance),waypointDistance=Math.min(lookAhead,distance);
- let chosen=null,chosenMode='midpoint-step-blocked';
+ if(left&&right){
+  const center=((left.lateral-left.clearance)+(right.lateral+right.clearance))*.5;
+  const scale=waypointDistance/Math.max(.75,Math.min(left.along,right.along));
+  offsets.push(center*scale);
+ }
+ const unique=[...new Set(offsets.map(v=>THREE.MathUtils.clamp(v,-7,7).toFixed(3)))].map(Number).sort((a,b)=>Math.abs(a)-Math.abs(b));
+ let chosen=null;
  for(const offset of unique){
   const waypointX=p.x+forwardX*waypointDistance+leftX*offset;
   const waypointZ=p.z+forwardZ*waypointDistance+leftZ*offset;
+  // Crucial: validate the entire look-ahead route, not merely this frame's
+  // tiny step. This forces early steering while there is still room to turn.
+  if(!rakeCandidateSegmentClear(p.x,p.z,waypointX,waypointZ,agentRadius,group.position.y||0))continue;
   const sx=waypointX-p.x,sz=waypointZ-p.z,len=Math.hypot(sx,sz)||1;
-  const yaw=Math.atan2(sx/len,sz/len);
-  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
-  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0))continue;
-  chosen={nx,nz,yaw,offset};break;
+  chosen={yaw:Math.atan2(sx/len,sz/len),offset};
+  break;
  }
- if(!chosen){ud.rakeNavigationMode='midpoint-step-blocked';return false}
- p.x=chosen.nx;p.z=chosen.nz;group.position.x=chosen.nx;group.position.z=chosen.nz;
+ if(!chosen){ud.rakeNavigationMode='midpoint-route-blocked';return false}
+ const step=Math.min(speed*frameDt,distance),nx=p.x+Math.sin(chosen.yaw)*step,nz=p.z+Math.cos(chosen.yaw)*step;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='midpoint-step-blocked';return false}
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  actor.heading=chosen.yaw;group.rotation.y=chosen.yaw;
  actor.steerX=Math.sin(chosen.yaw);actor.steerZ=Math.cos(chosen.yaw);
  ud.rakeNavigationMode=Math.abs(chosen.offset)<.01?'midpoint-direct':(chosen.offset>0?'midpoint-left-clearance':'midpoint-right-clearance');
