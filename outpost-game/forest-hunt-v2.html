@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>THE RAKE — FOREST HUNT · BUILD 20261218-B</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
+<body data-build="20261218-B"><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ FOREST HUNT</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · FLOOR RAYCAST · IDLE</div><small>Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: floor-mask geometrying<br>Click to capture mouse · Freeplay forest</div><div id="cross"></div><div id="notice"></div>
+<div id="overlay"><div id="panel"><h1>THE RAKE: FOREST HUNT</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER THE FOREST</button></div></div>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
+ const dx=Math.sin(targetYaw),dz=Math.cos(targetYaw);let best=null,bestT=Infinity;
+ for(const b of boxes){if(!b||![b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite))continue;
+  const minX=b.minX-padding,maxX=b.maxX+padding,minZ=b.minZ-padding,maxZ=b.maxZ+padding;
+  let enter=0,leave=16,side=0,ok=true;
+  for(const [origin,dir,min,max,axis] of [[px,dx,minX,maxX,0],[pz,dz,minZ,maxZ,1]]){
+   if(Math.abs(dir)<1e-8){if(origin<min||origin>max){ok=false;break}continue}
+   let a=(min-origin)/dir,c=(max-origin)/dir,nearSide=dir>0?-1:1;
+   if(a>c){const t=a;a=c;c=t}
+   if(a>enter){enter=a;side=axis===0?{x:nearSide,z:0}:{x:0,z:nearSide}}
+   leave=Math.min(leave,c);if(leave<enter){ok=false;break}
+  }
+  if(ok&&enter>=0&&enter<bestT&&leave>=0){bestT=enter;best={normal:side}}
+ }
+ if(!best||bestT>12)return null;
+ const tx=-best.normal.z,tz=best.normal.x,forward=tx*dx+tz*dz,sign=forward>=0?1:-1;
+ return Math.atan2(tx*sign,tz*sign);
+}
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
+const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);camera.position.set(0,2,14);
+let rakeCameraFrustumsVisible=false;const rakeCamToggle=document.createElement('button');rakeCamToggle.id='cameraGizmoToggle';rakeCamToggle.textContent='CAMERA GIZMOS: OFF';rakeCamToggle.style.cssText='position:fixed;right:16px;top:16px;z-index:20;padding:10px 14px;background:#06202b;border:2px solid #00e5ff;color:#bff7ff;border-radius:7px;font:700 12px system-ui;letter-spacing:.06em;cursor:pointer';document.body.appendChild(rakeCamToggle);function setRakeCameraGizmos(v){rakeCameraFrustumsVisible=!!v;rakeCamToggle.textContent='CAMERA GIZMOS: '+(v?'ON':'OFF');for(const a of allies){if(a.group.userData.rakeFrustumHelper)a.group.userData.rakeFrustumHelper.visible=rakeCameraFrustumsVisible}if(rake?.userData?.rakeFrustumHelper)rake.userData.rakeFrustumHelper.visible=rakeCameraFrustumsVisible;}rakeCamToggle.addEventListener('click',()=>setRakeCameraGizmos(!rakeCameraFrustumsVisible));const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.0));renderer.setSize(innerWidth,innerHeight);renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
+const controls=new PointerLockControls(camera,renderer.domElement);scene.add(controls.getObject());controls.getObject().position.set(0,2,14);
+const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,2);sun.position.set(-20,35,12);scene.add(sun);
+const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
+const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
+const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,extraObstaclePadding:.35,bounds:null};const RAKE_ROUTE_CONFIG={};fetch('./rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map(),rakeFloorMaskMeshes=[];let rakeFloorMasksVisible=false;let rakeJoinedFloorMask=null;
+function rakeRebuildJoinedFloorMask(){
+ const sources=[...chunkMap.values()].map(q=>q.floorMask).filter(Boolean),positions=[],v=new THREE.Vector3();
+ for(const mesh of sources){mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,idx=g.index,count=idx?idx.count:a.count;for(let i=0;i+2<count;i+=3)for(let k=0;k<3;k++){const vi=idx?idx.getX(i+k):i+k;v.fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld);positions.push(v.x,v.y,v.z)}}
+ for(const source of sources){source.visible=false;source.userData.joinedIntoSingleMask=true}
+ if(!positions.length){if(rakeJoinedFloorMask){scene.remove(rakeJoinedFloorMask);rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask=null}rakeFloorMaskMeshes.length=0;return}
+ const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere();
+ if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:rakeFloorMasksVisible?.32:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_SingleContinuousGroundPlane_WithObjectCutouts';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,geometryOnly:true});rakeJoinedFloorMask.frustumCulled=false;scene.add(rakeJoinedFloorMask)}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
+ rakeJoinedFloorMask.updateMatrixWorld(true);rakeFloorMaskMeshes.length=0;rakeFloorMaskMeshes.push(rakeJoinedFloorMask);
+}
+let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.extraObstaclePadding+agentRadius}
+function rakeObstacleAvoidRadius(o,agentRadius=0){const padding=(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.extraObstaclePadding;const baseRadius=(o.shape==='circle'||o.type==='tree'||!Number.isFinite(o.halfX)||!Number.isFinite(o.halfZ))?(o.r||.7):Math.max(o.r||.7,Math.min(o.halfX,o.halfZ));return baseRadius+padding+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}const TREE_LEAF_COUNT=112;
+const treeBeamGeometry=new THREE.CylinderGeometry(.045,.105,1,5);
+const treeBeamMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.94});
+const treeTrunkGeometry=new THREE.CylinderGeometry(.28,.48,1,6);
+const treeDummy=new THREE.Object3D(),treeUp=new THREE.Vector3(0,1,0),treeDirection=new THREE.Vector3();
+const greenA=new THREE.Color(0x172d20),greenB=new THREE.Color(0x29452d),greenC=new THREE.Color(0x203923);
+function pine(x,z,h,obs,foliage,trunks){
+ const treeH=h*1.65,trunkH=treeH*.52;
+ const record={id:'tree:'+x.toFixed(2)+':'+z.toFixed(2),type:'tree',shape:'circle',x,z,r:.48,halfX:1.25,halfZ:1.25,height:treeH,clearance:0,meshes:[]};
+ treeDummy.position.set(x,trunkH/2,z);treeDummy.quaternion.identity();treeDummy.scale.set(1,trunkH,1);treeDummy.updateMatrix();
+ trunks.setMatrixAt(trunks.userData.instanceCount++,treeDummy.matrix);
+ let index=foliage.userData.instanceCount;
+ // Seven canopy tiers, sixteen tapered beam-leaves per tier.
+ for(let level=0;level<7;level++){
+  const t=level/6,y=trunkH+treeH*(.045+t*.48),radial=treeH*(.035+Math.sin(t*Math.PI)*.105);
+  for(let j=0;j<16;j++){
+   const angle=(j/16)*Math.PI*2+level*.235+(j%3)*.035;
+   const len=treeH*(.13+(j%5)*.018+(level%2)*.012),dx=Math.cos(angle),dz=Math.sin(angle);
+   treeDirection.set(dx*(.72+(j%3)*.09),-.42+(j%4)*.045,dz*(.72+(j%3)*.09)).normalize();
+   treeDummy.position.set(x+dx*radial,y+Math.sin(angle*2+level)*treeH*.018,z+dz*radial);
+   treeDummy.quaternion.setFromUnitVectors(treeUp,treeDirection);
+   treeDummy.scale.set(.82+(j%4)*.12,len,.82+(j%4)*.12);treeDummy.updateMatrix();
+   foliage.setMatrixAt(index,treeDummy.matrix);
+   foliage.setColorAt(index,(j+level)%5===0?greenB:((j+level)%7===0?greenC:greenA));
+   index++;
+  }
+ }
+ foliage.userData.instanceCount=index;
+ obs.push(record);
+}
+function makeChunk(cx,cz){
+ const key=cx+','+cz;if(chunkMap.has(key))return;
+ const items=[],obs=[];
+ let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;
+ function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
+ const tile=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),groundMat);
+ tile.rotation.x=-Math.PI/2;tile.position.set(cx*CHUNK,-.025,cz*CHUNK);scene.add(tile);items.push(tile);
+ const foliage=new THREE.InstancedMesh(treeBeamGeometry,treeBeamMaterial,24*TREE_LEAF_COUNT);
+ foliage.instanceMatrix.setUsage(THREE.StaticDrawUsage);foliage.userData.instanceCount=0;foliage.frustumCulled=false;
+ const trunks=new THREE.InstancedMesh(treeTrunkGeometry,bark,24);
+ trunks.instanceMatrix.setUsage(THREE.StaticDrawUsage);trunks.userData.instanceCount=0;trunks.frustumCulled=false;
+ for(let i=0;i<24;i++){
+  const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;
+  if(Math.abs(x)<9||Math.abs(z)<7)continue;
+  pine(x,z,6+cr()*9,obs,foliage,trunks);
+ }
+ foliage.count=foliage.userData.instanceCount;foliage.instanceMatrix.needsUpdate=true;
+ if(foliage.instanceColor)foliage.instanceColor.needsUpdate=true;
+ trunks.count=trunks.userData.instanceCount;trunks.instanceMatrix.needsUpdate=true;
+ if(foliage.count){scene.add(foliage);items.push(foliage)}
+ if(trunks.count){scene.add(trunks);items.push(trunks)}
+ for(let i=0;i<3;i++){
+  const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;
+  if(Math.abs(x)<10&&Math.abs(z)<10)continue;
+  const rr=.7+cr()*1.5,o=new THREE.Mesh(new THREE.DodecahedronGeometry(rr,0),rock);
+  const record={id:'rock:'+x.toFixed(2)+':'+z.toFixed(2),type:'rock',shape:'circle',x,z,r:rr,clearance:0,meshes:[o]};
+  o.position.set(x,rr*.55,z);o.userData.rakeObstacle=record;scene.add(o);items.push(o);obs.push(record);
+ }
+ const floorShape=new THREE.Shape();floorShape.moveTo(-CHUNK/2,CHUNK/2);floorShape.lineTo(CHUNK/2,CHUNK/2);floorShape.lineTo(CHUNK/2,-CHUNK/2);floorShape.lineTo(-CHUNK/2,-CHUNK/2);floorShape.closePath();
+ for(const o of obs){const radius=rakeObstacleAvoidRadius(o,.68),hole=new THREE.Path();hole.absarc(o.x-cx*CHUNK,-(o.z-cz*CHUNK),radius,0,Math.PI*2,true);floorShape.holes.push(hole)}
+ const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.set(cx*CHUNK,-.012,cz*CHUNK);floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.geometryOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);floorMask.visible=false;items.push(floorMask);
+ chunkMap.set(key,{items,obs,cx,cz,floorMask});obstacles.push(...obs);
+ for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
+}
+function updateChunks(){const beforeSize=chunkMap.size,p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);if(o.userData?.navigationFloorMask)o.geometry.dispose()}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}if(chunkMap.size!==beforeSize)rakeRebuildJoinedFloorMask()}
+
+/* Rake Forest Hunt navigation: floor-mask geometry checks + one-side tangent steering.
+   The target ray checks the chase corridor. A ring of vertical probes detects
+   floor-mask cutouts early. Once off-mask, hold one tangent heading until the
+   underfoot probe reacquires the mask; never test/blend both tangent sides. */
+function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
+ const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding;
+ const minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
+ const found=[],seen=new Set();
+ const minCX=Math.floor(minX/CHUNK),maxCX=Math.floor(maxX/CHUNK);
+ const minCZ=Math.floor(minZ/CHUNK),maxCZ=Math.floor(maxZ/CHUNK);
+ for(let cx=minCX;cx<=maxCX;cx++)for(let cz=minCZ;cz<=maxCZ;cz++){
+  const chunk=chunkMap.get(cx+','+cz);if(!chunk)continue;
+  for(const o of chunk.obs)if(!seen.has(o)){seen.add(o);found.push(o)}
+ }
+ for(const o of obstacles){
+  if(o.source!=='json'&&o.type!=='firetower-leg')continue;
+  if(o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ&&!seen.has(o)){seen.add(o);found.push(o)}
+ }
+ return found;
+}
+function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
+ const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(2,Math.ceil(distance/.3));
+ for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t,y=firetowerGroundHeight(x,z);if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,y,radius,1.9))return false}
+ return true;
+}
+function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
+ const state=ud.agentMouseLook||(ud.agentMouseLook={yaw:Number.isFinite(cam.rotation.y)?cam.rotation.y:initialYaw,pitch:Number.isFinite(cam.rotation.x)?cam.rotation.x:-.08});
+ const dx=point.x-cam.position.x,dz=point.z-cam.position.z,dy=point.y-cam.position.y;
+ const targetYaw=Math.atan2(dx,dz)+Math.PI,targetPitch=Math.atan2(dy,Math.max(.001,Math.hypot(dx,dz)));
+ const blend=1-Math.exp(-Math.max(0,dt)*6.5);
+ const yawDelta=Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw));
+ state.yaw+=yawDelta*blend;state.pitch+=(THREE.MathUtils.clamp(targetPitch,-.72,.52)-state.pitch)*blend;
+ cam.rotation.order='YXZ';cam.rotation.set(state.pitch,state.yaw,0,'YXZ');
+ const remainingYaw=Math.abs(Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw)));
+ return remainingYaw<.075&&Math.abs(targetPitch-state.pitch)<.065;
+}
+const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);
+const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});
+let rakeSampleGizmosVisible=false;
+function rakeMaskContainsPoint(x,z){
+ if(!rakeNavMesh.walkable||!groundPointWalkable(x,z))return false;
+ let insideLoadedChunk=false;
+ for(const chunk of chunkMap.values()){
+  const minX=chunk.cx*CHUNK-CHUNK/2,maxX=minX+CHUNK,minZ=chunk.cz*CHUNK-CHUNK/2,maxZ=minZ+CHUNK;
+  if(x>=minX-1e-4&&x<=maxX+1e-4&&z>=minZ-1e-4&&z<=maxZ+1e-4){insideLoadedChunk=true;break}
+ }
+ return insideLoadedChunk&&obstacleClear(x,z,rakeNavMesh.agentRadius);
+}
+
+let rakeGeneratedMaskIndex=null;
+function rakeBuildMaskIndex(){
+ const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;mesh.updateWorldMatrix(true,false);
+ const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
+ if(rakeGeneratedMaskIndex?.mesh===mesh&&rakeGeneratedMaskIndex.stamp===stamp)return rakeGeneratedMaskIndex;
+ const cell=.16,grid=new Map(),points=[],v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
+ const n=ix?ix.count:a.count;for(let i=0;i+2<n;i+=3){v0.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);v1.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);v2.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);const edge=Math.max(v0.distanceTo(v1),v1.distanceTo(v2),v2.distanceTo(v0)),steps=Math.max(1,Math.ceil(edge/cell));for(let u=0;u<=steps;u++)for(let v=0;v<=steps-u;v++){const b=u/steps,c=v/steps,d=1-b-c;add(v0.x*d+v1.x*b+v2.x*c,v0.y*d+v1.y*b+v2.y*c,v0.z*d+v1.z*c)}}
+ return rakeGeneratedMaskIndex={mesh,stamp,cell,grid,points};
+}
+function rakeMaskPointAt(x,z,level=0,maxDistance=.24){const idx=rakeBuildMaskIndex();if(!idx)return null;const cx=Math.floor(x/idx.cell),cz=Math.floor(z/idx.cell),r=Math.ceil(maxDistance/idx.cell)+1;let best=null,bd=Infinity;for(let ix=cx-r;ix<=cx+r;ix++)for(let iz=cz-r;iz<=cz+r;iz++){const b=idx.grid.get(ix+','+iz);if(!b)continue;for(const q of b){const d=Math.hypot(q.x-x,q.z-z);if(d<=maxDistance&&Math.abs(q.y-level)<3.5&&d<bd){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}}return best}
+function rakeMaskTargetRayClear(x1,z1,x2,z2,level=0){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.16));for(let i=1;i<=n;i++){const t=i/n;if(!rakeMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.23))return false}return true}
+function rakeAllMaskPositions(){return rakeBuildMaskIndex()?.points||[]}
+
+function rakeFloorMaskProbe(actor,dx=0,dz=0){const p=actor.pos,x=p.x+dx,z=p.z+dz;return rakeMaskPointAt(x,z,firetowerGroundHeight(x,z),.25);}
+function rakeFloorMaskSegmentClear(actor,yaw,distance,maxStride=.16){const p=actor.pos,dx=Math.sin(yaw),dz=Math.cos(yaw);return rakeMaskTargetRayClear(p.x,p.z,p.x+dx*distance,p.z+dz*distance,firetowerGroundHeight(p.x,p.z));}
+function rakeTargetBlocker(actor,goal,radius){
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return null;
+ const vx=dx/dist,vz=dz/dist,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,2);
+ let best=null,bestT=dist;
+ for(const o of near){
+  const rr=rakeObstacleAvoidRadius(o,radius),ox=p.x-o.x,oz=p.z-o.z;
+  const b=2*(ox*vx+oz*vz),cc=ox*ox+oz*oz-rr*rr,disc=b*b-4*cc;
+  if(disc<0)continue;
+  const t=(-b-Math.sqrt(disc))*.5;
+  if(t>=0&&t<bestT){bestT=t;const hx=p.x+vx*t-o.x,hz=p.z+vz*t-o.z,n=Math.hypot(hx,hz)||1;best={distance:t,normal:{x:hx/n,z:hz/n},obstacle:o}}
+ }
+ return best;
+}
+function rakeCameraMaskPoints(actor,goal){return rakeAllMaskPositions();}
+function rakeNearestCameraMaskPoint(actor,goal,maxDistance=6){
+ const p=actor.pos;let best=null,bestD=Infinity;for(const q of rakeCameraMaskPoints(actor,goal)){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
+}
+function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6,goal=null){const p=actor.pos;return rakeNearestCameraMaskPoint(actor,goal||{x:p.x+Math.sin(actor.heading||0)*12,z:p.z+Math.cos(actor.heading||0)*12},maxDistance)}
+function rakeNearestMaskPointTo(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of rakeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
+function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
+ const frameDt=Math.min(Math.max(dt,0),.05);
+ if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
+ const goalLevel=firetowerGroundHeight(goal.x,goal.z),goalOnMask=!!rakeMaskPointAt(goal.x,goal.z,goalLevel,.24),goalMaskPoint=goalOnMask?null:rakeNearestMaskPointTo(goal.x,goal.z,goalLevel,8),navGoal=goalOnMask?goal:(goalMaskPoint||goal);
+ const dx=navGoal.x-p.x,dz=navGoal.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
+ const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
+ const lock=ud.rakeFloorGeometryLock||(ud.rakeFloorGeometryLock={heading:null,offMask:false,side:1});
+ const cameraMaskPoint=rakeNearestCameraMaskPoint(actor,goal,1.5),rawOnMask=!!cameraMaskPoint&&cameraMaskPoint.distance<.58;
+ if(lock.maskOn===undefined)lock.maskOn=rawOnMask;
+ if(rawOnMask){lock.maskHitFrames=(lock.maskHitFrames||0)+1;lock.maskMissFrames=0;if(lock.maskHitFrames>=2)lock.maskOn=true}
+ else{lock.maskMissFrames=(lock.maskMissFrames||0)+1;lock.maskHitFrames=0;if(lock.maskMissFrames>=4)lock.maskOn=false}
+ const underfoot=lock.maskOn;
+ // If already off the mask, recover toward the nearest surviving walkable patch.
+ // Keep one recovery heading until geometric mask membership is restored.
+ if(!underfoot){
+  if(lock.recoveryHeading===undefined)lock.recoveryHeading=null;
+  if(lock.recoveryHeading===null){const nearest=rakeFindNearestRemainingMaskPoint(actor,6,goal);if(!nearest){ud.rakeNavigationMode='off-mask-no-remaining-floor';return false}lock.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
+  const recoveryYaw=lock.recoveryHeading,nx=p.x+Math.sin(recoveryYaw)*step,nz=p.z+Math.cos(recoveryYaw)*step;
+  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
+   lock.recoveryHeading=null;ud.rakeNavigationMode='off-mask-recovery-blocked';return false;
+  }
+  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=recoveryYaw;group.rotation.y=recoveryYaw;actor.steerX=Math.sin(recoveryYaw);actor.steerZ=Math.cos(recoveryYaw);
+  ud.rakeNavigationMode='off-mask-return-to-remaining-mask';
+  return true;
+ }
+ lock.recoveryHeading=null;
+ if(lock.heading!==null){
+  const clearToTarget=underfoot&&rakeFloorMaskSegmentClear(actor,targetYaw,step)&&!rakeTargetBlocker(actor,goal,agentRadius);
+  if(clearToTarget)lock.directClearFrames=(lock.directClearFrames||0)+1;else lock.directClearFrames=0;
+  if(lock.directClearFrames>=3){lock.heading=null;lock.offMask=false;lock.directClearFrames=0;lock.side=1}
+  else{
+   const yaw=lock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+   const maskClear=underfoot&&rakeFloorMaskSegmentClear(actor,yaw,step);
+   if(rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)&&maskClear&&!firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
+    p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
+    lock.sideFailFrames=0;ud.rakeNavigationMode='geometry-tangent-heading-locked';return true;
+   }
+   lock.sideFailFrames=(lock.sideFailFrames||0)+1;
+   if(lock.sideFailFrames>=4){lock.heading=null;lock.offMask=false;lock.side=-(lock.side||1);lock.sideFailFrames=0;ud.rakeNavigationMode='geometry-tangent-side-switch-after-failure'}
+   else ud.rakeNavigationMode='geometry-tangent-side-held-after-transient-block';
+   return false;
+  }
+ }
+ const targetHit=rakeTargetBlocker(actor,goal,agentRadius);
+ const directMaskPathClear=underfoot&&rakeMaskTargetRayClear(p.x,p.z,navGoal.x,navGoal.z,firetowerGroundHeight(p.x,p.z))&&rakeFloorMaskSegmentClear(actor,targetYaw,step);
+ const needsTangent=!!targetHit||!directMaskPathClear;
+ let yaw=targetYaw,mode='geometry-direct';
+ if(needsTangent){
+  const side=lock.side||1;
+  yaw=targetYaw+side*Math.PI*.5;
+  mode='geometry-tangent-heading-locked';
+  // Commit the selected side even while standing on valid floor; do not
+  // recompute left/right from a moving target every frame.
+  lock.heading=yaw;lock.offMask=false;lock.directClearFrames=0;
+ }
+ const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+ // Sweep the complete movement segment, not just its endpoint: a short
+ // step can otherwise land beyond a narrow cutout after crossing the hole.
+ const maskSegmentClear=underfoot?rakeFloorMaskSegmentClear(actor,yaw,step):false;
+ const nextMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(yaw)*step,Math.cos(yaw)*step);
+ const beamBlocked=firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9);
+ // The floor mask already contains the full obstacle cutouts and agent clearance.
+ // Do not reject a valid on-mask step a second time with the older, over-sized
+ // analytic obstacle corridor test; that duplicate test could veto every heading.
+ const legacyBlocked=!underfoot&&(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz));
+ const floorBlocked=underfoot?!maskSegmentClear:(!nextMaskHit&&!lock.offMask);
+ if(beamBlocked||legacyBlocked||floorBlocked){
+  if(needsTangent){lock.sideFailFrames=(lock.sideFailFrames||0)+1;if(lock.sideFailFrames>=4){lock.heading=null;lock.side=-(lock.side||1);lock.sideFailFrames=0}}
+  ud.rakeNavigationMode=needsTangent?'geometry-tangent-side-held-after-transient-block':'geometry-direct-blocked';
+  return false;
+ }
+ lock.sideFailFrames=0;
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
+ actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
+ ud.rakeNavigationMode=mode;return true;
+}
+// Firetower materials, walkable surfaces, and beam collision records.
+const firetowerMaterial=mat(0x514638),firetowerDark=mat(0x292722),firetowerDeck=mat(0x765d3e);
+const firetowerBeamColliders=[];
+const firetowerPlatform={xMin:-4.6,xMax:4.6,zMin:-45.325,zMax:-37.975,y:7};
+const firetowerBounds={xMin:-1.525,xMax:1.525,zTop:-39.05,zBottom:-27.15,yTop:7};
+function firetowerBeam(a,b,r=.12,material=firetowerMaterial,collide=true){
+ const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),delta=B.clone().sub(A),len=delta.length();
+ const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,7),material);
+ mesh.position.copy(A).add(B).multiplyScalar(.5);mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());
+ mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.firetower=true;scene.add(mesh);
+ if(collide)firetowerBeamColliders.push({a:A,b:B,r});
+ return mesh;
+}
+function firetowerBox(x,y,z,w,h,d,material=firetowerDeck){
+ const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.firetower=true;scene.add(mesh);return mesh;
+}
+function firetowerGroundHeight(x,z){
+ if(x>=firetowerPlatform.xMin&&x<=firetowerPlatform.xMax&&z>=firetowerPlatform.zMin&&z<=firetowerPlatform.zMax)return firetowerPlatform.y;
+ if(x>=firetowerBounds.xMin&&x<=firetowerBounds.xMax&&z>=firetowerBounds.zTop&&z<=firetowerBounds.zBottom){
+  const t=THREE.MathUtils.clamp((z-firetowerBounds.zTop)/(firetowerBounds.zBottom-firetowerBounds.zTop),0,1);
+  return firetowerBounds.yTop*(1-t);
+ }
+ return 0;
+}
+function firetowerBeamBlocks(x,z,baseY,radius,height){
+ if(x< -5.5||x>5.5||z< -46||z> -26)return false;
+ for(const c of firetowerBeamColliders){
+  const dx=c.b.x-c.a.x,dz=c.b.z-c.a.z,l=dx*dx+dz*dz;
+  const t=l>1e-8?THREE.MathUtils.clamp(((x-c.a.x)*dx+(z-c.a.z)*dz)/l,0,1):0;
+  const px=c.a.x+dx*t,pz=c.a.z+dz*t;
+  const y=c.a.y+(c.b.y-c.a.y)*t;
+  if(Math.hypot(x-px,z-pz)<radius+c.r && baseY+height>y-c.r && baseY<Math.max(c.a.y,c.b.y)+c.r)return true;
+ }
+ return false;
+}
+function applyFiretowerGravity(actor,dt){
+ const group=actor.group||actor;
+ const p=group.position;
+ const ud=group.userData||(group.userData={});
+ // The Rake GLB origin is above its feet because its imported mesh has a
+ // non-zero local bounding-box minimum. Preserve that offset on every floor.
+ const floorOffset=Number.isFinite(ud.firetowerGroundOffset)?ud.firetowerGroundOffset:0;
+ const ground=firetowerGroundHeight(p.x,p.z)+floorOffset;
+ let vy=Number.isFinite(ud.firetowerVerticalVelocity)?ud.firetowerVerticalVelocity:0;
+ const rise=ground-p.y;
+ // Follow walkable ramps upward, but let actors fall naturally when terrain drops away.
+ if(rise>=0&&rise<=Math.max(.42,dt*9)){p.y=ground;vy=0}
+ else{vy-=22*dt;p.y+=vy*dt;if(p.y<=ground){p.y=ground;vy=0}}
+ ud.firetowerVerticalVelocity=vy;
+}
+function createRakeFiretower(){
+ // Four tall legs and X-bracing keep the whole lookout visibly beam-built.
+ for(const x of [-4.25,4.25])for(const z of [-44.5,-38.8]){
+  firetowerBeam([x,.08,z],[x,7.05,z],.23,firetowerDark);
+  const post={id:'firetower-leg:'+x+':'+z,type:'firetower-leg',shape:'circle',x,z,r:.28,clearance:.2,meshes:[]};obstacles.push(post);
+ }
+ for(const z of [-44.5,-38.8])for(const y of [2.2,4.5,6.8])firetowerBeam([-4.25,y,z],[4.25,y,z],.12);
+ for(const x of [-4.25,4.25])for(const y of [2.2,4.5,6.8])firetowerBeam([x,y,-44.5],[x,y,-38.8],.12);
+ for(const x of [-4.25,4.25])for(const z of [-44.5,-38.8]){
+  firetowerBeam([x,.2,z],[x,4.5,z===-44.5?-38.8:-44.5],.105,firetowerDark);
+  firetowerBeam([x,4.5,z===-44.5?-38.8:-44.5],[x,7,z],.105,firetowerDark);
+ }
+ // Elevated platform and lookout floor.
+ firetowerBox(0,6.82,-41.65,9.2,.36,7.35,firetowerDeck);
+ // A small open lookout hut with an unmistakable doorway facing the stairs.
+ const hx=0,hz=-42.15,hw=3.2,hd=2.6,hy=8.35;
+ for(const x of [-hw/2,hw/2])for(const z of [hz-hd/2,hz+hd/2])firetowerBeam([hx+x,7.05,hz+z],[hx+x,hy+1.1,hz+z],.13,firetowerDark);
+ // Back and side wall frames; the front stays open around a 1.35 m doorway.
+ for(const x of [-1.6,1.6])firetowerBeam([x,7.05,hz-1.3],[x,9.45,hz-1.3],.14);
+ for(const z of [hz-1.3,hz+1.3])firetowerBeam([-1.6,9.45,z],[1.6,9.45,z],.14);
+ firetowerBeam([-1.6,7.05,hz+1.3],[1.6,7.05,hz+1.3],.12);
+ firetowerBeam([-1.6,7.05,hz+1.3],[-.72,9.2,hz+1.3],.12);
+ firetowerBeam([.72,9.2,hz+1.3],[1.6,7.05,hz+1.3],.12);
+ firetowerBeam([-1.6,9.2,hz+1.3],[1.6,9.2,hz+1.3],.13);
+ firetowerBox(0,9.55,hz,3.5,.18,2.9,firetowerDark);
+ // Stairs: individual collidable-looking treads sit on a continuous ramp collider.
+ const steps=18,z0=-39.05,z1=-27.15;
+ for(let i=0;i<steps;i++){
+  const t=(i+.5)/steps,z=z0+(z1-z0)*t,y=7*(1-t);
+  firetowerBox(0,y-.035,z,3.05,.16,.58,firetowerDeck);
+ }
+ // Sloped stringers and handrails run the full staircase.
+ for(const x of [-1.62,1.62]){
+  firetowerBeam([x,.12,z1],[x,7.08,z0],.17,firetowerDark);
+  firetowerBeam([x,1.05,z1],[x,7.95,z0],.105);
+  for(let i=0;i<=steps;i++){
+   const t=i/steps,z=z1+(z0-z1)*t,y=7*t;
+   firetowerBeam([x,y+.08,z],[x,y+.98,z],.075,firetowerDark);
+  }
+ }
+ // Landing rails and a framed doorway opening at the top of the stairs.
+ for(const x of [-4.25,4.25])firetowerBeam([x,7.1,-38.7],[x,8.25,-38.7],.12);
+ firetowerBeam([-4.25,8.25,-38.7],[-1.75,8.25,-38.7],.1);
+ firetowerBeam([1.75,8.25,-38.7],[4.25,8.25,-38.7],.1);
+ // Guardrails along the platform perimeter leave the stair landing and doorway clear.
+ for(const z of [-44.5,-38.7])for(const x of [-3.5,-2.5,2.5,3.5]){
+  firetowerBeam([x,7.05,z],[x,8.15,z],.07);
+ }
+ firetowerBeam([-4.25,8.15,-44.5],[4.25,8.15,-44.5],.09);
+ firetowerBeam([-4.25,8.15,-44.5],[-4.25,8.15,-38.7],.09);
+ firetowerBeam([4.25,8.15,-44.5],[4.25,8.15,-38.7],.09);
+}
+createRakeFiretower();
+
+const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;let lightOn=false;
+const player={pos:controls.getObject().position,hp:100,alive:true};
+let playerVerticalVelocity=0;const PLAYER_EYE_HEIGHT=2;
+function makeSurvivor(x,z,i){const root=new THREE.Group();const torso=new THREE.Mesh(new THREE.BoxGeometry(.52,.72,.28),survivorMat);torso.position.y=1.25;root.add(torso);const chest=new THREE.Mesh(new THREE.BoxGeometry(.58,.24,.31),gearMat);chest.position.y=1.48;root.add(chest);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),skinMat);head.position.y=1.82;root.add(head);const arms=[],legs=[];function limb(len,r,m){const p=new THREE.Group(),mesh=new THREE.Mesh(new THREE.CylinderGeometry(r*.72,r,len,8),m);mesh.position.y=-len/2;p.add(mesh);root.add(p);return p}arms.push(limb(.48,.105,survivorMat),limb(.48,.105,survivorMat));legs.push(limb(.58,.13,gearMat),limb(.58,.13,gearMat));arms[0].position.set(-.36,1.48,0);arms[1].position.set(.36,1.48,0);legs[0].position.set(-.16,.9,0);legs[1].position.set(.16,.9,0);root.position.set(x,firetowerGroundHeight(x,z),z);scene.add(root);return {group:root,pos:root.position,spawnX:x,spawnZ:z,alive:true,hp:65,respawnAt:0,phase:rand()*6.28,arms,legs,id:i,think:rand()*3}}
+const allies=[];for(let i=0;i<6;i++){const a=rand()*Math.PI*2,r=24+rand()*35;allies.push(makeSurvivor(Math.cos(a)*r,Math.sin(a)*r,i))}
+const loader=new GLTFLoader();let rake=null,rakeMixer=null,rakeActions={},rakeCurrent=null;const RAKE_SPAWN=new THREE.Vector3(0,0,-6);
+function chooseClip(names,patterns){return names.find(n=>patterns.some(p=>p.test(n)))}
+loader.load('../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.setScalar(.85);model.position.copy(RAKE_SPAWN);model.updateMatrixWorld(true);const rakeBounds=new THREE.Box3().setFromObject(model);model.position.y+=Math.max(.08,-rakeBounds.min.y+.08);model.updateMatrixWorld(true);scene.add(model);rake=model;rake.userData.firetowerGroundOffset=model.position.y;rake.userData.firetowerVerticalVelocity=0;rakeMixer=new THREE.AnimationMixer(model);const clips=g.animations||[];console.info('Rake animation clips:',clips.map(c=>c.name));const findClip=patterns=>clips.find(c=>patterns.some(p=>p.test(c.name)));const idle=findClip([/idle/i,/stand/i,/breath/i]);const walk=findClip([/walk/i,/walking/i,/locomotion/i,/move/i]);const run=findClip([/run/i,/running/i,/sprint/i,/jog/i]);const fallback=clips.find(c=>!/attack|bite|hit|death|die|scream|retreat/i.test(c.name))||clips[0];const selected={idle:idle||walk||fallback,walk:walk||fallback,run:run||walk||fallback,attack:findClip([/attack|hit|bite|strike|swipe|kill/i]),retreat:findClip([/retreat|scream/i])};if(!walk)console.warn('Rake GLB has no separately named walk clip; available clips:',clips.map(c=>c.name));for(const [key,clip] of Object.entries(selected)){if(!clip)continue;const action=rakeMixer.clipAction(clip);action.enabled=true;action.setEffectiveWeight(1);action.setLoop(key==='attack'||key==='retreat'?THREE.LoopOnce:THREE.LoopRepeat);if(key==='attack'||key==='retreat')action.clampWhenFinished=true;rakeActions[key]=action}if(!rakeActions.walk)console.warn('Rake GLB contains no usable animation clips');playRake('idle');},undefined,e=>{console.error(e);notice('Rake model failed to load. Check Assets/the raker.glb')});
+function playRake(name,restart=false){const next=rakeActions[name]||(name==='run'?rakeActions.walk:null)||(name==='walk'?rakeActions.run:null)||rakeActions.idle;if(!next)return;if(rakeCurrent===next&&!restart&&next.isRunning())return;if(rakeCurrent&&rakeCurrent!==next)rakeCurrent.fadeOut(.14);rakeCurrent=next;rakeCurrent.enabled=true;rakeCurrent.reset();rakeCurrent.setEffectiveWeight(1);rakeCurrent.setEffectiveTimeScale(1);rakeCurrent.fadeIn(.14).play()}
+const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url));const night=new Audio(new URL('../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url));const hunt=new Audio(new URL('../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));day.loop=night.loop=hunt.loop=true;day.volume=night.volume=.45;hunt.volume=.62;let nightPhase=true,huntActive=false;const DAY_LENGTH=150,NIGHT_LENGTH=450,PHASE_LENGTH=DAY_LENGTH+NIGHT_LENGTH;
+function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
+function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
+function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){rakeFloorMasksVisible=!rakeFloorMasksVisible;for(const mask of rakeFloorMaskMeshes){mask.visible=true;mask.material.visible=true;mask.material.transparent=true;mask.material.opacity=rakeFloorMasksVisible ? 0.32 : 0;mask.material.depthWrite=false;}notice('RAKE FLOOR MASKS '+(rakeFloorMasksVisible?'ON':'OFF'))}if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosVisible=!rakeSampleGizmosVisible;for(const a of allies)for(const s of a.group.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;if(rake)for(const s of rake.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;notice('SAMPLE GIZMOS '+(rakeSampleGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
+document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
+function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
+function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
+const SURVIVOR_MOVE_SPEED=4.1;
+function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
+ const moved=scoreRakeDirection(actor,goal,dt,speed,radius);
+ actor.group.userData.survivorBeamPositionY=actor.group.position.y;
+ return moved;
+}
+function damage(victim,amount){
+ if(!victim||!victim.alive)return;
+ victim.hp-=amount;
+ if(victim.hp<=0){
+  victim.hp=0;victim.alive=false;
+  if(victim.group)victim.group.visible=false;
+  // Invalidate the current target immediately; the next update picks another
+  // living player/survivor without waiting for a timer.
+  if(target===victim)target=null;
+  if(rake){rake.userData.targetSwitchTimer=0;rake.userData.patrolGoal=null}
+  rakeAttack=0;
+  if(victim===player){
+   notice('You were caught by the Rake.');player.hp=100;
+   setTimeout(()=>{controls.getObject().position.set(0,2,14);player.pos=controls.getObject().position;player.alive=true;},3000);
+  }else{
+   victim.respawnAt=elapsed+5;
+   notice('A survivor was caught. They will respawn in 5 seconds.');
+  }
+ }
+}
+let started=false,elapsed=DAY_LENGTH,previousNight=false,rakeAttack=0,thinkTimer=0,target=null;const clock=new THREE.Clock();
+const rakeTargetMotion=new Map();
+let rakeTargetMotionOrder=0;
+function updateRakeTargetSelection(living){
+ let movingTarget=null,movingOrder=-1;
+ for(const candidate of living){
+  const x=candidate.pos.x,z=candidate.pos.z;
+  let state=rakeTargetMotion.get(candidate);
+  if(!state){state={x,z,until:0,order:0};rakeTargetMotion.set(candidate,state)}
+  else{
+   if(Math.hypot(x-state.x,z-state.z)>.012){state.until=elapsed+11;state.order=++rakeTargetMotionOrder}
+   state.x=x;state.z=z;
+  }
+  if(state.until>elapsed&&state.order>movingOrder){movingTarget=candidate;movingOrder=state.order}
+ }
+ for(const candidate of [...rakeTargetMotion.keys()])if(!living.includes(candidate))rakeTargetMotion.delete(candidate);
+ if(target&&living.includes(target)){
+  const state=rakeTargetMotion.get(target);
+  if(state&&state.until>elapsed)return target;
+ }
+ if(movingTarget)return movingTarget;
+ let nearestSurvivor=null,nearestDistance=Infinity;
+ for(const survivor of allies){
+  if(!survivor.alive)continue;
+  const range=dist(rake.position,survivor.pos);
+  if(range<nearestDistance){nearestDistance=range;nearestSurvivor=survivor}
+ }
+ return nearestSurvivor||(player.alive?player:null);
+}
+function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
+function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
+ const desired=Math.atan2(dx,dz);
+ if(!Number.isFinite(actor.heading))actor.heading=actor.group.rotation.y;
+ const delta=Math.atan2(Math.sin(desired-actor.heading),Math.cos(desired-actor.heading));
+ actor.heading+=THREE.MathUtils.clamp(delta,-turnRate*dt,turnRate*dt);
+ actor.group.rotation.y=actor.heading;
+ return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
+}
+function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
+ return scoreRakeDirection(actor,goal,dt,speed,radius,false,targetRef||goal);
+}
+function updateRake(dt){
+ if(!rake)return;
+ rakeAttack=Math.max(0,rakeAttack-dt);
+ const aiLabel=document.getElementById('rakeAI');
+ const actor=rake.userData.motionActor||(rake.userData.motionActor={pos:rake.position,group:rake});
+ actor.pos=rake.position;actor.group=rake;
+ if(!nightPhase){
+  target=null;setHuntMusic(false);rake.userData.patrolGoal=null;
+  const moved=moveRakeSimple(actor,RAKE_SPAWN,dt,7,.55,RAKE_SPAWN);
+  playRake(moved?'walk':'idle');
+  if(aiLabel)aiLabel.textContent='RAKE AI · DAY RETREAT';
+  return;
+ }
+ // Re-select from living actors every frame. Never retain a dead target or
+ // wait for a target-switch timer after a kill.
+ // Detect movement at any distance. Hold the most recently moving target
+ // for 11 seconds after its latest movement; otherwise choose nearest survivor.
+ const living=[...(player.alive?[player]:[]),...allies.filter(a=>a.alive&&a.pos)];
+ target=updateRakeTargetSelection(living);
+ if(!target){
+  setHuntMusic(false);rake.userData.rakeNavigationMode='simple-idle';
+  playRake('idle');
+  if(aiLabel)aiLabel.textContent='RAKE AI · WAITING FOR TARGET';
+  return;
+ }
+ const d=dist(rake.position,target.pos);
+ if(d<=3.4){
+  rake.userData.rakeNavigationMode='simple-attacking';
+  const attackDx=target.pos.x-rake.position.x,attackDz=target.pos.z-rake.position.z;
+  const attackActor={group:rake,heading:Number.isFinite(actor.heading)?actor.heading:rake.rotation.y};
+  turnRakeToward(attackActor,attackDx,attackDz,dt,7);
+  actor.heading=attackActor.heading;
+  if(rakeAttack<=0){
+   playRake('attack',true);
+   damage(target,target===player?28:24);
+   rakeAttack=2.2;
+  }else if(!rakeActions.attack||!rakeActions.attack.isRunning())playRake('idle');
+  if(aiLabel)aiLabel.textContent='RAKE AI · ATTACKING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
+ }else{
+  const moved=moveRakeSimple(actor,target.pos,dt,7,.55,target);
+  playRake(moved?(d<45?'run':'walk'):'walk');
+  if(aiLabel)aiLabel.textContent='RAKE AI · CHASING '+(target===player?'PLAYER':'SURVIVOR '+(target.id+1));
+ }
+ const toTarget=new THREE.Vector3(target.pos.x-rake.position.x,0,target.pos.z-rake.position.z).normalize();
+ const forward=new THREE.Vector3(Math.sin(rake.rotation.y),0,Math.cos(rake.rotation.y));
+ setHuntMusic(d<60&&forward.dot(toTarget)>.35);
+}
+function updateSurvivors(dt){for(const a of allies){if(!a.alive){if(elapsed>=a.respawnAt){a.pos.set(a.spawnX,firetowerGroundHeight(a.spawnX,a.spawnZ),a.spawnZ);a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.phase=rand()*6.28;notice('Survivor '+(a.id+1)+' has respawned.')}continue}a.think-=dt;const d=rake?dist(a.pos,rake.position):999;if(nightPhase&&rake&&d<30){const away={x:a.pos.x+(a.pos.x-rake.position.x)/(d||1)*18,z:a.pos.z+(a.pos.z-rake.position.z)/(d||1)*18};moveSurvivorWithObstacleAvoidance(a,away,dt,SURVIVOR_MOVE_SPEED,.65,rake)}else if(a.think<=0||!a.goal||dist(a.pos,a.goal)<2){const angle=rand()*Math.PI*2,r=12+rand()*25;a.goal={x:a.pos.x+Math.cos(angle)*r,z:a.pos.z+Math.sin(angle)*r};a.think=3+rand()*4;moveSurvivorWithObstacleAvoidance(a,a.goal,dt,SURVIVOR_MOVE_SPEED,.65)}else moveSurvivorWithObstacleAvoidance(a,a.goal,dt,SURVIVOR_MOVE_SPEED,.65);const moving=1;a.phase+=dt*7;for(let i=0;i<2;i++){a.legs[i].rotation.x=Math.sin(a.phase+i*Math.PI)*.45*moving;a.arms[i].rotation.x=-Math.sin(a.phase+i*Math.PI)*.35*moving}}}
+function updatePlayer(dt){
+ if(!controls.isLocked)return;
+ const move=new THREE.Vector3((keys.KeyD?1:0)-(keys.KeyA?1:0),0,(keys.KeyS?1:0)-(keys.KeyW?1:0));
+ if(move.lengthSq()){move.normalize();const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x));const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;delta.multiplyScalar(speed*dt);const p=controls.getObject().position,nx=p.x+delta.x,nz=p.z+delta.z;
+  if(obstacleClear(nx,p.z,.45)&&!firetowerBeamBlocks(nx,p.z,p.y-PLAYER_EYE_HEIGHT,.45,1.8))p.x=nx;
+  if(obstacleClear(p.x,nz,.45)&&!firetowerBeamBlocks(p.x,nz,p.y-PLAYER_EYE_HEIGHT,.45,1.8))p.z=nz;
+ }
+ // Gravity keeps the camera grounded on the forest floor, stair ramp, and tower deck.
+ const p=controls.getObject().position,ground=firetowerGroundHeight(p.x,p.z)+PLAYER_EYE_HEIGHT;
+ playerVerticalVelocity-=22*dt;
+ p.y+=playerVerticalVelocity*dt;
+ if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
+}
+updateChunks();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · FLOOR RAYCAST · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='direct-arrived'?'AT TARGET':'IDLE');}renderer.render(scene,camera)}tick();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
