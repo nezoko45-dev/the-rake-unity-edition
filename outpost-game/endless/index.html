@@ -195,7 +195,7 @@ const rakeMaskSensorCache=new WeakMap();
 const rakeMaskAnchorCache=new Map();
 const rakeMaskAnchorGizmos=new Map();
 const RAKE_MASK_ANCHOR_SPACING=3.5;
-function updateRakeMaskAnchorGizmo(key,origin){
+function updateRakeMaskAnchorGizmo(key,origin,target){
  let line=rakeMaskAnchorGizmos.get(key);
  if(!line){
   const geometry=new THREE.BufferGeometry();
@@ -204,7 +204,8 @@ function updateRakeMaskAnchorGizmo(key,origin){
   rakeMaskAnchorGizmos.set(key,line);scene.add(line);
  }
  line.visible=rakeRayGizmosVisible;
- line.geometry.setFromPoints([origin,new THREE.Vector3(origin.x,origin.y+2.5,origin.z)]);
+ // Keep the origin fixed on the mask; only the endpoint tracks the Rake.
+ line.geometry.setFromPoints([origin,target]);
 }
 function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=null,targetRef=null){
  // Probe a fixed world-space grid. Each ray stays anchored to its original
@@ -224,7 +225,7 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=
   }
   if(anchor.missing)continue;
   points.push({x:anchor.x,z:anchor.z,distance:Math.hypot(dx,dz),angle:Math.atan2(dx,dz),anchorKey:key});
-  if(rakeRayGizmosVisible)updateRakeMaskAnchorGizmo(key,new THREE.Vector3(anchor.x,anchor.y,anchor.z));
+  if(rakeRayGizmosVisible)updateRakeMaskAnchorGizmo(key,new THREE.Vector3(anchor.x,anchor.y,anchor.z),new THREE.Vector3(actor.pos.x,actor.group.position.y+1,actor.pos.z));
   else {const line=rakeMaskAnchorGizmos.get(key);if(line)line.visible=false;}
  }
  const hit=points.length>0;
