@@ -177,8 +177,8 @@ const rakeMaskRaycaster=new THREE.Raycaster();
 const rakeMaskRayOrigin=new THREE.Vector3();
 const rakeMaskRayDirection=new THREE.Vector3();
 const rakeMaskRayTarget=new THREE.Vector3();
-const rakeMaskWorldBounds=new THREE.Box3();
 const rakeMaskRayDown=new THREE.Vector3(0,-1,0);
+const rakeMaskRayUp=new THREE.Vector3(0,1,0);
 const rakeMaskRayTargets=[];
 function rakeMaskFloorHit(x,z){
  // Only test the one streamed chunk directly beneath this sample.
@@ -193,37 +193,24 @@ function rakeMaskFloorHit(x,z){
 }
 const rakeMaskSensorCache=new WeakMap();
 function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=null,targetRef=null){
- // The blue mask emits rays from nearby floor points directly into the
- // visible Rake model. Aim at its world-space bounds center, not its root pivot.
+ // Vertical sensor rays rise from nearby points on the blue floor mask.
+ // The Rake follows the valid mask points; rays never aim at the Rake model.
  const cached=rakeMaskSensorCache.get(actor);
  if(cached&&elapsed<cached.nextAt&&Math.hypot(x-cached.x,z-cached.z)<.3)return cached.hit;
- actor.group.updateWorldMatrix(true,true);
- rakeMaskWorldBounds.setFromObject(actor.group);
- rakeMaskWorldBounds.getCenter(rakeMaskRayTarget);
- if(!Number.isFinite(rakeMaskRayTarget.x)||rakeMaskWorldBounds.isEmpty())rakeMaskRayTarget.set(actor.group.position.x,actor.group.position.y+1,actor.group.position.z);
- let hitCount=0,rayIndex=0;
+ let rayIndex=0;
  const ringRadius=3.5,probeCount=12,points=[];
  for(let i=0;i<probeCount;i++){
   const angle=i*Math.PI*2/probeCount,px=x+Math.sin(angle)*ringRadius,pz=z+Math.cos(angle)*ringRadius;
   const floorHit=rakeMaskFloorHit(px,pz);
   if(!floorHit){const stale=rakeRayGizmoLines[rayIndex];if(stale)stale.visible=false;rayIndex++;continue;}
-  rakeMaskRayOrigin.copy(floorHit.point);rakeMaskRayOrigin.y+=.035;
-  rakeMaskRayDirection.subVectors(rakeMaskRayTarget,rakeMaskRayOrigin);
-  const rayDistance=rakeMaskRayDirection.length();
-  if(rayDistance<.001){rayIndex++;continue;}
-  rakeMaskRayDirection.normalize();
-  rakeMaskRaycaster.set(rakeMaskRayOrigin,rakeMaskRayDirection);
-  rakeMaskRaycaster.near=0;
-  rakeMaskRaycaster.far=rayDistance+.08;
-  const intersections=rakeMaskRaycaster.intersectObject(actor.group,true);
-  const hit=intersections.length>0;
-  if(hit){hitCount++;points.push({x:floorHit.point.x,z:floorHit.point.z,distance:ringRadius,angle});}
-  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,rakeMaskRayTarget.x,rakeMaskRayTarget.y,rakeMaskRayTarget.z,hit,true,floorHit.point);
+  const origin=floorHit.point;
+  points.push({x:origin.x,z:origin.z,distance:ringRadius,angle});
+  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,origin.x,origin.y+2.5,origin.z,true,true,origin);
   rayIndex++;
  }
  if(rakeRayGizmosVisible)hideUnusedRakeRayGizmos(rayIndex);
- const hit=hitCount>0;
- rakeMaskSensorCache.set(actor,{x,z,hit,points,nextAt:elapsed+.18});
+ const hit=points.length>0;
+ rakeMaskSensorCache.set(actor,{x,z,hit,points,nextAt:elapsed+.12});
  return hit;
 }
 function rakeMaskGuideDirection(actor,goal,agentRadius){
