@@ -162,67 +162,61 @@ function rakeAStarTriangles(start,goal){
  }
  return null;
 }
-function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55){
- const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.14){ud.rakeNavigationMode='triangle-arrived';ud.rakeTriangleRoute=null;return false}
- const horizon=Math.min(22,distance),routeGoal={x:p.x+dx/distance*horizon,z:p.z+dz/distance*horizon};
- const cached=ud.rakeTriangleRoute,goalMoved=!ud.rakeTriangleGoal||Math.hypot(routeGoal.x-ud.rakeTriangleGoal.x,routeGoal.z-ud.rakeTriangleGoal.z)>2.5;
- if(!cached||goalMoved||!cached.slice(ud.rakeTriangleIndex||0).every(id=>rakeTriangleMap.has(id))||(elapsed>=(ud.rakeTriangleReplanAt||0))){
-  const startNode=rakeNearestTriangle(p.x,p.z),goalNode=rakeNearestTriangle(routeGoal.x,routeGoal.z);
-  const route=rakeAStarTriangles(startNode,goalNode);
-  ud.rakeTriangleRoute=route;ud.rakeTriangleIndex=0;ud.rakeTriangleGoal=routeGoal;ud.rakeTriangleReplanAt=elapsed+.65;
+const rakeTargetLastValidTriangle=new WeakMap();
+function rakeTriangleAt(x,z){
+ const s=RAKE_NAV_CELL,ix=Math.floor(x/s),iz=Math.floor(z/s),lx=(x-ix*s)/s,lz=(z-iz*s)/s;
+ const half=lz<=lx?0:1;
+ return rakeTriangleMap.get(rakeTriangleId(ix,iz,half))||null;
+}
+function rakeSegmentStaysOnMask(x1,z1,x2,z2){
+ const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(length/.22));
+ for(let i=1;i<=steps;i++){
+  const t=i/steps;
+  if(!rakeTriangleAt(x1+(x2-x1)*t,z1+(z2-z1)*t))return false;
  }
- const route=ud.rakeTriangleRoute;
- if(!route||!route.length){ud.rakeNavigationMode='triangle-no-route';return false}
- let index=Math.min(ud.rakeTriangleIndex||0,route.length-1),node=rakeTriangleMap.get(route[index]);
- while(index<route.length-1&&node&&Math.hypot(node.x-p.x,node.z-p.z)<.85){index++;node=rakeTriangleMap.get(route[index])}
- if(!node){ud.rakeNavigationMode='triangle-route-stale';return false}
- // Look ahead along the A* triangle corridor and aim for the furthest
- // waypoint with a clear, walkable straight segment. This skips the
- // tiny left/right centroid corrections that create visible zigzags.
- let lookIndex=index,lookNode=node;
- const lookLimit=Math.min(route.length-1,index+16),lookDistance=8;
- for(let k=index+1;k<=lookLimit;k++){
-  const candidate=rakeTriangleMap.get(route[k]);if(!candidate)break;
-  const d=Math.hypot(candidate.x-p.x,candidate.z-p.z);
-  if(d>lookDistance)break;
-  if(rakeCandidateSegmentClear(p.x,p.z,candidate.x,candidate.z,agentRadius,group.position.y||0)){
-   lookIndex=k;lookNode=candidate;
-  }
- }
- node=lookNode;
- if(lookIndex>index&&Math.hypot(node.x-p.x,node.z-p.z)<1.05)index=lookIndex;
- ud.rakeTriangleIndex=index;
- let tx=node.x-p.x,tz=node.z-p.z,waypointDistance=Math.hypot(tx,tz);
- if(waypointDistance<.16&&distance<1.2){ud.rakeNavigationMode='triangle-arrived';return false}
- if(waypointDistance<.16){ud.rakeTriangleIndex=Math.min(index+1,route.length-1);return false}
- const desiredHeading=Math.atan2(tx,tz);
+ return true;
+}
+function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
+ const frameDt=Math.min(Math.max(dt,0),.05);
+ if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
+ const targetKey=targetRef&&typeof targetRef==='object'?targetRef:goal;
+ let targetTriangle=rakeTriangleAt(goal.x,goal.z);
+ if(targetTriangle)rakeTargetLastValidTriangle.set(targetKey,targetTriangle);
+ else targetTriangle=rakeTargetLastValidTriangle.get(targetKey)||null;
+ if(!targetTriangle){ud.rakeNavigationMode='triangle-target-off-mask';return false}
+ // Aim at the target's live position while it remains on the mask. If it
+ // leaves the mask, hold the last triangle it occupied as the destination.
+ const targetOnMask=!!rakeTriangleAt(goal.x,goal.z);
+ const destination=targetOnMask?{x:goal.x,z:goal.z}:{x:targetTriangle.x,z:targetTriangle.z};
+ const dx=destination.x-p.x,dz=destination.z-p.z,distance=Math.hypot(dx,dz);
+ ud.rakeTargetTriangleId=targetTriangle.id;
+ ud.rakeTargetOnMask=targetOnMask;
+ if(distance<.18){ud.rakeNavigationMode=targetOnMask?'triangle-target-reached':'triangle-last-valid-target';return false}
+ const desiredHeading=Math.atan2(dx,dz);
  let heading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
- const step=Math.min(speed*frameDt,waypointDistance);
+ const step=Math.min(speed*frameDt,distance);
  let nx=p.x,nz=p.z,moved=false;
- // Turn toward the next triangle waypoint at a bounded angular speed.
- // If the smoothed arc would leave the walkable corridor, turn faster
- // toward the same waypoint and validate again rather than snapping.
+ // Direct pursuit: no A*, corridor waypoints, or triangle-by-triangle traversal.
+ // Smoothly turn toward the target triangle and keep every movement sample
+ // inside the connected blue mask while respecting physical colliders.
  for(const turnRate of [5.5,11]){
   const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
-  const maxTurn=turnRate*frameDt;
-  heading+=Math.max(-maxTurn,Math.min(maxTurn,delta));
-  const moveX=Math.sin(heading)*step,moveZ=Math.cos(heading)*step;
-  const candidateX=p.x+moveX,candidateZ=p.z+moveZ;
-  if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)){
+  heading+=Math.max(-turnRate*frameDt,Math.min(turnRate*frameDt,delta));
+  const candidateX=p.x+Math.sin(heading)*step,candidateZ=p.z+Math.cos(heading)*step;
+  if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&rakeSegmentStaysOnMask(p.x,p.z,candidateX,candidateZ)){
    nx=candidateX;nz=candidateZ;moved=true;break;
   }
  }
  actor.heading=heading;group.rotation.y=heading;
  actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
  if(!moved){
-  ud.rakeNavigationMode='triangle-turn-blocked';
-  ud.rakeTriangleReplanAt=Math.min(ud.rakeTriangleReplanAt||0,elapsed);
+  ud.rakeNavigationMode='triangle-direct-blocked';
   return false;
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- ud.rakeNavigationMode='triangle-pathfinding-smooth';return true;
+ ud.rakeNavigationMode=targetOnMask?'triangle-direct-target':'triangle-last-valid-target';
+ return true;
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding,minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
@@ -547,7 +541,7 @@ function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
  return true;
 }
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
- return scoreRakeTrianglePath(actor,goal,dt,speed,radius);
+ return scoreRakeTrianglePath(actor,goal,dt,speed,radius,targetRef);
 }
 function updateRake(dt){
  if(!rake)return;
@@ -611,6 +605,6 @@ function updatePlayer(dt){
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
 updateChunks();
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · BLUE-MASK TRIANGLES · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-pathfinding'?'FOLLOWING ROUTE':navMode==='triangle-no-route'?'NO ROUTE':navMode==='triangle-arrived'?'AT TARGET':'IDLE');}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · BLUE-MASK TRIANGLES · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-direct-target'?'DIRECT TO TARGET TRIANGLE':navMode==='triangle-last-valid-target'?'LAST VALID TARGET TRIANGLE':navMode==='triangle-direct-blocked'?'DIRECT PATH BLOCKED':navMode==='triangle-target-off-mask'?'TARGET OFF MASK':navMode==='triangle-target-reached'?'AT TARGET TRIANGLE':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
