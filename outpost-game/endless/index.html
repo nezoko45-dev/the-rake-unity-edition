@@ -390,9 +390,7 @@ function createRakeFiretower(){
  firetowerBeam([4.25,8.15,-44.5],[4.25,8.15,-38.7],.09);
 }
 createRakeFiretower();
-// Firetower ground supports are registered after the procedural chunk masks may
-// already exist. Rebuild loaded masks now so these supports are carved out too.
-rebuildRakeChunkMasks();
+// Firetower supports are included directly in obstacle collision checks.
 
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;let lightOn=false;
 const player={pos:controls.getObject().position,hp:100,alive:true};
