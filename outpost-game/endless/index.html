@@ -113,169 +113,57 @@ function makeChunk(cx,cz){
  chunkMap.set(key,{items,obs,cx,cz,floorMask});obstacles.push(...obs);
  for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
 }
-function updateChunks(){const beforeSize=chunkMap.size,p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);if(o.userData?.navigationFloorMask)o.geometry.dispose()}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}if(chunkMap.size!==beforeSize)rakeRebuildJoinedFloorMask()}
+function updateChunks(){const beforeSize=chunkMap.size,p=controls.getObject().position,centers=[{x:Math.floor(p.x/CHUNK),z:Math.floor(p.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);if(o.userData?.navigationFloorMask)o.geometry.dispose()}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
-/* Rake Forest Hunt navigation: floor-mask geometry checks + one-side tangent steering.
-   The target ray checks the chase corridor. A ring of vertical probes detects
-   floor-mask cutouts early. Once off-mask, hold one tangent heading until the
-   underfoot probe reacquires the mask; never test/blend both tangent sides. */
+/* Lightweight ground navigation: analytic walkability + obstacle checks.
+   No blue floor mesh, generated geometry, point cloud, or mesh sampling. */
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
- const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding;
- const minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
- const found=[],seen=new Set();
- const minCX=Math.floor(minX/CHUNK),maxCX=Math.floor(maxX/CHUNK);
- const minCZ=Math.floor(minZ/CHUNK),maxCZ=Math.floor(maxZ/CHUNK);
- for(let cx=minCX;cx<=maxCX;cx++)for(let cz=minCZ;cz<=maxCZ;cz++){
-  const chunk=chunkMap.get(cx+','+cz);if(!chunk)continue;
-  for(const o of chunk.obs)if(!seen.has(o)){seen.add(o);found.push(o)}
- }
- for(const o of obstacles){
-  if(o.source!=='json'&&o.type!=='firetower-leg')continue;
-  if(o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ&&!seen.has(o)){seen.add(o);found.push(o)}
- }
+ const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding,minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
+ const found=[],seen=new Set(),minCX=Math.floor(minX/CHUNK),maxCX=Math.floor(maxX/CHUNK),minCZ=Math.floor(minZ/CHUNK),maxCZ=Math.floor(maxZ/CHUNK);
+ for(let cx=minCX;cx<=maxCX;cx++)for(let cz=minCZ;cz<=maxCZ;cz++){const chunk=chunkMap.get(cx+','+cz);if(!chunk)continue;for(const o of chunk.obs)if(!seen.has(o)){seen.add(o);found.push(o)}}
+ for(const o of obstacles)if((o.source==='json'||o.type==='firetower-leg')&&o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ&&!seen.has(o)){seen.add(o);found.push(o)}
  return found;
 }
 function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
- const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(2,Math.ceil(distance/.3));
- for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t,y=firetowerGroundHeight(x,z);if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,y,radius,1.9))return false}
+ const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.35));
+ for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t;if(!groundPointWalkable(x,z)||!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),radius,1.9))return false}
  return true;
 }
 function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  const state=ud.agentMouseLook||(ud.agentMouseLook={yaw:Number.isFinite(cam.rotation.y)?cam.rotation.y:initialYaw,pitch:Number.isFinite(cam.rotation.x)?cam.rotation.x:-.08});
- const dx=point.x-cam.position.x,dz=point.z-cam.position.z,dy=point.y-cam.position.y;
- const targetYaw=Math.atan2(dx,dz)+Math.PI,targetPitch=Math.atan2(dy,Math.max(.001,Math.hypot(dx,dz)));
- const blend=1-Math.exp(-Math.max(0,dt)*6.5);
- const yawDelta=Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw));
- state.yaw+=yawDelta*blend;state.pitch+=(THREE.MathUtils.clamp(targetPitch,-.72,.52)-state.pitch)*blend;
- cam.rotation.order='YXZ';cam.rotation.set(state.pitch,state.yaw,0,'YXZ');
- const remainingYaw=Math.abs(Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw)));
- return remainingYaw<.075&&Math.abs(targetPitch-state.pitch)<.065;
+ const dx=point.x-cam.position.x,dz=point.z-cam.position.z,dy=point.y-cam.position.y,targetYaw=Math.atan2(dx,dz)+Math.PI,targetPitch=Math.atan2(dy,Math.max(.001,Math.hypot(dx,dz))),blend=1-Math.exp(-Math.max(0,dt)*6.5);
+ const yawDelta=Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw));state.yaw+=yawDelta*blend;state.pitch+=(THREE.MathUtils.clamp(targetPitch,-.72,.52)-state.pitch)*blend;
+ cam.rotation.order='YXZ';cam.rotation.set(state.pitch,state.yaw,0,'YXZ');return Math.abs(Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw)))<.075&&Math.abs(targetPitch-state.pitch)<.065;
 }
-const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);
-const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});
-let rakeSampleGizmosVisible=false;
-function rakeMaskContainsPoint(x,z){
- if(!rakeNavMesh.walkable||!groundPointWalkable(x,z))return false;
- let insideLoadedChunk=false;
- for(const chunk of chunkMap.values()){
-  const minX=chunk.cx*CHUNK-CHUNK/2,maxX=minX+CHUNK,minZ=chunk.cz*CHUNK-CHUNK/2,maxZ=minZ+CHUNK;
-  if(x>=minX-1e-4&&x<=maxX+1e-4&&z>=minZ-1e-4&&z<=maxZ+1e-4){insideLoadedChunk=true;break}
- }
- return insideLoadedChunk&&obstacleClear(x,z,rakeNavMesh.agentRadius);
-}
-
-let rakeGeneratedMaskIndex=null;
-function rakeBuildMaskIndex(){
- const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;mesh.updateWorldMatrix(true,false);
- const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
- if(rakeGeneratedMaskIndex?.mesh===mesh&&rakeGeneratedMaskIndex.stamp===stamp)return rakeGeneratedMaskIndex;
- const cell=.16,grid=new Map(),points=[],v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
- const n=ix?ix.count:a.count;for(let i=0;i+2<n;i+=3){v0.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);v1.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);v2.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);const edge=Math.max(v0.distanceTo(v1),v1.distanceTo(v2),v2.distanceTo(v0)),steps=Math.max(1,Math.ceil(edge/cell));for(let u=0;u<=steps;u++)for(let v=0;v<=steps-u;v++){const b=u/steps,c=v/steps,d=1-b-c;add(v0.x*d+v1.x*b+v2.x*c,v0.y*d+v1.y*b+v2.y*c,v0.z*d+v1.z*c)}}
- return rakeGeneratedMaskIndex={mesh,stamp,cell,grid,points};
-}
-function rakeMaskPointAt(x,z,level=0,maxDistance=.24){const idx=rakeBuildMaskIndex();if(!idx)return null;const cx=Math.floor(x/idx.cell),cz=Math.floor(z/idx.cell),r=Math.ceil(maxDistance/idx.cell)+1;let best=null,bd=Infinity;for(let ix=cx-r;ix<=cx+r;ix++)for(let iz=cz-r;iz<=cz+r;iz++){const b=idx.grid.get(ix+','+iz);if(!b)continue;for(const q of b){const d=Math.hypot(q.x-x,q.z-z);if(d<=maxDistance&&Math.abs(q.y-level)<3.5&&d<bd){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}}return best}
-function rakeMaskTargetRayClear(x1,z1,x2,z2,level=0){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.16));for(let i=1;i<=n;i++){const t=i/n;if(!rakeMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.23))return false}return true}
-function rakeAllMaskPositions(){return rakeBuildMaskIndex()?.points||[]}
-
-function rakeFloorMaskProbe(actor,dx=0,dz=0){const p=actor.pos,x=p.x+dx,z=p.z+dz;return rakeMaskPointAt(x,z,firetowerGroundHeight(x,z),.25);}
-function rakeFloorMaskSegmentClear(actor,yaw,distance,maxStride=.16){const p=actor.pos,dx=Math.sin(yaw),dz=Math.cos(yaw);return rakeMaskTargetRayClear(p.x,p.z,p.x+dx*distance,p.z+dz*distance,firetowerGroundHeight(p.x,p.z));}
+function rakeMaskPointAt(x,z,level=0,maxDistance=.24){return rakeMaskContainsPoint(x,z)?{x,y:level,z,distance:0}:null}
+function rakeMaskTargetRayClear(x1,z1,x2,z2){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.35));for(let i=1;i<=n;i++){const t=i/n;if(!rakeMaskContainsPoint(x1+(x2-x1)*t,z1+(z2-z1)*t))return false}return true}
+function rakeMaskContainsPoint(x,z){return rakeNavMesh.walkable&&groundPointWalkable(x,z)&&obstacleClear(x,z,rakeNavMesh.agentRadius)}
 function rakeTargetBlocker(actor,goal,radius){
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return null;
- const vx=dx/dist,vz=dz/dist,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,2);
- let best=null,bestT=dist;
- for(const o of near){
-  const rr=rakeObstacleAvoidRadius(o,radius),ox=p.x-o.x,oz=p.z-o.z;
-  const b=2*(ox*vx+oz*vz),cc=ox*ox+oz*oz-rr*rr,disc=b*b-4*cc;
-  if(disc<0)continue;
-  const t=(-b-Math.sqrt(disc))*.5;
-  if(t>=0&&t<bestT){bestT=t;const hx=p.x+vx*t-o.x,hz=p.z+vz*t-o.z,n=Math.hypot(hx,hz)||1;best={distance:t,normal:{x:hx/n,z:hz/n},obstacle:o}}
- }
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return null;
+ const vx=dx/dist,vz=dz/dist,near=rakeNearbyObstacles(p.x,p.z,goal.x,goal.z,2);let best=null,bestT=dist;
+ for(const o of near){const rr=rakeObstacleAvoidRadius(o,radius),ox=p.x-o.x,oz=p.z-o.z,b=2*(ox*vx+oz*vz),cc=ox*ox+oz*oz-rr*rr,disc=b*b-4*cc;if(disc<0)continue;const t=(-b-Math.sqrt(disc))*.5;if(t>=0&&t<bestT){bestT=t;const hx=p.x+vx*t-o.x,hz=p.z+vz*t-o.z,n=Math.hypot(hx,hz)||1;best={distance:t,normal:{x:hx/n,z:hz/n},obstacle:o}}}
  return best;
 }
-function rakeCameraMaskPoints(actor,goal){return rakeAllMaskPositions();}
-function rakeNearestCameraMaskPoint(actor,goal,maxDistance=6){
- const p=actor.pos;let best=null,bestD=Infinity;for(const q of rakeCameraMaskPoints(actor,goal)){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
-}
-function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6,goal=null){const p=actor.pos;return rakeNearestCameraMaskPoint(actor,goal||{x:p.x+Math.sin(actor.heading||0)*12,z:p.z+Math.cos(actor.heading||0)*12},maxDistance)}
-function rakeNearestMaskPointTo(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of rakeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
- const frameDt=Math.min(Math.max(dt,0),.05);
- if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
- const goalLevel=firetowerGroundHeight(goal.x,goal.z),goalOnMask=!!rakeMaskPointAt(goal.x,goal.z,goalLevel,.24),goalMaskPoint=goalOnMask?null:rakeNearestMaskPointTo(goal.x,goal.z,goalLevel,8),navGoal=goalOnMask?goal:(goalMaskPoint||goal);
- const dx=navGoal.x-p.x,dz=navGoal.z-p.z,distance=Math.hypot(dx,dz);
+ const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='direct-arrived';return false}
- const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance);
- const lock=ud.rakeFloorGeometryLock||(ud.rakeFloorGeometryLock={heading:null,offMask:false,side:1});
- const cameraMaskPoint=rakeNearestCameraMaskPoint(actor,goal,1.5),rawOnMask=!!cameraMaskPoint&&cameraMaskPoint.distance<.58;
- if(lock.maskOn===undefined)lock.maskOn=rawOnMask;
- if(rawOnMask){lock.maskHitFrames=(lock.maskHitFrames||0)+1;lock.maskMissFrames=0;if(lock.maskHitFrames>=2)lock.maskOn=true}
- else{lock.maskMissFrames=(lock.maskMissFrames||0)+1;lock.maskHitFrames=0;if(lock.maskMissFrames>=4)lock.maskOn=false}
- const underfoot=lock.maskOn;
- // If already off the mask, recover toward the nearest surviving walkable patch.
- // Keep one recovery heading until geometric mask membership is restored.
- if(!underfoot){
-  if(lock.recoveryHeading===undefined)lock.recoveryHeading=null;
-  if(lock.recoveryHeading===null){const nearest=rakeFindNearestRemainingMaskPoint(actor,6,goal);if(!nearest){ud.rakeNavigationMode='off-mask-no-remaining-floor';return false}lock.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
-  const recoveryYaw=lock.recoveryHeading,nx=p.x+Math.sin(recoveryYaw)*step,nz=p.z+Math.cos(recoveryYaw)*step;
-  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
-   lock.recoveryHeading=null;ud.rakeNavigationMode='off-mask-recovery-blocked';return false;
-  }
-  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=recoveryYaw;group.rotation.y=recoveryYaw;actor.steerX=Math.sin(recoveryYaw);actor.steerZ=Math.cos(recoveryYaw);
-  ud.rakeNavigationMode='off-mask-return-to-remaining-mask';
-  return true;
- }
- lock.recoveryHeading=null;
+ const targetYaw=Math.atan2(dx,dz),step=Math.min(speed*frameDt,distance),lock=ud.rakeGroundSteering||(ud.rakeGroundSteering={heading:null,side:1,failFrames:0});
+ const targetHit=rakeTargetBlocker(actor,goal,agentRadius),directClear=!targetHit&&rakeCandidateSegmentClear(p.x,p.z,goal.x,goal.z,agentRadius,group.position.y||0);
  if(lock.heading!==null){
-  const clearToTarget=underfoot&&rakeFloorMaskSegmentClear(actor,targetYaw,step)&&!rakeTargetBlocker(actor,goal,agentRadius);
-  if(clearToTarget)lock.directClearFrames=(lock.directClearFrames||0)+1;else lock.directClearFrames=0;
-  if(lock.directClearFrames>=3){lock.heading=null;lock.offMask=false;lock.directClearFrames=0;lock.side=1}
-  else{
-   const yaw=lock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
-   const maskClear=underfoot&&rakeFloorMaskSegmentClear(actor,yaw,step);
-   if(rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)&&maskClear&&!firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
-    p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
-    lock.sideFailFrames=0;ud.rakeNavigationMode='geometry-tangent-heading-locked';return true;
-   }
-   lock.sideFailFrames=(lock.sideFailFrames||0)+1;
-   if(lock.sideFailFrames>=4){lock.heading=null;lock.offMask=false;lock.side=-(lock.side||1);lock.sideFailFrames=0;ud.rakeNavigationMode='geometry-tangent-side-switch-after-failure'}
-   else ud.rakeNavigationMode='geometry-tangent-side-held-after-transient-block';
-   return false;
+  const hx=p.x+Math.sin(lock.heading)*step,hz=p.z+Math.cos(lock.heading)*step;
+  if(rakeCandidateSegmentClear(p.x,p.z,hx,hz,agentRadius,group.position.y||0)){
+   const yaw=lock.heading;p.x=hx;p.z=hz;group.position.x=hx;group.position.z=hz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
+   if(directClear){lock.clearFrames=(lock.clearFrames||0)+1;if(lock.clearFrames>=3){lock.heading=null;lock.clearFrames=0}}else lock.clearFrames=0;
+   ud.rakeNavigationMode='obstacle-tangent-locked';return true;
   }
+  lock.failFrames++;if(lock.failFrames>=3){lock.heading=null;lock.side=-lock.side;lock.failFrames=0}else{ud.rakeNavigationMode='obstacle-tangent-held';return false}
  }
- const targetHit=rakeTargetBlocker(actor,goal,agentRadius);
- const directMaskPathClear=underfoot&&rakeMaskTargetRayClear(p.x,p.z,navGoal.x,navGoal.z,firetowerGroundHeight(p.x,p.z))&&rakeFloorMaskSegmentClear(actor,targetYaw,step);
- const needsTangent=!!targetHit||!directMaskPathClear;
- let yaw=targetYaw,mode='geometry-direct';
- if(needsTangent){
-  const side=lock.side||1;
-  yaw=targetYaw+side*Math.PI*.5;
-  mode='geometry-tangent-heading-locked';
-  // Commit the selected side even while standing on valid floor; do not
-  // recompute left/right from a moving target every frame.
-  lock.heading=yaw;lock.offMask=false;lock.directClearFrames=0;
- }
+ let yaw=targetYaw,mode='direct-chase';
+ if(!directClear){yaw=targetYaw+lock.side*Math.PI*.5;lock.heading=yaw;lock.failFrames=0;mode='obstacle-tangent-locked'}
  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
- // Sweep the complete movement segment, not just its endpoint: a short
- // step can otherwise land beyond a narrow cutout after crossing the hole.
- const maskSegmentClear=underfoot?rakeFloorMaskSegmentClear(actor,yaw,step):false;
- const nextMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(yaw)*step,Math.cos(yaw)*step);
- const beamBlocked=firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9);
- // The floor mask already contains the full obstacle cutouts and agent clearance.
- // Do not reject a valid on-mask step a second time with the older, over-sized
- // analytic obstacle corridor test; that duplicate test could veto every heading.
- const legacyBlocked=!underfoot&&(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||!groundPointWalkable(nx,nz));
- const floorBlocked=underfoot?!maskSegmentClear:(!nextMaskHit&&!lock.offMask);
- if(beamBlocked||legacyBlocked||floorBlocked){
-  if(needsTangent){lock.sideFailFrames=(lock.sideFailFrames||0)+1;if(lock.sideFailFrames>=4){lock.heading=null;lock.side=-(lock.side||1);lock.sideFailFrames=0}}
-  ud.rakeNavigationMode=needsTangent?'geometry-tangent-side-held-after-transient-block':'geometry-direct-blocked';
-  return false;
- }
- lock.sideFailFrames=0;
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);
- ud.rakeNavigationMode=mode;return true;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='movement-blocked';return false}
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);ud.rakeNavigationMode=mode;return true;
 }
 // Firetower materials, walkable surfaces, and beam collision records.
 const firetowerMaterial=mat(0x514638),firetowerDark=mat(0x292722),firetowerDeck=mat(0x765d3e);
@@ -394,7 +282,7 @@ const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3'
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){rakeFloorMasksVisible=!rakeFloorMasksVisible;for(const mask of rakeFloorMaskMeshes){mask.visible=true;mask.material.visible=true;mask.material.transparent=true;mask.material.opacity=rakeFloorMasksVisible ? 0.32 : 0;mask.material.depthWrite=false;}notice('RAKE FLOOR MASKS '+(rakeFloorMasksVisible?'ON':'OFF'))}if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosVisible=!rakeSampleGizmosVisible;for(const a of allies)for(const s of a.group.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;if(rake)for(const s of rake.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;notice('SAMPLE GIZMOS '+(rakeSampleGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosVisible=!rakeSampleGizmosVisible;for(const a of allies)for(const s of a.group.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;if(rake)for(const s of rake.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;notice('SAMPLE GIZMOS '+(rakeSampleGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
