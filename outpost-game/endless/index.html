@@ -368,8 +368,64 @@ function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  actor.group.rotation.y=actor.heading;
  return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
 }
+function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
+ const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.12){ud.rakeNavigationMode='midpoint-360-arrived';return false}
+ const direct=Math.atan2(dx,dz),look=Math.min(7,distance),near=rakeNearbyObstacles(p.x-look,p.z-look,p.x+look,p.z+look,3);
+ const blocked=[];
+ for(const o of near){
+  const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz),clearance=rakeObstacleAvoidRadius(o,agentRadius)+.35;
+  if(d<.001||d>look+clearance)continue;
+  const half=Math.asin(Math.min(.999,clearance/d)),bearing=Math.atan2(ox,oz);
+  blocked.push({start:bearing-half,end:bearing+half});
+ }
+ // Convert obstacle bearings into merged blocked angular intervals on a full 360° circle.
+ const intervals=[];
+ for(const b of blocked){
+  let a=b.start,e=b.end;
+  while(a<0){a+=Math.PI*2;e+=Math.PI*2}
+  while(a>=Math.PI*2){a-=Math.PI*2;e-=Math.PI*2}
+  if(e<=Math.PI*2)intervals.push([a,e]);
+  else{intervals.push([a,Math.PI*2],[0,e-Math.PI*2])}
+ }
+ intervals.sort((a,b)=>a[0]-b[0]);
+ const merged=[];
+ for(const v of intervals){const last=merged[merged.length-1];if(last&&v[0]<=last[1])last[1]=Math.max(last[1],v[1]);else merged.push(v.slice())}
+ const candidates=[direct];
+ if(!merged.length)candidates.push(...Array.from({length:24},(_,i)=>i*Math.PI/12));
+ else{
+  for(let i=0;i<merged.length;i++){
+   const current=merged[i],next=merged[(i+1)%merged.length];
+   let end=next[0]+(i===merged.length-1?Math.PI*2:0),gap=end-current[1];
+   if(gap>.015)candidates.push((current[1]+gap*.5)%(Math.PI*2));
+  }
+ }
+ // Also sample the entire compass at 15° intervals so narrow, irregular clearings are not missed.
+ for(let i=0;i<24;i++)candidates.push(i*Math.PI/12);
+ const unique=[...new Set(candidates.map(a=>(((a%(Math.PI*2))+Math.PI*2)%(Math.PI*2)).toFixed(4)))].map(Number);
+ const waypointDistance=Math.min(look,Math.max(2.2,distance)),ranked=[];
+ for(const angle of unique){
+  const vx=Math.sin(angle),vz=Math.cos(angle),wx=p.x+vx*waypointDistance,wz=p.z+vz*waypointDistance;
+  const progress=distance-Math.hypot(goal.x-wx,goal.z-wz);
+  if(progress<-.15)continue;
+  if(!rakeCandidateSegmentClear(p.x,p.z,wx,wz,agentRadius,group.position.y||0))continue;
+  const turn=Math.abs(Math.atan2(Math.sin(angle-direct),Math.cos(angle-direct)));
+  ranked.push({angle,score:progress-turn*.12,turn});
+ }
+ ranked.sort((a,b)=>b.score-a.score);
+ const chosen=ranked[0];
+ if(!chosen){ud.rakeNavigationMode='midpoint-360-no-clear-route';return false}
+ const step=Math.min(speed*frameDt,distance),nx=p.x+Math.sin(chosen.angle)*step,nz=p.z+Math.cos(chosen.angle)*step;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='midpoint-360-step-blocked';return false}
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
+ actor.heading=chosen.angle;group.rotation.y=chosen.angle;
+ actor.steerX=Math.sin(chosen.angle);actor.steerZ=Math.cos(chosen.angle);
+ ud.rakeNavigationMode=chosen.turn<.04?'midpoint-360-direct':'midpoint-360-gap';
+ return true;
+}
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
- return scoreRakeDirection(actor,goal,dt,speed,radius,false,targetRef||goal);
+ return scoreRake360Midpoint(actor,goal,dt,speed,radius);
 }
 function updateRake(dt){
  if(!rake)return;
