@@ -40,23 +40,13 @@ const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
 const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.12,extraObstaclePadding:.35,bounds:null};const RAKE_ROUTE_CONFIG={};fetch('../rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'})}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map(),rakeFloorMaskMeshes=[];let rakeFloorMasksVisible=false;let rakeJoinedFloorMask=null;
 function rakeRebuildJoinedFloorMask(){
- // Keep the per-chunk floor masks. Never merge/re-tessellate the entire
- // streamed world: that creates a huge geometry whenever a chunk changes.
- const sources=[...chunkMap.values()].map(q=>q.floorMask).filter(Boolean);
- if(rakeJoinedFloorMask){
-  scene.remove(rakeJoinedFloorMask);
-  rakeJoinedFloorMask.geometry.dispose();
-  rakeJoinedFloorMask.material.dispose();
-  rakeJoinedFloorMask=null;
- }
- rakeFloorMaskMeshes.length=0;
- for(const mesh of sources){
-  mesh.visible=rakeFloorMasksVisible;
-  mesh.material.transparent=true;
-  mesh.material.opacity=rakeFloorMasksVisible?.32:0;
-  mesh.material.depthWrite=false;
-  rakeFloorMaskMeshes.push(mesh);
- }
+ const sources=[...chunkMap.values()].map(q=>q.floorMask).filter(Boolean),positions=[],v=new THREE.Vector3();
+ for(const mesh of sources){mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,idx=g.index,count=idx?idx.count:a.count;for(let i=0;i+2<count;i+=3)for(let k=0;k<3;k++){const vi=idx?idx.getX(i+k):i+k;v.fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld);positions.push(v.x,v.y,v.z)}}
+ for(const source of sources){source.visible=false;source.userData.joinedIntoSingleMask=true}
+ if(!positions.length){if(rakeJoinedFloorMask){scene.remove(rakeJoinedFloorMask);rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask=null}rakeFloorMaskMeshes.length=0;return}
+ const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere();
+ if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:rakeFloorMasksVisible?.32:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_SingleContinuousGroundPlane_WithObjectCutouts';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,geometryOnly:true});rakeJoinedFloorMask.frustumCulled=false;scene.add(rakeJoinedFloorMask)}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
+ rakeJoinedFloorMask.updateMatrixWorld(true);rakeFloorMaskMeshes.length=0;rakeFloorMaskMeshes.push(rakeJoinedFloorMask);
 }
 let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.extraObstaclePadding+agentRadius}
 function rakeObstacleAvoidRadius(o,agentRadius=0){const padding=(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.extraObstaclePadding;const baseRadius=(o.shape==='circle'||o.type==='tree'||!Number.isFinite(o.halfX)||!Number.isFinite(o.halfZ))?(o.r||.7):Math.max(o.r||.7,Math.min(o.halfX,o.halfZ));return baseRadius+padding+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}const TREE_LEAF_COUNT=112;
@@ -166,29 +156,12 @@ const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:f
 let rakeSampleGizmosVisible=false;
 function rakeMaskContainsPoint(x,z){
  if(!rakeNavMesh.walkable||!groundPointWalkable(x,z))return false;
- // Chunks are centered on integer multiples of CHUNK, so round to the
- // owning tile and avoid scanning every loaded chunk for each probe.
- const cx=Math.round(x/CHUNK),cz=Math.round(z/CHUNK),chunk=chunkMap.get(cx+','+cz);
- if(!chunk)return false;
- const minX=cx*CHUNK-CHUNK/2,maxX=minX+CHUNK,minZ=cz*CHUNK-CHUNK/2,maxZ=minZ+CHUNK;
- if(x<minX-1e-4||x>maxX+1e-4||z<minZ-1e-4||z>maxZ+1e-4)return false;
- return obstacleClear(x,z,rakeNavMesh.agentRadius);
-}
-function rakeFindWalkableMaskPoint(x,z,level=0,maxDistance=6){
- if(rakeMaskContainsPoint(x,z))return {x,y:firetowerGroundHeight(x,z),z,distance:0};
- const directions=12,step=.5,maxRing=Math.ceil(maxDistance/step);
- let best=null,bestD=Infinity;
- for(let ring=1;ring<=maxRing;ring++){
-  const radius=ring*step;
-  for(let i=0;i<directions;i++){
-   const angle=i/directions*Math.PI*2,cx=x+Math.cos(angle)*radius,cz=z+Math.sin(angle)*radius;
-   const d=Math.hypot(cx-x,cz-z);
-   if(d>=bestD)continue;
-   if(rakeMaskContainsPoint(cx,cz)){bestD=d;best={x:cx,y:firetowerGroundHeight(cx,cz),z:cz,distance:d}}
-  }
-  if(best&&bestD<=radius+.001)break;
+ let insideLoadedChunk=false;
+ for(const chunk of chunkMap.values()){
+  const minX=chunk.cx*CHUNK-CHUNK/2,maxX=minX+CHUNK,minZ=chunk.cz*CHUNK-CHUNK/2,maxZ=minZ+CHUNK;
+  if(x>=minX-1e-4&&x<=maxX+1e-4&&z>=minZ-1e-4&&z<=maxZ+1e-4){insideLoadedChunk=true;break}
  }
- return best;
+ return insideLoadedChunk&&obstacleClear(x,z,rakeNavMesh.agentRadius);
 }
 
 let rakeGeneratedMaskIndex=null;
@@ -200,22 +173,9 @@ function rakeBuildMaskIndex(){
  const n=ix?ix.count:a.count;for(let i=0;i+2<n;i+=3){v0.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);v1.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);v2.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);const edge=Math.max(v0.distanceTo(v1),v1.distanceTo(v2),v2.distanceTo(v0)),steps=Math.max(1,Math.ceil(edge/cell));for(let u=0;u<=steps;u++)for(let v=0;v<=steps-u;v++){const b=u/steps,c=v/steps,d=1-b-c;add(v0.x*d+v1.x*b+v2.x*c,v0.y*d+v1.y*b+v2.y*c,v0.z*d+v1.z*c)}}
  return rakeGeneratedMaskIndex={mesh,stamp,cell,grid,points};
 }
-function rakeMaskPointAt(x,z,level=0,maxDistance=.24){
- // The generated floor mask is a flat walkable surface with obstacle cutouts.
- // Query its equivalent local occupancy directly instead of building a
- // world-sized sampled point cloud from every triangle.
- if(!rakeMaskContainsPoint(x,z))return null;
- return {x,y:firetowerGroundHeight(x,z),z,distance:0};
-}
-function rakeMaskTargetRayClear(x1,z1,x2,z2,level=0){
- const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.36));
- for(let i=1;i<=n;i++){
-  const t=i/n;
-  if(!rakeMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.25))return false;
- }
- return true;
-}
-function rakeAllMaskPositions(){return []}
+function rakeMaskPointAt(x,z,level=0,maxDistance=.24){const idx=rakeBuildMaskIndex();if(!idx)return null;const cx=Math.floor(x/idx.cell),cz=Math.floor(z/idx.cell),r=Math.ceil(maxDistance/idx.cell)+1;let best=null,bd=Infinity;for(let ix=cx-r;ix<=cx+r;ix++)for(let iz=cz-r;iz<=cz+r;iz++){const b=idx.grid.get(ix+','+iz);if(!b)continue;for(const q of b){const d=Math.hypot(q.x-x,q.z-z);if(d<=maxDistance&&Math.abs(q.y-level)<3.5&&d<bd){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}}return best}
+function rakeMaskTargetRayClear(x1,z1,x2,z2,level=0){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.16));for(let i=1;i<=n;i++){const t=i/n;if(!rakeMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.23))return false}return true}
+function rakeAllMaskPositions(){return rakeBuildMaskIndex()?.points||[]}
 
 function rakeFloorMaskProbe(actor,dx=0,dz=0){const p=actor.pos,x=p.x+dx,z=p.z+dz;return rakeMaskPointAt(x,z,firetowerGroundHeight(x,z),.25);}
 function rakeFloorMaskSegmentClear(actor,yaw,distance,maxStride=.16){const p=actor.pos,dx=Math.sin(yaw),dz=Math.cos(yaw);return rakeMaskTargetRayClear(p.x,p.z,p.x+dx*distance,p.z+dz*distance,firetowerGroundHeight(p.x,p.z));}
@@ -233,20 +193,12 @@ function rakeTargetBlocker(actor,goal,radius){
  }
  return best;
 }
-function rakeCameraMaskPoints(actor,goal){
- const q=rakeFindWalkableMaskPoint(actor.pos.x,actor.pos.z,firetowerGroundHeight(actor.pos.x,actor.pos.z),1.5);
- return q?[q]:[];
-}
+function rakeCameraMaskPoints(actor,goal){return rakeAllMaskPositions();}
 function rakeNearestCameraMaskPoint(actor,goal,maxDistance=6){
- return rakeFindWalkableMaskPoint(actor.pos.x,actor.pos.z,firetowerGroundHeight(actor.pos.x,actor.pos.z),maxDistance);
+ const p=actor.pos;let best=null,bestD=Infinity;for(const q of rakeCameraMaskPoints(actor,goal)){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best;
 }
-function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6,goal=null){
- const p=actor.pos;
- return rakeFindWalkableMaskPoint(p.x,p.z,firetowerGroundHeight(p.x,p.z),maxDistance);
-}
-function rakeNearestMaskPointTo(x,z,level,maxDistance=8){
- return rakeFindWalkableMaskPoint(x,z,level,maxDistance);
-}
+function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6,goal=null){const p=actor.pos;return rakeNearestCameraMaskPoint(actor,goal||{x:p.x+Math.sin(actor.heading||0)*12,z:p.z+Math.cos(actor.heading||0)*12},maxDistance)}
+function rakeNearestMaskPointTo(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of rakeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
