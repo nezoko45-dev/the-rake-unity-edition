@@ -266,8 +266,10 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const step=Math.min(speed*frameDt,waypointDistance);
  let nx=p.x,nz=p.z,moved=false;
  const headingError=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
+ // Scale turn speed continuously with angular misalignment: gentle when lined
+ // up, increasingly decisive as the desired direction moves farther away.
  const misalignment=Math.min(1,Math.abs(headingError)/Math.PI);
- const correctionRate=1.6+20.4*Math.pow(misalignment,1.5);
+ const correctionRate=1.2+26.8*Math.pow(misalignment,1.35);
  const blend=1-Math.exp(-correctionRate*frameDt);
  const candidateHeading=heading+headingError*blend;
  const candidateX=p.x+Math.sin(candidateHeading)*step,candidateZ=p.z+Math.cos(candidateHeading)*step;
