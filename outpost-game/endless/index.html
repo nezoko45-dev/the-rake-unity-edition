@@ -161,7 +161,7 @@ function rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle,force=
  const targetId=targetTriangle?.id||'off-mask',scan=ud.rakeTriangleScan;
  if(force||!scan||scan.targetId!==targetId||elapsed>=scan.refreshAt||!rakeTriangleMap.has(scan.startId)){
   const dx=destination.x-startNode.x,dz=destination.z-startNode.z,len=Math.hypot(dx,dz)||1;
-  ud.rakeTriangleScan={startId:startNode.id,targetId,queue:[startNode.id],head:0,visited:new Set([startNode.id]),bestId:startNode.id,bestProgress:0,bestLateral:Infinity,dirX:dx/len,dirZ:dz/len,originX:startNode.x,originZ:startNode.z,refreshAt:elapsed+.85,complete:false};
+  ud.rakeTriangleScan={startId:startNode.id,targetId,queue:[startNode.id],head:0,visited:new Set([startNode.id]),parent:new Map(),bestId:startNode.id,bestProgress:0,bestLateral:Infinity,dirX:dx/len,dirZ:dz/len,originX:startNode.x,originZ:startNode.z,refreshAt:elapsed+.85,complete:false};
  }
  const scanNow=ud.rakeTriangleScan;
  // Incremental breadth-first scan: inspect a small batch each frame, never
@@ -179,7 +179,7 @@ function rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle,force=
   }
   for(const nextId of rakeTriangleNeighbors(node)){
    if(scanNow.visited.has(nextId)||!rakeTriangleMap.has(nextId))continue;
-   scanNow.visited.add(nextId);scanNow.queue.push(nextId);
+   scanNow.visited.add(nextId);scanNow.parent.set(nextId,id);scanNow.queue.push(nextId);
   }
  }
  if(scanNow.head>=scanNow.queue.length)scanNow.complete=true;
@@ -205,11 +205,32 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  ud.rakeScanFrontier=ud.rakeTriangleScan?.head||0;
  ud.rakeScanCount=ud.rakeTriangleScan?.visited?.size||0;
  ud.rakeScanComplete=!!ud.rakeTriangleScan?.complete;
- const aimDistance=Math.hypot(farthest.x-p.x,farthest.z-p.z);
- // When the scan's best triangle is already underfoot, aim at the live target
- // only if the straight segment remains on the blue mask.
- let aim={x:farthest.x,z:farthest.z};
- if(aimDistance<.7&&targetOnMask&&rakeSegmentStaysOnMask(p.x,p.z,destination.x,destination.z))aim=destination;
+ // Recover the triangle-by-triangle route from the scan's parent links.
+ // This makes the Rake follow connected mask triangles around missing cutout
+ // triangles instead of steering straight through the cutout and getting stuck.
+ const scan=ud.rakeTriangleScan;
+ const chain=[];let routeId=farthest.id,guard=0;
+ while(routeId&&guard++<scan.visited.size+1){
+  chain.push(routeId);
+  if(routeId===scan.startId)break;
+  routeId=scan.parent.get(routeId);
+ }
+ chain.reverse();
+ let routeIndex=chain.indexOf(startNode.id);
+ let nextNode=routeIndex>=0&&routeIndex+1<chain.length?rakeTriangleMap.get(chain[routeIndex+1]):null;
+ // If the scan's original start is behind the moving Rake, use a safe
+ // connected neighbor that makes the most progress toward the scanned frontier.
+ if(!nextNode){
+  let bestScore=Infinity;
+  for(const id of rakeTriangleNeighbors(startNode)){
+   const n=rakeTriangleMap.get(id);if(!n)continue;
+   const score=Math.hypot(farthest.x-n.x,farthest.z-n.z)+Math.hypot(destination.x-n.x,destination.z-n.z)*.12;
+   if(score<bestScore){bestScore=score;nextNode=n}
+  }
+ }
+ let aim=nextNode?{x:nextNode.x,z:nextNode.z}:{x:farthest.x,z:farthest.z};
+ const aimDistance=Math.hypot(aim.x-p.x,aim.z-p.z);
+ if(!nextNode&&aimDistance<.7&&targetOnMask&&rakeSegmentStaysOnMask(p.x,p.z,destination.x,destination.z))aim=destination;
  const tx=aim.x-p.x,tz=aim.z-p.z,waypointDistance=Math.hypot(tx,tz);
  if(waypointDistance<.18){ud.rakeNavigationMode='triangle-scan-reached';return false}
  const desiredHeading=Math.atan2(tx,tz);
@@ -218,16 +239,16 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  let nx=p.x,nz=p.z,moved=false;
  for(const turnRate of [5.5,11]){
   const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
-  heading+=Math.max(-turnRate*frameDt,Math.min(turnRate*frameDt,delta));
-  const candidateX=p.x+Math.sin(heading)*step,candidateZ=p.z+Math.cos(heading)*step;
+  const candidateHeading=heading+Math.max(-turnRate*frameDt,Math.min(turnRate*frameDt,delta));
+  const candidateX=p.x+Math.sin(candidateHeading)*step,candidateZ=p.z+Math.cos(candidateHeading)*step;
   if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&rakeSegmentStaysOnMask(p.x,p.z,candidateX,candidateZ)){
-   nx=candidateX;nz=candidateZ;moved=true;break;
+   heading=candidateHeading;nx=candidateX;nz=candidateZ;moved=true;break;
   }
  }
  actor.heading=heading;group.rotation.y=heading;actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- if(!moved){ud.rakeNavigationMode='triangle-scan-blocked';return false}
+ if(!moved){ud.rakeNavigationMode='triangle-cutout-route-blocked';return false}
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- ud.rakeNavigationMode=targetOnMask?'triangle-farthest-scan':'triangle-last-valid-scan';
+ ud.rakeNavigationMode=targetOnMask?'triangle-cutout-steering':'triangle-cutout-last-valid-steering';
  return true;
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
