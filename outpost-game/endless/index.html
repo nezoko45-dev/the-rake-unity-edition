@@ -4,7 +4,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · TRIANGLE PATHFINDING · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: connected-triangle pathfinding<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · DIRECT TARGET TRIANGLE · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: direct target-triangle pursuit<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: ENDLESS FOREST</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER ENDLESS FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -102,7 +102,7 @@ function makeChunk(cx,cz){
 }
 function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const id of c.navIds||[])rakeTriangleMap.delete(id);if(c.navMesh?.geometry)c.navMesh.geometry.dispose();for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
-/* Chunked blue navigation surface: mathematical obstacle cutouts and connected-triangle A* routes. */
+/* Chunked blue navigation surface: mathematical obstacle cutouts and direct target-triangle pursuit. */
 
 function rakeTriangleId(ix,iz,half){return ix+','+iz+','+half}
 function rakeTriangleVertices(ix,iz,half){
@@ -142,25 +142,6 @@ function buildRakeChunkMask(chunk){
 function rakeTriangleNeighbors(node){
  const {ix,iz,half}=node;
  return half===0?[rakeTriangleId(ix,iz,1),rakeTriangleId(ix+1,iz,1),rakeTriangleId(ix,iz-1,1)]:[rakeTriangleId(ix,iz,0),rakeTriangleId(ix-1,iz,0),rakeTriangleId(ix,iz+1,0)];
-}
-function rakeNearestTriangle(x,z){
- let best=null,bestD=Infinity;
- for(const node of rakeTriangleMap.values()){const dx=node.x-x,dz=node.z-z,d=dx*dx+dz*dz;if(d<bestD){bestD=d;best=node}}
- return best;
-}
-function rakeAStarTriangles(start,goal){
- if(!start||!goal)return null;
- const open=[{id:start.id,f:Math.hypot(goal.x-start.x,goal.z-start.z)}],g=new Map([[start.id,0]]),parent=new Map(),closed=new Set();
- while(open.length&&closed.size<1800){
-  open.sort((a,b)=>a.f-b.f);const current=open.shift();if(closed.has(current.id))continue;
-  if(current.id===goal.id){const route=[current.id];let at=current.id;while(parent.has(at)){at=parent.get(at);route.push(at)}route.reverse();return route}
-  closed.add(current.id);const node=rakeTriangleMap.get(current.id);if(!node)continue;
-  for(const id of rakeTriangleNeighbors(node)){const next=rakeTriangleMap.get(id);if(!next||closed.has(id))continue;
-   const tentative=(g.get(current.id)||0)+Math.hypot(next.x-node.x,next.z-node.z);
-   if(tentative<(g.get(id)??Infinity)){g.set(id,tentative);parent.set(id,current.id);const h=Math.hypot(goal.x-next.x,goal.z-next.z);open.push({id,f:tentative+h})}
-  }
- }
- return null;
 }
 const rakeTargetLastValidTriangle=new WeakMap();
 function rakeTriangleAt(x,z){
