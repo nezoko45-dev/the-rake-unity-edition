@@ -171,10 +171,32 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55){
  let tx=node.x-p.x,tz=node.z-p.z,waypointDistance=Math.hypot(tx,tz);
  if(waypointDistance<.16&&distance<1.2){ud.rakeNavigationMode='triangle-arrived';return false}
  if(waypointDistance<.16){ud.rakeTriangleIndex=Math.min(index+1,route.length-1);return false}
- const step=Math.min(speed*frameDt,waypointDistance),nx=p.x+tx/waypointDistance*step,nz=p.z+tz/waypointDistance*step;
+ const desiredHeading=Math.atan2(tx,tz);
+ let heading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
+ const step=Math.min(speed*frameDt,waypointDistance);
+ let nx=p.x,nz=p.z,moved=false;
+ // Turn toward the next triangle waypoint at a bounded angular speed.
+ // If the smoothed arc would leave the walkable corridor, turn faster
+ // toward the same waypoint and validate again rather than snapping.
+ for(const turnRate of [5.5,11]){
+  const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
+  const maxTurn=turnRate*frameDt;
+  heading+=Math.max(-maxTurn,Math.min(maxTurn,delta));
+  const moveX=Math.sin(heading)*step,moveZ=Math.cos(heading)*step;
+  const candidateX=p.x+moveX,candidateZ=p.z+moveZ;
+  if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)){
+   nx=candidateX;nz=candidateZ;moved=true;break;
+  }
+ }
+ actor.heading=heading;group.rotation.y=heading;
+ actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
+ if(!moved){
+  ud.rakeNavigationMode='triangle-turn-blocked';
+  ud.rakeTriangleReplanAt=Math.min(ud.rakeTriangleReplanAt||0,elapsed);
+  return false;
+ }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- actor.heading=Math.atan2(tx,tz);group.rotation.y=actor.heading;actor.steerX=tx/waypointDistance;actor.steerZ=tz/waypointDistance;
- ud.rakeNavigationMode='triangle-pathfinding';return true;
+ ud.rakeNavigationMode='triangle-pathfinding-smooth';return true;
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding,minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
