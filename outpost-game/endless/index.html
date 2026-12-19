@@ -240,24 +240,24 @@ function rakeMaskGuideDirection(actor,goal,agentRadius){
  if(!cached?.hit||!cached.points?.length)return null;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,targetDistance=Math.hypot(dx,dz);
  if(targetDistance<.001)return null;
- // Rank all ray origins cheaply, then collision-test only the best three.
- // This avoids doing a dozen multi-sample floor/obstacle scans every frame.
+ // Every candidate is the reverse of a fixed-origin ray: from Rake back
+ // toward that ray's anchored mask point. Try all useful rays, not just 3,
+ // so one blocked anchor cannot freeze the Rake.
  const ranked=[];
  for(const point of cached.points){
-  // Use the ray's own direction as the steering vector (reverse it,
-  // because the visible ray points from the fixed mask origin toward Rake).
-  const vx=-point.rayDirX,vz=-point.rayDirZ,len=point.distance;
-  if(len<.05)continue;
-  const progress=(vx*dx+vz*dz)/(targetDistance);
+  const vx=-point.rayDirX,vz=-point.rayDirZ,len=Math.hypot(point.x-actor.pos.x,point.z-actor.pos.z);
+  if(len<.2)continue;
+  const progress=(vx*dx+vz*dz)/targetDistance;
+  if(progress<=.04)continue;
   ranked.push({point,vx,vz,len,score:progress*len});
  }
  ranked.sort((a,b)=>b.score-a.score);
- const count=Math.min(3,ranked.length);
- for(let i=0;i<count;i++){
-  const c=ranked[i],nx=actor.pos.x+c.vx*Math.min(3.5,c.len),nz=actor.pos.z+c.vz*Math.min(3.5,c.len);
+ for(const c of ranked){
+  const clear=Math.min(3.5,c.len);
+  const nx=actor.pos.x+c.vx*clear,nz=actor.pos.z+c.vz*clear;
   if(!rakeMaskSegmentClear(actor.pos.x,actor.pos.z,nx,nz))continue;
   if(!rakeCandidateSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius,actor.group.position.y||0))continue;
-  return {heading:Math.atan2(c.vx,c.vz),clear:Math.min(3.5,c.len),score:c.score,sourceRay:c.point.anchorKey};
+  return {heading:Math.atan2(c.vx,c.vz),clear,score:c.score,sourceRay:c.point.anchorKey};
  }
  return null;
 }
@@ -337,11 +337,18 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const previous=Number.isFinite(ud.rakeMaskHeading)?ud.rakeMaskHeading:(Number.isFinite(actor.heading)?actor.heading:guide.heading);
  const delta=Math.atan2(Math.sin(guide.heading-previous),Math.cos(guide.heading-previous));
  const turnBlend=1-Math.exp(-Math.max(frameDt,.001)*7.5);
- const heading=previous+delta*turnBlend;
+ const smoothedHeading=previous+delta*turnBlend;
  const step=Math.min(speed*frameDt,guide.clear,distance);
- const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
+ // Prefer the interpolated turn when it is clear; if that arc cuts off the
+ // selected ray corridor, immediately use the validated ray direction.
+ let heading=smoothedHeading;
+ let nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
  if(!rakeMaskSegmentClear(p.x,p.z,nx,nz)||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
-  ud.rakeNavigationMode='mask-raycast-path-blocked';return false;
+  heading=guide.heading;
+  nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
+  if(!rakeMaskSegmentClear(p.x,p.z,nx,nz)||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
+   ud.rakeNavigationMode='mask-raycast-path-blocked';return false;
+  }
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  ud.rakeMaskHeading=heading;actor.heading=heading;group.rotation.y=heading;
