@@ -192,23 +192,41 @@ function rakeMaskFloorHit(x,z){
  return hit.length?hit[0]:null;
 }
 const rakeMaskSensorCache=new WeakMap();
+const rakeMaskAnchorCache=new Map();
+const rakeMaskAnchorGizmos=new Map();
+const RAKE_MASK_ANCHOR_SPACING=3.5;
+function updateRakeMaskAnchorGizmo(key,origin){
+ let line=rakeMaskAnchorGizmos.get(key);
+ if(!line){
+  const geometry=new THREE.BufferGeometry();
+  const material=new THREE.LineBasicMaterial({color:0x35ff8a,depthTest:false,transparent:true,opacity:.95});
+  line=new THREE.Line(geometry,material);line.frustumCulled=false;line.renderOrder=999;
+  rakeMaskAnchorGizmos.set(key,line);scene.add(line);
+ }
+ line.visible=rakeRayGizmosVisible;
+ line.geometry.setFromPoints([origin,new THREE.Vector3(origin.x,origin.y+2.5,origin.z)]);
+}
 function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=null,targetRef=null){
- // Vertical sensor rays rise from nearby points on the blue floor mask.
- // The Rake follows the valid mask points; rays never aim at the Rake model.
+ // Probe a fixed world-space grid. Each ray stays anchored to its original
+ // floor-mask coordinate instead of orbiting around the moving Rake.
  const cached=rakeMaskSensorCache.get(actor);
  if(cached&&elapsed<cached.nextAt&&Math.hypot(x-cached.x,z-cached.z)<.3)return cached.hit;
- let rayIndex=0;
- const ringRadius=3.5,probeCount=12,points=[];
- for(let i=0;i<probeCount;i++){
-  const angle=i*Math.PI*2/probeCount,px=x+Math.sin(angle)*ringRadius,pz=z+Math.cos(angle)*ringRadius;
-  const floorHit=rakeMaskFloorHit(px,pz);
-  if(!floorHit){const stale=rakeRayGizmoLines[rayIndex];if(stale)stale.visible=false;rayIndex++;continue;}
-  const origin=floorHit.point;
-  points.push({x:origin.x,z:origin.z,distance:ringRadius,angle});
-  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,origin.x,origin.y+2.5,origin.z,true,true,origin);
-  rayIndex++;
+ const spacing=RAKE_MASK_ANCHOR_SPACING,gx=Math.round(x/spacing),gz=Math.round(z/spacing),points=[];
+ for(let oz=-2;oz<=2;oz++)for(let ox=-2;ox<=2;ox++){
+  const ax=gx+ox,az=gz+oz,px=ax*spacing,pz=az*spacing,dx=px-x,dz=pz-z;
+  if(dx*dx+dz*dz>7.25*7.25)continue;
+  const key=ax+','+az;
+  let anchor=rakeMaskAnchorCache.get(key);
+  if(!anchor||elapsed>=anchor.nextAt){
+   const floorHit=rakeMaskFloorHit(px,pz);
+   anchor=floorHit?{x:floorHit.point.x,y:floorHit.point.y,z:floorHit.point.z,nextAt:elapsed+.8}:{x:px,y:0,z:pz,missing:true,nextAt:elapsed+.8};
+   rakeMaskAnchorCache.set(key,anchor);
+  }
+  if(anchor.missing)continue;
+  points.push({x:anchor.x,z:anchor.z,distance:Math.hypot(dx,dz),angle:Math.atan2(dx,dz),anchorKey:key});
+  if(rakeRayGizmosVisible)updateRakeMaskAnchorGizmo(key,new THREE.Vector3(anchor.x,anchor.y,anchor.z));
+  else {const line=rakeMaskAnchorGizmos.get(key);if(line)line.visible=false;}
  }
- if(rakeRayGizmosVisible)hideUnusedRakeRayGizmos(rayIndex);
  const hit=points.length>0;
  rakeMaskSensorCache.set(actor,{x,z,hit,points,nextAt:elapsed+.12});
  return hit;
@@ -539,7 +557,7 @@ const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3'
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeRayGizmosVisible=!rakeRayGizmosVisible;for(const line of rakeRayGizmoLines)line.visible=rakeRayGizmosVisible;notice('RAKE RAY GIZMOS '+(rakeRayGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeRayGizmosVisible=!rakeRayGizmosVisible;for(const line of rakeRayGizmoLines)line.visible=rakeRayGizmosVisible;for(const line of rakeMaskAnchorGizmos.values())line.visible=rakeRayGizmosVisible;notice('RAKE RAY GIZMOS '+(rakeRayGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
