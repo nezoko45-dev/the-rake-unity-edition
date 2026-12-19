@@ -176,15 +176,18 @@ function rakeTriangleAt(x,z){
 const rakeMaskRaycaster=new THREE.Raycaster();
 const rakeMaskRayOrigin=new THREE.Vector3();
 const rakeMaskRayDirection=new THREE.Vector3();
+const rakeMaskRayDown=new THREE.Vector3(0,-1,0);
 const rakeMaskRayTargets=[];
 function rakeMaskFloorHit(x,z){
- rakeMaskRayTargets.length=0;
- for(const chunk of chunkMap.values())if(chunk.navMesh)rakeMaskRayTargets.push(chunk.navMesh);
- if(!rakeMaskRayTargets.length)return null;
- rakeMaskRaycaster.set(new THREE.Vector3(x,1200,z),new THREE.Vector3(0,-1,0));
+ // Only test the one streamed chunk directly beneath this sample.
+ // Never raycast against every loaded mask across the forest.
+ const cx=Math.floor(x/CHUNK),cz=Math.floor(z/CHUNK),chunk=chunkMap.get(cx+','+cz);
+ if(!chunk?.navMesh)return null;
+ rakeMaskRayOrigin.set(x,1200,z);
+ rakeMaskRaycaster.set(rakeMaskRayOrigin,rakeMaskRayDown);
  rakeMaskRaycaster.far=2400;
- const hits=rakeMaskRaycaster.intersectObjects(rakeMaskRayTargets,false);
- return hits.length?hits[0]:null;
+ const hit=rakeMaskRaycaster.intersectObject(chunk.navMesh,false);
+ return hit.length?hit[0]:null;
 }
 function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z){
  // The blue floor mask emits rays inward from points surrounding the Rake.
