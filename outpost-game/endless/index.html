@@ -342,7 +342,13 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  if(distance<.18){ud.rakeNavigationMode='mask-raycast-target-reached';return false}
  // Use the nearby mask-origin rays only; no Rake-origin steering fan.
  const guide=rakeMaskGuideDirection(actor,destination,agentRadius);
- if(!guide){ud.rakeNavigationMode='mask-raycast-no-clear-corridor';return false}
+ // The fixed-origin mask rays are the primary steering input. If every nearby
+ // ray is blocked or points away from the target, keep the Rake moving with
+ // the existing lightweight obstacle-clearance steering instead of freezing.
+ if(!guide){
+  ud.rakeNavigationMode='mask-raycast-fallback';
+  return scoreRakeDirection(actor,destination,frameDt,speed,agentRadius);
+ }
  const previous=Number.isFinite(ud.rakeMaskHeading)?ud.rakeMaskHeading:(Number.isFinite(actor.heading)?actor.heading:guide.heading);
  const delta=Math.atan2(Math.sin(guide.heading-previous),Math.cos(guide.heading-previous));
  const turnBlend=1-Math.exp(-Math.max(frameDt,.001)*7.5);
@@ -356,7 +362,8 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
   heading=guide.heading;
   nx=p.x+Math.sin(heading)*step;nz=p.z+Math.cos(heading)*step;
   if(!rakeMaskSegmentClear(p.x,p.z,nx,nz)||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
-   ud.rakeNavigationMode='mask-raycast-path-blocked';return false;
+   ud.rakeNavigationMode='mask-raycast-fallback';
+   return scoreRakeDirection(actor,destination,frameDt,speed,agentRadius);
   }
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
