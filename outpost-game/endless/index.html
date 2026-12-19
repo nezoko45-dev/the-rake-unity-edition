@@ -256,6 +256,32 @@ function rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle,force=
  if(scanNow.head>=scanNow.queue.length)scanNow.complete=true;
  return rakeTriangleMap.get(scanNow.bestId)||startNode;
 }
+function rakeMaskGuideDirection(actor,goal,maxDistance,agentRadius){
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,targetDistance=Math.hypot(dx,dz);
+ if(targetDistance<.001)return null;
+ const direct=Math.atan2(dx,dz),rayAngles=[0];
+ // The blue mask probes outward from the Rake in a fan. A ray is usable only
+ // while the mask exists beneath it and the full corridor is obstacle-clear.
+ for(let a=15;a<=165;a+=15){rayAngles.push(a,-a)}
+ let best=null;
+ for(const offset of rayAngles){
+  const heading=direct+offset*Math.PI/180,sx=Math.sin(heading),sz=Math.cos(heading);
+  let clear=0;
+  for(let d=.45;d<=maxDistance+.001;d+=.45){
+   const x=p.x+sx*d,z=p.z+sz*d;
+   const floorHit=rakeMaskFloorHit(x,z);
+   if(!floorHit||!obstacleClear(x,z,agentRadius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),agentRadius,1.9))break;
+   clear=d;
+  }
+  if(clear<.45)continue;
+  const endX=p.x+sx*clear,endZ=p.z+sz*clear;
+  if(!rakeMaskSegmentClear(p.x,p.z,endX,endZ)||!rakeCandidateSegmentClear(p.x,p.z,endX,endZ,agentRadius,actor.group.position.y||0))continue;
+  const progress=(endX-p.x)*dx/targetDistance+(endZ-p.z)*dz/targetDistance;
+  const score=progress-clear*.035;
+  if(!best||score>best.score)best={heading,clear,score,offset};
+ }
+ return best;
+}
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -272,9 +298,11 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  }
  const dx=destination.x-p.x,dz=destination.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.18){ud.rakeNavigationMode='mask-raycast-target-reached';return false}
- // No alignment-based steering: face the current destination directly.
- const heading=Math.atan2(dx,dz);
- const step=Math.min(speed*frameDt,distance);
+ // The mask's ray fan finds connected floor corridors around every cutout.
+ // It selects the clearest ray that still makes the most progress to target.
+ const guide=rakeMaskGuideDirection(actor,destination,Math.min(7,Math.max(3,distance)),agentRadius);
+ if(!guide){ud.rakeNavigationMode='mask-raycast-no-clear-corridor';return false}
+ const heading=guide.heading,step=Math.min(speed*frameDt,guide.clear,distance);
  const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
  if(!rakeMaskSegmentClear(p.x,p.z,nx,nz)||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
   ud.rakeNavigationMode='mask-raycast-path-blocked';return false;
@@ -282,7 +310,7 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  actor.heading=heading;group.rotation.y=heading;
  actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- ud.rakeNavigationMode=recovering?'mask-raycast-recovery':'mask-raycast-pursuit';
+ ud.rakeNavigationMode=recovering?'mask-raycast-recovery':'mask-raycast-object-detour';
  return true;
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
