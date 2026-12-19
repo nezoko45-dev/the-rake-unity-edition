@@ -128,31 +128,44 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12){ud.rakeNavigationMode='midpoint-arrived';return false}
  const forwardX=dx/distance,forwardZ=dz/distance,leftX=-forwardZ,leftZ=forwardX;
- const lookAhead=Math.min(7,Math.max(3,distance)),scanEnd=Math.min(distance,lookAhead+2),near=rakeNearbyObstacles(p.x,p.z,p.x+forwardX*scanEnd,p.z+forwardZ*scanEnd,7);
- let left=null,right=null;
+ const lookAhead=Math.min(7,Math.max(3,distance)),scanEnd=Math.min(distance,lookAhead+2);
+ const near=rakeNearbyObstacles(p.x,p.z,p.x+forwardX*scanEnd,p.z+forwardZ*scanEnd,8);
+ const relevant=[];
  for(const o of near){
   const ox=o.x-p.x,oz=o.z-p.z,along=ox*forwardX+oz*forwardZ,lateral=ox*leftX+oz*leftZ;
   if(along<-.5||along>scanEnd+2)continue;
-  const clearance=rakeObstacleAvoidRadius(o,agentRadius);
-  if(Math.abs(lateral)>clearance+4.5)continue;
-  const candidate={along,lateral,clearance};
-  if(lateral>=0){if(!left||along<left.along)left=candidate}
-  else if(!right||along<right.along)right=candidate;
+  const clearance=rakeObstacleAvoidRadius(o,agentRadius)+.18;
+  if(Math.abs(lateral)>clearance+5)continue;
+  relevant.push({along,lateral,clearance});
  }
- let offset=0,mode='midpoint-direct';
- if(left&&right){
-  const leftInner=left.lateral-left.clearance,rightInner=right.lateral+right.clearance;
-  offset=(leftInner+rightInner)*.5;mode='midpoint-between-obstacles';
- }else if(left){
-  offset=Math.min(3.2,left.lateral-left.clearance-1.15);mode='midpoint-left-clearance';
- }else if(right){
-  offset=Math.max(-3.2,right.lateral+right.clearance+1.15);mode='midpoint-right-clearance';
+ // Build candidate lanes from the midpoint of each obstacle's safe boundary.
+ // Test the complete short movement segment before committing to any lane.
+ const offsets=[0];
+ for(const o of relevant){
+  offsets.push(o.lateral-o.clearance-.35,o.lateral+o.clearance+.35);
  }
- const waypointDistance=Math.min(lookAhead,distance),waypointX=p.x+forwardX*waypointDistance+leftX*offset,waypointZ=p.z+forwardZ*waypointDistance+leftZ*offset;
- const steerX=waypointX-p.x,steerZ=waypointZ-p.z,steerLength=Math.hypot(steerX,steerZ)||1,yaw=Math.atan2(steerX/steerLength,steerZ/steerLength);
- const step=Math.min(speed*frameDt,distance),nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='midpoint-step-blocked';return false}
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=yaw;group.rotation.y=yaw;actor.steerX=Math.sin(yaw);actor.steerZ=Math.cos(yaw);ud.rakeNavigationMode=mode;return true;
+ // When obstacles form a narrow corridor, include its center as a candidate.
+ const left=relevant.filter(o=>o.lateral>=0).sort((a,b)=>a.along-b.along)[0];
+ const right=relevant.filter(o=>o.lateral<0).sort((a,b)=>a.along-b.along)[0];
+ if(left&&right)offsets.push(((left.lateral-left.clearance)+(right.lateral+right.clearance))*.5);
+ const unique=[...new Set(offsets.map(v=>THREE.MathUtils.clamp(v,-5,5).toFixed(3)))].map(Number).sort((a,b)=>Math.abs(a)-Math.abs(b));
+ const step=Math.min(speed*frameDt,distance),waypointDistance=Math.min(lookAhead,distance);
+ let chosen=null,chosenMode='midpoint-step-blocked';
+ for(const offset of unique){
+  const waypointX=p.x+forwardX*waypointDistance+leftX*offset;
+  const waypointZ=p.z+forwardZ*waypointDistance+leftZ*offset;
+  const sx=waypointX-p.x,sz=waypointZ-p.z,len=Math.hypot(sx,sz)||1;
+  const yaw=Math.atan2(sx/len,sz/len);
+  const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
+  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0))continue;
+  chosen={nx,nz,yaw,offset};break;
+ }
+ if(!chosen){ud.rakeNavigationMode='midpoint-step-blocked';return false}
+ p.x=chosen.nx;p.z=chosen.nz;group.position.x=chosen.nx;group.position.z=chosen.nz;
+ actor.heading=chosen.yaw;group.rotation.y=chosen.yaw;
+ actor.steerX=Math.sin(chosen.yaw);actor.steerZ=Math.cos(chosen.yaw);
+ ud.rakeNavigationMode=Math.abs(chosen.offset)<.01?'midpoint-direct':(chosen.offset>0?'midpoint-left-clearance':'midpoint-right-clearance');
+ return true;
 }
 // Firetower materials, walkable surfaces, and beam collision records.
 const firetowerMaterial=mat(0x514638),firetowerDark=mat(0x292722),firetowerDeck=mat(0x765d3e);
