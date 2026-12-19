@@ -148,19 +148,30 @@ function rakeMaskGuideDirection(actor,goal,agentRadius){
  if(!cached?.hit||!cached.points?.length)return null;
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,targetDistance=Math.hypot(dx,dz);
  if(targetDistance<.001)return null;
- const ranked=[];
- for(const point of cached.points){
-  const vx=-point.rayDirX,vz=-point.rayDirZ,len=Math.hypot(point.x-actor.pos.x,point.z-actor.pos.z);
-  if(len<.2)continue;
-  const progress=(vx*dx+vz*dz)/targetDistance;
-  if(progress<=.04)continue;
-  ranked.push({point,vx,vz,len,score:progress*len});
- }
- ranked.sort((a,b)=>b.score-a.score);
- for(const c of ranked){
-  const clear=Math.min(3.5,c.len),nx=actor.pos.x+c.vx*clear,nz=actor.pos.z+c.vz*clear;
-  if(!rakeActorSegmentClear(actor,actor.pos.x,actor.pos.z,nx,nz,agentRadius,actor.group.position.y||0))continue;
-  return {heading:Math.atan2(c.vx,c.vz),clear,score:c.score,sourceRay:c.point.anchorKey};
+ const fx=dx/targetDistance,fz=dz/targetDistance,ud=actor.group.userData||(actor.group.userData={});
+ // Commit to one detour side. Never compare/blend left and right in the same pass.
+ let side=ud.rakeRayDetourSide||1;
+ for(let attempt=0;attempt<2;attempt++){
+  const ranked=[];
+  for(const point of cached.points){
+   const vx=-point.rayDirX,vz=-point.rayDirZ,len=Math.hypot(point.x-actor.pos.x,point.z-actor.pos.z);
+   if(len<.2)continue;
+   const sideAmount=fx*vz-fz*vx;
+   if(sideAmount*side<=.035)continue;
+   const progress=(vx*fx+vz*fz);
+   // Permit a short sideways/backward move to get around a concave corner.
+   if(progress<-.35)continue;
+   ranked.push({point,vx,vz,len,score:progress*len+Math.abs(sideAmount)*.8});
+  }
+  ranked.sort((a,b)=>b.score-a.score);
+  for(const c of ranked){
+   const clear=Math.min(3.5,c.len),nx=actor.pos.x+c.vx*clear,nz=actor.pos.z+c.vz*clear;
+   if(!rakeActorSegmentClear(actor,actor.pos.x,actor.pos.z,nx,nz,agentRadius,actor.group.position.y||0))continue;
+   ud.rakeRayDetourSide=side;
+   return {heading:Math.atan2(c.vx,c.vz),clear,score:c.score,sourceRay:c.point.anchorKey,side};
+  }
+  // The committed side has no valid ray: only now try the opposite side.
+  side=-side;
  }
  return null;
 }
@@ -179,6 +190,7 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
   actor.heading=directHeading;group.rotation.y=directHeading;
   actor.steerX=dx/distance;actor.steerZ=dz/distance;
   ud.rakeNavigationMode='direct-target-chase';
+  ud.rakeRayDetourSide=0;
   rakeMaskRaycastAtRake(actor,p.x,p.z);
   return true;
  }
