@@ -120,7 +120,7 @@ function rebuildRakeChunkMasks(){
  }
  if(rake?.userData){rake.userData.rakeTriangleRoute=null;rake.userData.rakeTriangleIndex=0;rake.userData.rakeTriangleReplanAt=0}
 }
-functionfunction buildRakeChunkMask(chunk){
+function buildRakeChunkMask(chunk){
  const ids=[],positions=[],minX=chunk.cx*CHUNK,minZ=chunk.cz*CHUNK,s=RAKE_NAV_CELL;
  // Every registered obstacle participates. No type/source allow-list:
  // trees, rocks, imported cutouts, supports, and future registered props
@@ -159,7 +159,8 @@ functionfunction buildRakeChunkMask(chunk){
  }
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
  const mesh=new THREE.Mesh(geometry,rakeMaskMaterial);mesh.frustumCulled=true;scene.add(mesh);chunk.items.push(mesh);chunk.navIds=ids;chunk.navMesh=mesh;
-}n rakeTriangleNeighbors(node){
+}
+function rakeTriangleNeighbors(node){
  const {ix,iz,half}=node;
  return half===0?[rakeTriangleId(ix,iz,1),rakeTriangleId(ix+1,iz,1),rakeTriangleId(ix,iz-1,1)]:[rakeTriangleId(ix,iz,0),rakeTriangleId(ix-1,iz,0),rakeTriangleId(ix,iz+1,0)];
 }
