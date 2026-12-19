@@ -192,69 +192,48 @@ function walkablePoint(x,z){return !blocked(x,z)}
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const targetY=-.035+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
 
+let rakeBlueMeshNav=null;
+function rakeGetBlueMeshNav(){
+ const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;
+ mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
+ if(rakeBlueMeshNav?.mesh===mesh&&rakeBlueMeshNav.stamp===stamp)return rakeBlueMeshNav;
+ const nodes=[],edgeMap=new Map(),cell=2,grid=new Map(),keyEdge=(a,b)=>{const p=[Math.round(a.x*1000),Math.round(a.z*1000)],q=[Math.round(b.x*1000),Math.round(b.z*1000)];return p[0]<q[0]||p[0]===q[0]&&p[1]<=q[1]?p.join(',')+'|'+q.join(','):q.join(',')+'|'+p.join(',')};
+ const count=ix?ix.count:a.count;
+ for(let i=0;i+2<count;i+=3){const tri=[];for(let k=0;k<3;k++){const vi=ix?ix.getX(i+k):i+k;tri.push(new THREE.Vector3().fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld))}
+  const [p,q,r]=tri;if(Math.abs((q.x-p.x)*(r.z-p.z)-(q.z-p.z)*(r.x-p.x))<1e-8)continue;
+  const n={id:nodes.length,tri,x:(p.x+q.x+r.x)/3,z:(p.z+q.z+r.z)/3,edges:[],minX:Math.min(p.x,q.x,r.x),maxX:Math.max(p.x,q.x,r.x),minZ:Math.min(p.z,q.z,r.z),maxZ:Math.max(p.z,q.z,r.z)};nodes.push(n);
+  for(const [u,v] of [[p,q],[q,r],[r,p]]){const key=keyEdge(u,v),old=edgeMap.get(key),mx=(u.x+v.x)/2,mz=(u.z+v.z)/2;if(old!==undefined){nodes[old].edges.push({id:n.id,x:mx,z:mz});n.edges.push({id:old,x:mx,z:mz})}else edgeMap.set(key,n.id)}
+  for(let x=Math.floor(n.minX/cell);x<=Math.floor(n.maxX/cell);x++)for(let z=Math.floor(n.minZ/cell);z<=Math.floor(n.maxZ/cell);z++){const k=x+','+z;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(n.id)}
+ }
+ return rakeBlueMeshNav={mesh,stamp,nodes,grid,cell};
+}
+function rakeBlueTriangleAt(x,z,nav){for(const id of nav.grid.get(Math.floor(x/nav.cell)+','+Math.floor(z/nav.cell))||[]){const n=nav.nodes[id],[a,b,c]=n.tri,den=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z);if(Math.abs(den)<1e-10)continue;const u=((b.z-c.z)*(x-c.x)+(c.x-b.x)*(z-c.z))/den,v=((c.z-a.z)*(x-c.x)+(a.x-c.x)*(z-c.z))/den,w=1-u-v;if(u>=-1e-5&&v>=-1e-5&&w>=-1e-5)return id}return -1}
+function rakeBlueNearestTriangle(x,z,nav){let id=-1,best=Infinity;for(const n of nav.nodes){const d=(n.x-x)**2+(n.z-z)**2;if(d<best){best=d;id=n.id}}return id}
 function movePath(actor,speed,dt){
- const goal=actor?.pathGoal;
- if(!actor?.pos||!actor.group||!goal)return false;
- const p=actor.pos,ud=actor.userData||(actor.userData={});
+ const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;
+ const nav=rakeGetBlueMeshNav(),p=actor.pos,ud=actor.userData||(actor.userData={}),fd=Math.min(Math.max(dt||0,0),.05);
+ if(!nav||fd<=0||speed<=0)return false;
+ const state=ud.blueMeshFollow||(ud.blueMeshFollow={current:-1,next:-1,previous:-1,edge:null});
+ let current=rakeBlueTriangleAt(p.x,p.z,nav);
+ if(current<0){actor.obstacleCandidateStatus='OFF_BLUE_MESH_NO_CURRENT_TRIANGLE';return false}
+ const targetId=rakeBlueTriangleAt(goal.x,goal.z,nav),nearestId=targetId>=0?targetId:rakeBlueNearestTriangle(goal.x,goal.z,nav),goalTri=nav.nodes[nearestId];
+ if(!goalTri)return false;
+ if(state.current!==current){state.current=current;state.next=-1;state.edge=null}
  const remaining=Math.hypot(goal.x-p.x,goal.z-p.z);
- if(remaining<.18){actor.obstacleCandidateStatus='at-target';return false;}
- const frameDt=Math.min(Math.max(dt||0,0),.05),step=Math.min(Math.max(0,speed*frameDt),remaining);
- if(step<=.0001)return false;
- if(!actor.isRake){
-  const yaw=Math.atan2(goal.x-p.x,goal.z-p.z),nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
-  if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='blocked-step-rejected';return false;}
-  p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=yaw;return true;
+ if(current===goalTri.id){
+  state.next=-1;state.edge=null;if(remaining<.18){actor.obstacleCandidateStatus='at-target';return false}
+  const step=Math.min(speed*fd,remaining),vx=(goal.x-p.x)/remaining,vz=(goal.z-p.z)/remaining;
+  p.x+=vx*step;p.z+=vz*step;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=Math.atan2(vx,vz);actor.obstacleCandidateStatus='BLUE_MESH_TARGET_TRIANGLE';return true;
  }
- const rayLock=ud.floorRayLock||(ud.floorRayLock={heading:null,offMask:false,side:1});
- const targetYaw=Math.atan2(goal.x-p.x,goal.z-p.z);
- const underfoot=!!rakeFloorMaskProbe(actor,0,0);
- const ring=rakeFloorMaskRing(actor,targetYaw,1.55,16);
- // Keep a committed tangent heading until a downward ray reacquires the mask.
- if(rayLock.heading!==null&&rayLock.offMask){
-  if(!underfoot){
-   const yaw=rayLock.heading,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
-   if(blocked(nx,nz,.58)){rayLock.side=-(rayLock.side||1);actor.obstacleCandidateStatus='RAYCAST_TANGENT_BLOCKED_SWITCH_NEXT_PASS';return false;}
-   p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=yaw;
-   actor.obstacleCandidateStatus='RAYCAST_OFF_MASK_DIRECTION_LOCKED';return true;
-  }
-  rayLock.heading=null;rayLock.offMask=false;
-  const liveTarget=actor.target?.alive?actor.target:null;
-  if(liveTarget){goal.x=liveTarget.pos.x;goal.z=liveTarget.pos.z;actor.pathGoal={x:goal.x,z:goal.z};}
+ if(state.next<0||!nav.nodes[current].edges.some(e=>e.id===state.next)){
+  let best=null,bestScore=Infinity;
+  for(const edge of nav.nodes[current].edges){const n=nav.nodes[edge.id],score=Math.hypot(n.x-goalTri.x,n.z-goalTri.z)+(edge.id===state.previous?.35:0);if(score<bestScore){bestScore=score;best=edge}}
+  if(!best){actor.obstacleCandidateStatus='BLUE_MESH_TRIANGLE_DEAD_END';return false}
+  state.next=best.id;state.edge={x:best.x,z:best.z};
  }
- // Test the actual floor-mask mesh vertically at a point ahead. This avoids
- // the old shallow diagonal ray, which could hit floor beneath the Rake and
- // falsely report that the entire route was clear.
- const directProbeDistance=Math.max(1.25,Math.min(2.5,remaining));
- const directMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(targetYaw)*directProbeDistance,Math.cos(targetYaw)*directProbeDistance);
- const needsDetour=!directMaskHit||ring.frontGap;
- let yaw=targetYaw;
- if(needsDetour){
-  // Commit to exactly one tangent side. Do not test the other side this pass.
-  const side=rayLock.side||1;
-  const tangentYaw=targetYaw+side*Math.PI*.5;
-  const tangentProbeDistance=1.8;
-  const tangentMaskHit=!!rakeFloorMaskProbe(actor,Math.sin(tangentYaw)*tangentProbeDistance,Math.cos(tangentYaw)*tangentProbeDistance);
-  const nx=p.x+Math.sin(tangentYaw)*step,nz=p.z+Math.cos(tangentYaw)*step;
-  if(blocked(nx,nz,.58)){
-   rayLock.side=-side;
-   actor.obstacleCandidateStatus='RAYCAST_TANGENT_BLOCKED_SWITCH_NEXT_PASS';
-   return false;
-  }
-  yaw=tangentYaw;
-  // If already off the mask, lock this heading even when the tangent probe
-  // also misses; keep moving until the underfoot probe detects reacquisition.
-  if(!underfoot||(!directMaskHit&&!tangentMaskHit)){
-   rayLock.heading=yaw;rayLock.offMask=true;
-  }
-  actor.obstacleCandidateStatus=underfoot?'RAYCAST_RING_TANGENT_STEER':'RAYCAST_OFF_MASK_DIRECTION_LOCKED';
- }else{
-  rayLock.heading=null;rayLock.offMask=false;
-  actor.obstacleCandidateStatus='RAYCAST_DIRECT_FLOOR_MASK_HIT';
- }
- const nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step;
- if(blocked(nx,nz,.58)){actor.obstacleCandidateStatus='RAYCAST_COLLISION_GUARD';return false;}
- p.x=nx;p.z=nz;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=yaw;
- return true;
+ const dx=state.edge.x-p.x,dz=state.edge.z-p.z,d=Math.hypot(dx,dz);
+ if(d<=Math.max(.12,speed*fd)){p.x=state.edge.x;p.z=state.edge.z;state.previous=current;state.current=state.next;state.next=-1;state.edge=null;actor.group.position.set(p.x,p.y,p.z);actor.obstacleCandidateStatus='BLUE_MESH_NEXT_TRIANGLE';return true}
+ const step=Math.min(speed*fd,d),vx=dx/d,vz=dz/d;p.x+=vx*step;p.z+=vz*step;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=Math.atan2(vx,vz);actor.obstacleCandidateStatus='BLUE_MESH_TRIANGLE_FOLLOW';return true;
 }
 function setPath(actor,target){
  if(!actor?.pos||!target||![actor.pos.x,actor.pos.z,target.x,target.z].every(Number.isFinite)){if(actor){actor.pathGoal=null;actor.pathFailed=true}return}
