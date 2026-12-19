@@ -272,13 +272,8 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  }
  const dx=destination.x-p.x,dz=destination.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.18){ud.rakeNavigationMode='mask-raycast-target-reached';return false}
- const desiredHeading=Math.atan2(dx,dz);
- if(!Number.isFinite(actor.heading))actor.heading=group.rotation.y||desiredHeading;
- const headingError=Math.atan2(Math.sin(desiredHeading-actor.heading),Math.cos(desiredHeading-actor.heading));
- const misalignment=Math.min(1,Math.abs(headingError)/Math.PI);
- const correctionRate=1.2+26.8*Math.pow(misalignment,1.35);
- const blend=1-Math.exp(-correctionRate*frameDt);
- const heading=actor.heading+headingError*blend;
+ // No alignment-based steering: face the current destination directly.
+ const heading=Math.atan2(dx,dz);
  const step=Math.min(speed*frameDt,distance);
  const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
  if(!rakeMaskSegmentClear(p.x,p.z,nx,nz)||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
