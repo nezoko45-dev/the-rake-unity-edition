@@ -149,7 +149,17 @@ function rakeMaskGuideDirection(actor,goal,agentRadius){
  const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,targetDistance=Math.hypot(dx,dz);
  if(targetDistance<.001)return null;
  const fx=dx/targetDistance,fz=dz/targetDistance,ud=actor.group.userData||(actor.group.userData={});
- // Commit to one detour side. Never compare/blend left and right in the same pass.
+ // Track actual target-distance progress. If the committed ray side loops
+ // without closing the gap, abandon it and try the other side on this pass.
+ const now=elapsed;
+ if(!Number.isFinite(ud.rakeRayBestDistance)||targetDistance<ud.rakeRayBestDistance-.12){
+  ud.rakeRayBestDistance=targetDistance;
+  ud.rakeRayProgressAt=now;
+ }else if(now-(ud.rakeRayProgressAt||now)>.85){
+  ud.rakeRayDetourSide=-(ud.rakeRayDetourSide||1);
+  ud.rakeRayBestDistance=targetDistance;
+  ud.rakeRayProgressAt=now;
+ }
  let side=ud.rakeRayDetourSide||1;
  for(let attempt=0;attempt<2;attempt++){
   const ranked=[];
@@ -158,20 +168,22 @@ function rakeMaskGuideDirection(actor,goal,agentRadius){
    if(len<.2)continue;
    const sideAmount=fx*vz-fz*vx;
    if(sideAmount*side<=.035)continue;
-   const progress=(vx*fx+vz*fz);
-   // Permit a short sideways/backward move to get around a concave corner.
-   if(progress<-.35)continue;
-   ranked.push({point,vx,vz,len,score:progress*len+Math.abs(sideAmount)*.8});
+   const progress=vx*fx+vz*fz;
+   if(progress<-.65)continue;
+   const clear=Math.min(3.5,len);
+   const endDistance=Math.hypot(goal.x-(actor.pos.x+vx*clear),goal.z-(actor.pos.z+vz*clear));
+   // Prefer the ray that most reduces real target distance, with a small
+   // commitment bonus so the actor does not jitter between nearby anchors.
+   ranked.push({point,vx,vz,len,clear,endDistance,score:(targetDistance-endDistance)+Math.max(0,progress)*.12});
   }
   ranked.sort((a,b)=>b.score-a.score);
   for(const c of ranked){
-   const clear=Math.min(3.5,c.len),nx=actor.pos.x+c.vx*clear,nz=actor.pos.z+c.vz*clear;
+   const nx=actor.pos.x+c.vx*c.clear,nz=actor.pos.z+c.vz*c.clear;
    if(!rakeActorSegmentClear(actor,actor.pos.x,actor.pos.z,nx,nz,agentRadius,actor.group.position.y||0))continue;
    ud.rakeRayDetourSide=side;
-   return {heading:Math.atan2(c.vx,c.vz),clear,score:c.score,sourceRay:c.point.anchorKey,side};
+   return {heading:Math.atan2(c.vx,c.vz),clear:c.clear,score:c.score,sourceRay:c.point.anchorKey,side};
   }
-  // The committed side has no valid ray: only now try the opposite side.
-  side=-side;
+  if(attempt===0)side=-side;
  }
  return null;
 }
