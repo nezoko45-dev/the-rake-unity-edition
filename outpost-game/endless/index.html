@@ -237,9 +237,12 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  let heading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
  const step=Math.min(speed*frameDt,waypointDistance);
  let nx=p.x,nz=p.z,moved=false;
- for(const turnRate of [5.5,11]){
+ // Exponential shortest-angle interpolation smooths frame-to-frame waypoint
+ // changes, keeping the Rake's travel line steady instead of twitching.
+ for(const smoothing of [4.0,6.5]){
   const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
-  const candidateHeading=heading+Math.max(-turnRate*frameDt,Math.min(turnRate*frameDt,delta));
+  const blend=1-Math.exp(-smoothing*frameDt);
+  const candidateHeading=heading+delta*blend;
   const candidateX=p.x+Math.sin(candidateHeading)*step,candidateZ=p.z+Math.cos(candidateHeading)*step;
   if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&rakeSegmentStaysOnMask(p.x,p.z,candidateX,candidateZ)){
    heading=candidateHeading;nx=candidateX;nz=candidateZ;moved=true;break;
