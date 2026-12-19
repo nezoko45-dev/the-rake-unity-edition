@@ -166,8 +166,23 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55){
  if(!route||!route.length){ud.rakeNavigationMode='triangle-no-route';return false}
  let index=Math.min(ud.rakeTriangleIndex||0,route.length-1),node=rakeTriangleMap.get(route[index]);
  while(index<route.length-1&&node&&Math.hypot(node.x-p.x,node.z-p.z)<.85){index++;node=rakeTriangleMap.get(route[index])}
- ud.rakeTriangleIndex=index;
  if(!node){ud.rakeNavigationMode='triangle-route-stale';return false}
+ // Look ahead along the A* triangle corridor and aim for the furthest
+ // waypoint with a clear, walkable straight segment. This skips the
+ // tiny left/right centroid corrections that create visible zigzags.
+ let lookIndex=index,lookNode=node;
+ const lookLimit=Math.min(route.length-1,index+16),lookDistance=8;
+ for(let k=index+1;k<=lookLimit;k++){
+  const candidate=rakeTriangleMap.get(route[k]);if(!candidate)break;
+  const d=Math.hypot(candidate.x-p.x,candidate.z-p.z);
+  if(d>lookDistance)break;
+  if(rakeCandidateSegmentClear(p.x,p.z,candidate.x,candidate.z,agentRadius,group.position.y||0)){
+   lookIndex=k;lookNode=candidate;
+  }
+ }
+ node=lookNode;
+ if(lookIndex>index&&Math.hypot(node.x-p.x,node.z-p.z)<1.05)index=lookIndex;
+ ud.rakeTriangleIndex=index;
  let tx=node.x-p.x,tz=node.z-p.z,waypointDistance=Math.hypot(tx,tz);
  if(waypointDistance<.16&&distance<1.2){ud.rakeNavigationMode='triangle-arrived';return false}
  if(waypointDistance<.16){ud.rakeTriangleIndex=Math.min(index+1,route.length-1);return false}
