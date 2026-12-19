@@ -255,22 +255,29 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const tx=aim.x-p.x,tz=aim.z-p.z,waypointDistance=Math.hypot(tx,tz);
  if(waypointDistance<.18){ud.rakeNavigationMode='triangle-scan-reached';return false}
  const desiredHeading=Math.atan2(tx,tz);
- let heading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
+ // Lock the travel direction for the lifetime of this target-triangle scan.
+ // Scanner refreshes do not reset the lock, so the Rake keeps a steady line
+ // while new far triangles are explored; only a genuinely new target unlocks it.
+ if(ud.rakeHeadingLockTarget!==targetTriangle.id||!Number.isFinite(ud.rakeLockedHeading)){
+  ud.rakeHeadingLockTarget=targetTriangle.id;
+  ud.rakeLockedHeading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
+ }
+ let heading=ud.rakeLockedHeading;
  const step=Math.min(speed*frameDt,waypointDistance);
  let nx=p.x,nz=p.z,moved=false;
- // Slower exponential shortest-angle interpolation makes the Rake hold its
- // travel heading longer, smoothing small waypoint changes into a straighter line.
- // The fallback is only slightly quicker when the preferred step is blocked.
- for(const smoothing of [2.0,3.0]){
+ // Apply small continuous corrections toward the next connected triangle.
+ // If the locked direction is blocked, allow a firmer correction to follow
+ // the mask edge without snapping or abandoning the triangle route.
+ for(const correctionRate of [0.85,1.65]){
   const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
-  const blend=1-Math.exp(-smoothing*frameDt);
+  const blend=1-Math.exp(-correctionRate*frameDt);
   const candidateHeading=heading+delta*blend;
   const candidateX=p.x+Math.sin(candidateHeading)*step,candidateZ=p.z+Math.cos(candidateHeading)*step;
   if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&rakeSegmentStaysOnMask(p.x,p.z,candidateX,candidateZ)){
    heading=candidateHeading;nx=candidateX;nz=candidateZ;moved=true;break;
   }
  }
- actor.heading=heading;group.rotation.y=heading;actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
+ ud.rakeLockedHeading=heading;actor.heading=heading;group.rotation.y=heading;actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
  if(!moved){ud.rakeNavigationMode='triangle-cutout-route-blocked';return false}
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  ud.rakeNavigationMode=targetOnMask?'triangle-cutout-steering':'triangle-cutout-last-valid-steering';
