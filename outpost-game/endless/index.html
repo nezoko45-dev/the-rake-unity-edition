@@ -179,7 +179,7 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const heading=guide.heading;
  const step=Math.min(speed*frameDt,guide.clear,distance);
  const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
+ if(!rakeActorSegmentClear(actor,p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
   ud.rakeNavigationMode='ray-obstacle-fallback';
   return scoreRakeDirection(actor,goal,frameDt,speed,agentRadius);
  }
