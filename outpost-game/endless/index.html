@@ -102,8 +102,7 @@ function makeChunk(cx,cz){
 }
 function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const id of c.navIds||[])rakeTriangleMap.delete(id);if(c.navMesh?.geometry)c.navMesh.geometry.dispose();for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
-/* Lightweight ground navigation: analytic walkability + obstacle checks.
-   No blue floor mesh, generated geometry, point cloud, or mesh sampling. */
+/* Chunked blue navigation surface: mathematical obstacle cutouts and connected-triangle A* routes. */
 
 function rakeTriangleId(ix,iz,half){return ix+','+iz+','+half}
 function rakeTriangleVertices(ix,iz,half){
@@ -120,7 +119,8 @@ function buildRakeChunkMask(chunk){
  const startX=Math.floor(minX/s),startZ=Math.floor(minZ/s),endX=Math.floor((minX+CHUNK)/s),endZ=Math.floor((minZ+CHUNK)/s);
  for(let ix=startX;ix<endX;ix++)for(let iz=startZ;iz<endZ;iz++)for(let half=0;half<2;half++){
   const vertices=rakeTriangleVertices(ix,iz,half),cx=(vertices[0][0]+vertices[1][0]+vertices[2][0])/3,cz=(vertices[0][1]+vertices[1][1]+vertices[2][1])/3;
-  if(!vertices.every(v=>clearPoint(v[0],v[1]))||!clearPoint(cx,cz))continue;
+  const edgeMids=[[ (vertices[0][0]+vertices[1][0])*.5,(vertices[0][1]+vertices[1][1])*.5 ],[ (vertices[1][0]+vertices[2][0])*.5,(vertices[1][1]+vertices[2][1])*.5 ],[ (vertices[2][0]+vertices[0][0])*.5,(vertices[2][1]+vertices[0][1])*.5 ]];
+  if(!vertices.every(v=>clearPoint(v[0],v[1]))||!edgeMids.every(v=>clearPoint(v[0],v[1]))||!clearPoint(cx,cz))continue;
   const id=rakeTriangleId(ix,iz,half),node={id,ix,iz,half,x:cx,z:cz};
   rakeTriangleMap.set(id,node);ids.push(id);
   for(const v of vertices)positions.push(v[0],.018,v[1]);
