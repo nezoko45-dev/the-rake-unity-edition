@@ -212,11 +212,11 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=
  // floor-mask coordinate instead of orbiting around the moving Rake.
  const cached=rakeMaskSensorCache.get(actor);
  if(cached&&elapsed<cached.nextAt&&Math.hypot(x-cached.x,z-cached.z)<.3)return cached.hit;
- const spacing=RAKE_MASK_ANCHOR_SPACING,gx=Math.round(x/spacing),gz=Math.round(z/spacing),points=[];
+ const spacing=RAKE_MASK_ANCHOR_SPACING,gx=Math.round(x/spacing),gz=Math.round(z/spacing),points=[],activeKeys=new Set();
  for(let oz=-2;oz<=2;oz++)for(let ox=-2;ox<=2;ox++){
   const ax=gx+ox,az=gz+oz,px=ax*spacing,pz=az*spacing,dx=px-x,dz=pz-z;
   if(dx*dx+dz*dz>7.25*7.25)continue;
-  const key=ax+','+az;
+  const key=ax+','+az;activeKeys.add(key);
   let anchor=rakeMaskAnchorCache.get(key);
   if(!anchor||elapsed>=anchor.nextAt){
    const floorHit=rakeMaskFloorHit(px,pz);
@@ -230,6 +230,15 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=
   points.push({x:anchor.x,z:anchor.z,distance:Math.hypot(dx,dz),angle:Math.atan2(dx,dz),rayDirX:rayX/rayLength,rayDirZ:rayZ/rayLength,anchorKey:key});
   if(rakeRayGizmosVisible)updateRakeMaskAnchorGizmo(key,new THREE.Vector3(anchor.x,anchor.y,anchor.z),new THREE.Vector3(actor.pos.x,actor.group.position.y+1,actor.pos.z));
   else {const line=rakeMaskAnchorGizmos.get(key);if(line)line.visible=false;}
+ }
+ // Dispose anchors and gizmos that have fallen outside the moving local window.
+ for(const [key,line] of rakeMaskAnchorGizmos){
+  if(activeKeys.has(key))continue;
+  scene.remove(line);
+  line.geometry.dispose();
+  line.material.dispose();
+  rakeMaskAnchorGizmos.delete(key);
+  rakeMaskAnchorCache.delete(key);
  }
  const hit=points.length>0;
  rakeMaskSensorCache.set(actor,{x,z,hit,points,nextAt:elapsed+.12});
