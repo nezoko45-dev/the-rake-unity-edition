@@ -157,6 +157,34 @@ function rakeSegmentStaysOnMask(x1,z1,x2,z2){
  }
  return true;
 }
+function rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle,force=false){
+ const targetId=targetTriangle?.id||'off-mask',scan=ud.rakeTriangleScan;
+ if(force||!scan||scan.targetId!==targetId||elapsed>=scan.refreshAt||!rakeTriangleMap.has(scan.startId)){
+  const dx=destination.x-startNode.x,dz=destination.z-startNode.z,len=Math.hypot(dx,dz)||1;
+  ud.rakeTriangleScan={startId:startNode.id,targetId,queue:[startNode.id],head:0,visited:new Set([startNode.id]),bestId:startNode.id,bestProgress:0,bestLateral:Infinity,dirX:dx/len,dirZ:dz/len,originX:startNode.x,originZ:startNode.z,refreshAt:elapsed+.85,complete:false};
+ }
+ const scanNow=ud.rakeTriangleScan;
+ // Incremental breadth-first scan: inspect a small batch each frame, never
+ // blocking the render loop while exploring the connected blue-mask region.
+ let budget=56;
+ while(budget-->0&&scanNow.head<scanNow.queue.length){
+  const id=scanNow.queue[scanNow.head++],node=rakeTriangleMap.get(id);
+  if(!node)continue;
+  const rx=node.x-scanNow.originX,rz=node.z-scanNow.originZ;
+  const progress=rx*scanNow.dirX+rz*scanNow.dirZ;
+  const lateral=Math.abs(rx*scanNow.dirZ-rz*scanNow.dirX);
+  const targetDistance=Math.hypot(destination.x-scanNow.originX,destination.z-scanNow.originZ);
+  if(progress>scanNow.bestProgress&&progress<=targetDistance+1.5&&lateral<=Math.max(5,progress*.38)){
+   scanNow.bestId=id;scanNow.bestProgress=progress;scanNow.bestLateral=lateral;
+  }
+  for(const nextId of rakeTriangleNeighbors(node)){
+   if(scanNow.visited.has(nextId)||!rakeTriangleMap.has(nextId))continue;
+   scanNow.visited.add(nextId);scanNow.queue.push(nextId);
+  }
+ }
+ if(scanNow.head>=scanNow.queue.length)scanNow.complete=true;
+ return rakeTriangleMap.get(scanNow.bestId)||startNode;
+}
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -166,21 +194,28 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  if(targetTriangle)rakeTargetLastValidTriangle.set(targetKey,targetTriangle);
  else targetTriangle=rakeTargetLastValidTriangle.get(targetKey)||null;
  if(!targetTriangle){ud.rakeNavigationMode='triangle-target-off-mask';return false}
- // Aim at the target's live position while it remains on the mask. If it
- // leaves the mask, hold the last triangle it occupied as the destination.
  const targetOnMask=!!rakeTriangleAt(goal.x,goal.z);
  const destination=targetOnMask?{x:goal.x,z:goal.z}:{x:targetTriangle.x,z:targetTriangle.z};
  const dx=destination.x-p.x,dz=destination.z-p.z,distance=Math.hypot(dx,dz);
- ud.rakeTargetTriangleId=targetTriangle.id;
- ud.rakeTargetOnMask=targetOnMask;
+ ud.rakeTargetTriangleId=targetTriangle.id;ud.rakeTargetOnMask=targetOnMask;
  if(distance<.18){ud.rakeNavigationMode=targetOnMask?'triangle-target-reached':'triangle-last-valid-target';return false}
- const desiredHeading=Math.atan2(dx,dz);
+ const startNode=rakeTriangleAt(p.x,p.z);
+ if(!startNode){ud.rakeNavigationMode='triangle-rake-off-mask';return false}
+ const farthest=rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle);
+ ud.rakeScanFrontier=ud.rakeTriangleScan?.head||0;
+ ud.rakeScanCount=ud.rakeTriangleScan?.visited?.size||0;
+ ud.rakeScanComplete=!!ud.rakeTriangleScan?.complete;
+ const aimDistance=Math.hypot(farthest.x-p.x,farthest.z-p.z);
+ // When the scan's best triangle is already underfoot, aim at the live target
+ // only if the straight segment remains on the blue mask.
+ let aim={x:farthest.x,z:farthest.z};
+ if(aimDistance<.7&&targetOnMask&&rakeSegmentStaysOnMask(p.x,p.z,destination.x,destination.z))aim=destination;
+ const tx=aim.x-p.x,tz=aim.z-p.z,waypointDistance=Math.hypot(tx,tz);
+ if(waypointDistance<.18){ud.rakeNavigationMode='triangle-scan-reached';return false}
+ const desiredHeading=Math.atan2(tx,tz);
  let heading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
- const step=Math.min(speed*frameDt,distance);
+ const step=Math.min(speed*frameDt,waypointDistance);
  let nx=p.x,nz=p.z,moved=false;
- // Direct pursuit: no A*, corridor waypoints, or triangle-by-triangle traversal.
- // Smoothly turn toward the target triangle and keep every movement sample
- // inside the connected blue mask while respecting physical colliders.
  for(const turnRate of [5.5,11]){
   const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
   heading+=Math.max(-turnRate*frameDt,Math.min(turnRate*frameDt,delta));
@@ -189,14 +224,10 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
    nx=candidateX;nz=candidateZ;moved=true;break;
   }
  }
- actor.heading=heading;group.rotation.y=heading;
- actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- if(!moved){
-  ud.rakeNavigationMode='triangle-direct-blocked';
-  return false;
- }
+ actor.heading=heading;group.rotation.y=heading;actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
+ if(!moved){ud.rakeNavigationMode='triangle-scan-blocked';return false}
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- ud.rakeNavigationMode=targetOnMask?'triangle-direct-target':'triangle-last-valid-target';
+ ud.rakeNavigationMode=targetOnMask?'triangle-farthest-scan':'triangle-last-valid-scan';
  return true;
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
@@ -586,6 +617,6 @@ function updatePlayer(dt){
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
 updateChunks();
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · BLUE-MASK TRIANGLES · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-direct-target'?'DIRECT TO TARGET TRIANGLE':navMode==='triangle-last-valid-target'?'LAST VALID TARGET TRIANGLE':navMode==='triangle-direct-blocked'?'DIRECT PATH BLOCKED':navMode==='triangle-target-off-mask'?'TARGET OFF MASK':navMode==='triangle-target-reached'?'AT TARGET TRIANGLE':'IDLE');}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · BLUE-MASK TRIANGLES · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-farthest-scan'?'SCANNING FAR TRIANGLES':navMode==='triangle-last-valid-scan'?'SCANNING FROM LAST VALID TARGET':navMode==='triangle-scan-blocked'?'SCAN PATH BLOCKED':navMode==='triangle-target-off-mask'?'TARGET OFF MASK':navMode==='triangle-scan-reached'?'SCAN DESTINATION REACHED':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
