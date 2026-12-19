@@ -122,10 +122,11 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z){
  const cached=rakeMaskSensorCache.get(actor);
  if(cached&&elapsed<cached.nextAt&&Math.hypot(x-cached.x,z-cached.z)<.3)return cached.hit;
  const spacing=RAKE_MASK_ANCHOR_SPACING,gx=Math.round(x/spacing),gz=Math.round(z/spacing),points=[],activeKeys=new Set();
+ const actorKey=actor.group===rake?'rake':'survivor-'+(actor.id??'unknown'),keyPrefix=actorKey+':';
  for(let oz=-2;oz<=2;oz++)for(let ox=-2;ox<=2;ox++){
   const ax=gx+ox,az=gz+oz,px=ax*spacing,pz=az*spacing,dx=px-x,dz=pz-z;
   if(dx*dx+dz*dz>7.25*7.25)continue;
-  const key=ax+','+az;activeKeys.add(key);
+  const key=keyPrefix+ax+','+az;activeKeys.add(key);
   const anchor={x:px,y:0,z:pz};
   rakeMaskAnchorCache.set(key,anchor);
   const rayX=x-px,rayZ=z-pz,rayLength=Math.hypot(rayX,rayZ)||1;
@@ -134,7 +135,7 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z){
   else {const line=rakeMaskAnchorGizmos.get(key);if(line)line.visible=false;}
  }
  for(const [key,line] of rakeMaskAnchorGizmos){
-  if(activeKeys.has(key))continue;
+  if(!key.startsWith(keyPrefix)||activeKeys.has(key))continue;
   scene.remove(line);line.geometry.dispose();line.material.dispose();
   rakeMaskAnchorGizmos.delete(key);rakeMaskAnchorCache.delete(key);
  }
@@ -411,8 +412,9 @@ function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 const SURVIVOR_MOVE_SPEED=4.1;
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
- const moved=scoreRakeDirection(actor,goal,dt,speed,radius);
+ const moved=scoreRakeTrianglePath(actor,goal,dt,speed,radius,targetRef);
  actor.group.userData.survivorBeamPositionY=actor.group.position.y;
+ actor.group.userData.survivorNavigationMode=actor.group.userData.rakeNavigationMode||'';
  return moved;
 }
 function damage(victim,amount){
@@ -600,6 +602,6 @@ function updatePlayer(dt){
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
 updateChunks();
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · BLUE-MASK RAYCAST · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-farthest-scan'?'SCANNING FAR TRIANGLES':navMode==='triangle-last-valid-scan'?'SCANNING FROM LAST VALID TARGET':navMode==='triangle-scan-blocked'?'SCAN PATH BLOCKED':navMode==='triangle-target-off-mask'?'TARGET OFF MASK':navMode==='mask-detecting-rake-recovery'?'MASK RECOVERY':navMode==='mask-raycast-path-blocked'?'MASK PATH BLOCKED':navMode==='mask-cannot-detect-rake-no-nearby-floor'?'MASK FLOOR NOT FOUND':navMode==='mask-raycast-pursuit'?'MASK TRACKING RAKE':navMode==='mask-raycast-recovery'?'RETURNING TO MASK':navMode==='mask-raycast-target-reached'?'MASK TARGET REACHED':'IDLE');}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · FIXED-ORIGIN RAYS · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-farthest-scan'?'SCANNING FAR TRIANGLES':navMode==='triangle-last-valid-scan'?'SCANNING FROM LAST VALID TARGET':navMode==='triangle-scan-blocked'?'SCAN PATH BLOCKED':navMode==='triangle-target-off-mask'?'TARGET OFF MASK':navMode==='mask-detecting-rake-recovery'?'MASK RECOVERY':navMode==='mask-raycast-path-blocked'?'MASK PATH BLOCKED':navMode==='mask-cannot-detect-rake-no-nearby-floor'?'MASK FLOOR NOT FOUND':navMode==='mask-raycast-pursuit'?'MASK TRACKING RAKE':navMode==='mask-raycast-recovery'?'RETURNING TO MASK':navMode==='mask-raycast-target-reached'?'MASK TARGET REACHED':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
