@@ -255,28 +255,27 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const tx=aim.x-p.x,tz=aim.z-p.z,waypointDistance=Math.hypot(tx,tz);
  if(waypointDistance<.18){ud.rakeNavigationMode='triangle-scan-reached';return false}
  const desiredHeading=Math.atan2(tx,tz);
- // Detect when the target moves onto a different blue-mask triangle.
- // React quickly to that change, then return to slow heading corrections
- // while the target remains on the same triangle.
+ // Keep the fast-turn boost active after a target-triangle change.
+ // The old code boosted for only ONE frame, then immediately slowed down;
+ // its second rate was also unreachable whenever the first candidate worked.
+ ud.rakeSteeringClock=(Number.isFinite(ud.rakeSteeringClock)?ud.rakeSteeringClock:0)+frameDt;
  const targetTriangleChanged=ud.rakeHeadingLockTarget!==targetTriangle.id;
  if(targetTriangleChanged||!Number.isFinite(ud.rakeLockedHeading)){
   ud.rakeHeadingLockTarget=targetTriangle.id;
   ud.rakeLockedHeading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
+  ud.rakeTurnBoostUntil=ud.rakeSteeringClock+.8;
  }
  let heading=ud.rakeLockedHeading;
  const step=Math.min(speed*frameDt,waypointDistance);
  let nx=p.x,nz=p.z,moved=false;
- // Faster turn rates only on a target-triangle transition; otherwise keep
- // the Rake's travel line steady with slower continuous corrections.
- const correctionRates=targetTriangleChanged?[4.0,6.0]:[0.85,1.65];
- for(const correctionRate of correctionRates){
-  const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
-  const blend=1-Math.exp(-correctionRate*frameDt);
-  const candidateHeading=heading+delta*blend;
-  const candidateX=p.x+Math.sin(candidateHeading)*step,candidateZ=p.z+Math.cos(candidateHeading)*step;
-  if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&rakeSegmentStaysOnMask(p.x,p.z,candidateX,candidateZ)){
-   heading=candidateHeading;nx=candidateX;nz=candidateZ;moved=true;break;
-  }
+ const headingError=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
+ const boostActive=ud.rakeSteeringClock< (ud.rakeTurnBoostUntil||0)&&Math.abs(headingError)>.10;
+ const correctionRate=boostActive?14.0:2.4;
+ const blend=1-Math.exp(-correctionRate*frameDt);
+ const candidateHeading=heading+headingError*blend;
+ const candidateX=p.x+Math.sin(candidateHeading)*step,candidateZ=p.z+Math.cos(candidateHeading)*step;
+ if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&rakeSegmentStaysOnMask(p.x,p.z,candidateX,candidateZ)){
+  heading=candidateHeading;nx=candidateX;nz=candidateZ;moved=true;
  }
  ud.rakeLockedHeading=heading;actor.heading=heading;group.rotation.y=heading;actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
  if(!moved){ud.rakeNavigationMode='triangle-cutout-route-blocked';return false}
