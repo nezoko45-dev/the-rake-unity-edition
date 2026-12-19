@@ -207,8 +207,10 @@ function rakeActorSegmentClear(actor,ax,az,bx,bz,radius,baseY){
  return actor.group===rake?rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY):survivorRaySegmentClear(ax,az,bx,bz,radius,baseY);
 }
 function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
+ // The blue floor mask/navmesh has been removed. Do not reject movement
+ // because of its stale walkable flag or bounds; validate real solids only.
  const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.35));
- for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t;if(!groundPointWalkable(x,z)||!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),radius,1.9))return false}
+ for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t;if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),radius,1.9))return false}
  return true;
 }
 const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});let rakeSampleGizmosVisible=false;
