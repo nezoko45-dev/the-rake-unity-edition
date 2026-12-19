@@ -196,7 +196,7 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z){
   const a=i*Math.PI*2/probeCount,px=x+Math.sin(a)*ringRadius,pz=z+Math.cos(a)*ringRadius;
   const floorHit=rakeMaskFloorHit(px,pz);
   if(!floorHit){
-   if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,px,pz,actor.group.position.y+.12,false,true);
+   const stale=rakeRayGizmoLines[rayIndex];if(stale)stale.visible=false;
    rayIndex++;continue;
   }
   rakeMaskRayOrigin.copy(floorHit.point);rakeMaskRayOrigin.y+=.025;
@@ -295,7 +295,6 @@ function rakeMaskGuideDirection(actor,goal,maxDistance,agentRadius){
   const score=progress-clear*.035;
   if(!best||score>best.score)best={heading,clear,score,offset};
  }
- if(rakeRayGizmosVisible)hideUnusedRakeRayGizmos(rayIndex);
  return best;
 }
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
