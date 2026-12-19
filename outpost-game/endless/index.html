@@ -224,7 +224,10 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=
    rakeMaskAnchorCache.set(key,anchor);
   }
   if(anchor.missing)continue;
-  points.push({x:anchor.x,z:anchor.z,distance:Math.hypot(dx,dz),angle:Math.atan2(dx,dz),anchorKey:key});
+  const rayX=actor.pos.x-anchor.x,rayZ=actor.pos.z-anchor.z,rayLength=Math.hypot(rayX,rayZ)||1;
+  // Store the actual fixed-origin-to-Rake ray direction. Steering follows
+  // that same ray backward from the Rake toward its anchored mask origin.
+  points.push({x:anchor.x,z:anchor.z,distance:Math.hypot(dx,dz),angle:Math.atan2(dx,dz),rayDirX:rayX/rayLength,rayDirZ:rayZ/rayLength,anchorKey:key});
   if(rakeRayGizmosVisible)updateRakeMaskAnchorGizmo(key,new THREE.Vector3(anchor.x,anchor.y,anchor.z),new THREE.Vector3(actor.pos.x,actor.group.position.y+1,actor.pos.z));
   else {const line=rakeMaskAnchorGizmos.get(key);if(line)line.visible=false;}
  }
@@ -241,18 +244,20 @@ function rakeMaskGuideDirection(actor,goal,agentRadius){
  // This avoids doing a dozen multi-sample floor/obstacle scans every frame.
  const ranked=[];
  for(const point of cached.points){
-  const vx=point.x-actor.pos.x,vz=point.z-actor.pos.z,len=Math.hypot(vx,vz);
+  // Use the ray's own direction as the steering vector (reverse it,
+  // because the visible ray points from the fixed mask origin toward Rake).
+  const vx=-point.rayDirX,vz=-point.rayDirZ,len=point.distance;
   if(len<.05)continue;
-  const progress=(vx*dx+vz*dz)/(len*targetDistance);
+  const progress=(vx*dx+vz*dz)/(targetDistance);
   ranked.push({point,vx,vz,len,score:progress*len});
  }
  ranked.sort((a,b)=>b.score-a.score);
  const count=Math.min(3,ranked.length);
  for(let i=0;i<count;i++){
-  const c=ranked[i],nx=actor.pos.x+c.vx/c.len*Math.min(3.5,c.len),nz=actor.pos.z+c.vz/c.len*Math.min(3.5,c.len);
+  const c=ranked[i],nx=actor.pos.x+c.vx*Math.min(3.5,c.len),nz=actor.pos.z+c.vz*Math.min(3.5,c.len);
   if(!rakeMaskSegmentClear(actor.pos.x,actor.pos.z,nx,nz))continue;
   if(!rakeCandidateSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius,actor.group.position.y||0))continue;
-  return {heading:Math.atan2(c.vx,c.vz),clear:Math.min(3.5,c.len),score:c.score};
+  return {heading:Math.atan2(c.vx,c.vz),clear:Math.min(3.5,c.len),score:c.score,sourceRay:c.point.anchorKey};
  }
  return null;
 }
