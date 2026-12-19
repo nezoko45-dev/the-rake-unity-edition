@@ -281,13 +281,13 @@ function rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle,force=
 function rakeMaskGuideDirection(actor,goal,maxDistance,agentRadius){
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,targetDistance=Math.hypot(dx,dz);
  if(targetDistance<.001)return null;
- const direct=Math.atan2(dx,dz),rayAngles=[0,30,-30,60,-60,90,-90,120,-120];
- // Compact local fan: avoid dozens of dense floor raycasts every frame.
+ const direct=Math.atan2(dx,dz),rayAngles=[0,35,-35,75,-75,115,-115];
+ // Seven nearby directions with coarse samples keep the scan lightweight.
  let best=null,rayIndex=0;
  for(const offset of rayAngles){
   const heading=direct+offset*Math.PI/180,sx=Math.sin(heading),sz=Math.cos(heading);
   let clear=0,endY=actor.group.position.y+.12,blocked=false;
-  for(let d=.75;d<=maxDistance+.001;d+=.75){
+  for(let d=1.0;d<=maxDistance+.001;d+=1.0){
    const x=p.x+sx*d,z=p.z+sz*d;
    const floorHit=rakeMaskFloorHit(x,z);
    if(!floorHit||!obstacleClear(x,z,agentRadius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),agentRadius,1.9)){
