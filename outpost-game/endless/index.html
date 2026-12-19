@@ -191,7 +191,7 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z){
  // toward the Rake model; the Rake does not cast a ray at the floor.
  const floorHit=rakeMaskFloorHit(x,z);
  if(!floorHit)return false;
- rakeMaskRayOrigin.copy(floorHit.point).addScaledVector(floorHit.face?.normal||new THREE.Vector3(0,1,0),.025);
+ rakeMaskRayOrigin.copy(floorHit.point);rakeMaskRayOrigin.y+=.025;
  const target=actor.group.position.clone();target.y+=1.0;
  rakeMaskRayDirection.subVectors(target,rakeMaskRayOrigin);
  const distance=rakeMaskRayDirection.length();
@@ -262,8 +262,9 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
  const floorHit=rakeMaskFloorHit(p.x,p.z);
  const maskSeesRake=floorHit&&rakeMaskRaycastAtRake(actor,p.x,p.z);
- let destination={x:goal.x,z:goal.z};
+ let destination={x:goal.x,z:goal.z},recovering=false;
  if(!floorHit||!maskSeesRake){
+  recovering=true;
   const recovery=rakeNearestMaskPoint(p.x,p.z,8);
   if(!recovery){ud.rakeNavigationMode='mask-cannot-detect-rake-no-nearby-floor';return false}
   destination=recovery;
@@ -286,7 +287,7 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
  actor.heading=heading;group.rotation.y=heading;
  actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- ud.rakeNavigationMode=destination===goal?'mask-raycast-pursuit':'mask-raycast-recovery';
+ ud.rakeNavigationMode=recovering?'mask-raycast-recovery':'mask-raycast-pursuit';
  return true;
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
