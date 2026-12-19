@@ -168,7 +168,7 @@ function rakeBuildMaskIndex(){
  const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;mesh.updateWorldMatrix(true,false);
  const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
  if(rakeGeneratedMaskIndex?.mesh===mesh&&rakeGeneratedMaskIndex.stamp===stamp)return rakeGeneratedMaskIndex;
- const cell=.16,grid=new Map(),points=[],v0=new THREE(),v1=new THREE(),v2=new THREE(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
+ const cell=.16,grid=new Map(),points=[],v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
  const n=ix?ix.count:a.count;for(let i=0;i+2<n;i+=3){v0.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);v1.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);v2.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);const edge=Math.max(v0.distanceTo(v1),v1.distanceTo(v2),v2.distanceTo(v0)),steps=Math.max(1,Math.ceil(edge/cell));for(let u=0;u<=steps;u++)for(let v=0;v<=steps-u;v++){const b=u/steps,c=v/steps,d=1-b-c;add(v0.x*d+v1.x*b+v2.x*c,v0.y*d+v1.y*b+v2.y*c,v0.z*d+v1.z*c)}}
  return rakeGeneratedMaskIndex={mesh,stamp,cell,grid,points};
 }
