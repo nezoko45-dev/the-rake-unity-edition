@@ -187,20 +187,33 @@ function rakeMaskFloorHit(x,z){
  return hits.length?hits[0]:null;
 }
 function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z){
- // First find the actual blue-mask surface. That surface then casts a ray
- // toward the Rake model; the Rake does not cast a ray at the floor.
- const floorHit=rakeMaskFloorHit(x,z);
- if(!floorHit)return false;
- rakeMaskRayOrigin.copy(floorHit.point);rakeMaskRayOrigin.y+=.025;
+ // The blue floor mask emits rays inward from points surrounding the Rake.
+ // Each ray starts on the actual mask surface and points toward the Rake.
  const target=actor.group.position.clone();target.y+=1.0;
- rakeMaskRayDirection.subVectors(target,rakeMaskRayOrigin);
- const distance=rakeMaskRayDirection.length();
- if(distance<.001)return true;
- rakeMaskRayDirection.normalize();
- rakeMaskRaycaster.set(rakeMaskRayOrigin,rakeMaskRayDirection);
- rakeMaskRaycaster.far=distance+.2;
- const hits=rakeMaskRaycaster.intersectObject(actor.group,true);
- return hits.length>0;
+ let hitCount=0,rayIndex=0;
+ const ringRadius=1.35,probeCount=16;
+ for(let i=0;i<probeCount;i++){
+  const a=i*Math.PI*2/probeCount,px=x+Math.sin(a)*ringRadius,pz=z+Math.cos(a)*ringRadius;
+  const floorHit=rakeMaskFloorHit(px,pz);
+  if(!floorHit){
+   if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,px,pz,actor.group.position.y+.12,false,true);
+   rayIndex++;continue;
+  }
+  rakeMaskRayOrigin.copy(floorHit.point);rakeMaskRayOrigin.y+=.025;
+  rakeMaskRayDirection.subVectors(target,rakeMaskRayOrigin);
+  const distance=rakeMaskRayDirection.length();
+  if(distance<.001){rayIndex++;continue}
+  rakeMaskRayDirection.normalize();
+  rakeMaskRaycaster.set(rakeMaskRayOrigin,rakeMaskRayDirection);
+  rakeMaskRaycaster.far=distance+.2;
+  const hits=rakeMaskRaycaster.intersectObject(actor.group,true);
+  const clear=hits.length>0;
+  if(clear)hitCount++;
+  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor, target.x,target.z,target.y,clear,true, floorHit.point);
+  rayIndex++;
+ }
+ if(rakeRayGizmosVisible)hideUnusedRakeRayGizmos(rayIndex);
+ return hitCount>0;
 }
 function rakeMaskSegmentClear(x1,z1,x2,z2){
  const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(length/.45));
@@ -275,7 +288,6 @@ function rakeMaskGuideDirection(actor,goal,maxDistance,agentRadius){
    clear=d;endY=floorHit.point.y+.08;
   }
   const endX=p.x+sx*clear,endZ=p.z+sz*clear;
-  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,endX,endZ,endY,!blocked);
   rayIndex++;
   if(clear<.45)continue;
   if(!rakeMaskSegmentClear(p.x,p.z,endX,endZ)||!rakeCandidateSegmentClear(p.x,p.z,endX,endZ,agentRadius,actor.group.position.y||0))continue;
@@ -334,7 +346,7 @@ function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
 const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});let rakeSampleGizmosVisible=false;
 let rakeRayGizmosVisible=false;
 const rakeRayGizmoLines=[];
-function updateRakeRayGizmo(index,actor,endX,endZ,endY,clear){
+function updateRakeRayGizmo(index,actor,endX,endZ,endY,clear,fromMask=false,maskPoint=null){
  let line=rakeRayGizmoLines[index];
  if(!line){
   const geometry=new THREE.BufferGeometry();
@@ -344,8 +356,9 @@ function updateRakeRayGizmo(index,actor,endX,endZ,endY,clear){
  }
  line.material.color.setHex(clear?0x35ff8a:0xff4055);
  line.visible=rakeRayGizmosVisible;
- const originY=actor.group.position.y+.12;
- line.geometry.setFromPoints([new THREE.Vector3(actor.pos.x,originY,actor.pos.z),new THREE.Vector3(endX,Math.max(endY,originY-.05),endZ)]);
+ const origin=fromMask&&maskPoint?maskPoint:new THREE.Vector3(actor.pos.x,actor.group.position.y+.12,actor.pos.z);
+ const destination=fromMask?new THREE.Vector3(endX,endY,endZ):new THREE.Vector3(endX,Math.max(endY,origin.y-.05),endZ);
+ line.geometry.setFromPoints([origin,destination]);
 }
 function hideUnusedRakeRayGizmos(count){
  for(let i=count;i<rakeRayGizmoLines.length;i++)rakeRayGizmoLines[i].visible=false;
