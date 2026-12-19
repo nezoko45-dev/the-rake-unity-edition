@@ -214,7 +214,7 @@ function movePath(actor,speed,dt){
  const nav=rakeGetBlueMeshNav(),p=actor.pos,ud=actor.userData||(actor.userData={}),fd=Math.min(Math.max(dt||0,0),.05);
  if(!nav||fd<=0||speed<=0)return false;
  const state=ud.blueMeshFollow||(ud.blueMeshFollow={current:-1,next:-1,previous:-1,edge:null});
- let current=rakeBlueTriangleAt(p.x,p.z,nav);
+ let current=rakeBlueTriangleAt(p.x,p.z,nav);if(state.current>=0&&state.lastEdge&&current===state.previous&&Math.hypot(p.x-state.lastEdge.x,p.z-state.lastEdge.z)<.35)current=state.current;
  if(current<0){actor.obstacleCandidateStatus='OFF_BLUE_MESH_NO_CURRENT_TRIANGLE';return false}
  const targetId=rakeBlueTriangleAt(goal.x,goal.z,nav),nearestId=targetId>=0?targetId:rakeBlueNearestTriangle(goal.x,goal.z,nav),goalTri=nav.nodes[nearestId];
  if(!goalTri)return false;
@@ -232,7 +232,7 @@ function movePath(actor,speed,dt){
   state.next=best.id;state.edge={x:best.x,z:best.z};
  }
  const dx=state.edge.x-p.x,dz=state.edge.z-p.z,d=Math.hypot(dx,dz);
- if(d<=Math.max(.12,speed*fd)){p.x=state.edge.x;p.z=state.edge.z;state.previous=current;state.current=state.next;state.next=-1;state.edge=null;actor.group.position.set(p.x,p.y,p.z);actor.obstacleCandidateStatus='BLUE_MESH_NEXT_TRIANGLE';return true}
+ if(d<=Math.max(.12,speed*fd)){p.x=state.edge.x;p.z=state.edge.z;state.previous=current;state.lastEdge=state.edge;state.current=state.next;state.next=-1;state.edge=null;actor.group.position.set(p.x,p.y,p.z);actor.obstacleCandidateStatus='BLUE_MESH_NEXT_TRIANGLE';return true}
  const step=Math.min(speed*fd,d),vx=dx/d,vz=dz/d;p.x+=vx*step;p.z+=vz*step;actor.group.position.set(p.x,p.y,p.z);actor.group.rotation.y=Math.atan2(vx,vz);actor.obstacleCandidateStatus='BLUE_MESH_TRIANGLE_FOLLOW';return true;
 }
 function setPath(actor,target){
