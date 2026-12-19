@@ -118,7 +118,8 @@ function rebuildRakeChunkMasks(){
   chunk.navIds=[];chunk.navMesh=null;
   buildRakeChunkMask(chunk);
  }
- if(rake?.userData){rake.userData.rakeTriangleRoute=null;rake.userData.rakeTriangleIndex=0;rake.userData.rakeTriangleReplanAt=0}
+ // Do not access the later-declared rake binding here: this rebuild can run
+ // during startup before the Rake actor has been initialized.
 }
 function buildRakeChunkMask(chunk){
  const ids=[],positions=[],minX=chunk.cx*CHUNK,minZ=chunk.cz*CHUNK,s=RAKE_NAV_CELL;
