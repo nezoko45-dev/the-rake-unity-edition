@@ -317,6 +317,13 @@ function updateRakeTargetSelection(living){
   if(state.until>elapsed&&state.order>movingOrder){movingTarget=candidate;movingOrder=state.order}
  }
  for(const candidate of [...rakeTargetMotion.keys()])if(!living.includes(candidate))rakeTargetMotion.delete(candidate);
+ // Player movement takes priority over autonomous survivor movement.
+ // Survivors move almost constantly, so choosing the most recently updated
+ // actor otherwise lets them continually steal the Rake's target.
+ if(player.alive&&living.includes(player)){
+  const playerMotion=rakeTargetMotion.get(player);
+  if(playerMotion&&playerMotion.until>elapsed)return player;
+ }
  if(target&&living.includes(target)){
   const state=rakeTargetMotion.get(target);
   if(state&&state.until>elapsed)return target;
