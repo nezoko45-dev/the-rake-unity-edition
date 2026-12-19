@@ -176,20 +176,15 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
   ud.rakeNavigationMode='ray-obstacle-fallback';
   return scoreRakeDirection(actor,goal,frameDt,speed,agentRadius);
  }
- const previous=Number.isFinite(ud.rakeMaskHeading)?ud.rakeMaskHeading:(Number.isFinite(actor.heading)?actor.heading:guide.heading);
- const delta=Math.atan2(Math.sin(guide.heading-previous),Math.cos(guide.heading-previous));
- const turnBlend=1-Math.exp(-Math.max(frameDt,.001)*7.5),heading=previous+delta*turnBlend;
+ const heading=guide.heading;
  const step=Math.min(speed*frameDt,guide.clear,distance);
- let nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
+ const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
-  nx=p.x+Math.sin(guide.heading)*step;nz=p.z+Math.cos(guide.heading)*step;
-  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
-   ud.rakeNavigationMode='ray-obstacle-fallback';
-   return scoreRakeDirection(actor,goal,frameDt,speed,agentRadius);
-  }
+  ud.rakeNavigationMode='ray-obstacle-fallback';
+  return scoreRakeDirection(actor,goal,frameDt,speed,agentRadius);
  }
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- ud.rakeMaskHeading=heading;actor.heading=heading;group.rotation.y=heading;
+ actor.heading=heading;group.rotation.y=heading;
  actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
  ud.rakeNavigationMode='fixed-origin-ray-steering';
  return true;
