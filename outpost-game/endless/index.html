@@ -159,7 +159,7 @@ function rakeMaskGuideDirection(actor,goal,agentRadius){
  ranked.sort((a,b)=>b.score-a.score);
  for(const c of ranked){
   const clear=Math.min(3.5,c.len),nx=actor.pos.x+c.vx*clear,nz=actor.pos.z+c.vz*clear;
-  if(!rakeCandidateSegmentClear(actor.pos.x,actor.pos.z,nx,nz,agentRadius,actor.group.position.y||0))continue;
+  if(!rakeActorSegmentClear(actor,actor.pos.x,actor.pos.z,nx,nz,agentRadius,actor.group.position.y||0))continue;
   return {heading:Math.atan2(c.vx,c.vz),clear,score:c.score,sourceRay:c.point.anchorKey};
  }
  return null;
@@ -197,6 +197,14 @@ function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  // Do not filter by object type/source: newly added registered props collide too.
  for(const o of obstacles)if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&o.x>=minX&&o.x<=maxX&&o.z>=minZ&&o.z<=maxZ)found.push(o);
  return found;
+}
+function survivorRaySegmentClear(ax,az,bx,bz,radius,baseY){
+ const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.35));
+ for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t;if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),radius,1.9))return false}
+ return true;
+}
+function rakeActorSegmentClear(actor,ax,az,bx,bz,radius,baseY){
+ return actor.group===rake?rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY):survivorRaySegmentClear(ax,az,bx,bz,radius,baseY);
 }
 function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
  const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.35));
