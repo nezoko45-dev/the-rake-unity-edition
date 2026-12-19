@@ -168,9 +168,21 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
- rakeMaskRaycastAtRake(actor,p.x,p.z);
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.18){ud.rakeNavigationMode='ray-target-reached';return false}
+ // Keep the Rake's chase direct whenever the target is genuinely reachable.
+ // Fixed-origin rays are reserved for steering around a blocked direct route.
+ const directStep=Math.min(speed*frameDt,distance),directX=p.x+dx/distance*directStep,directZ=p.z+dz/distance*directStep;
+ if(rakeActorSegmentClear(actor,p.x,p.z,directX,directZ,agentRadius,group.position.y||0)){
+  p.x=directX;p.z=directZ;group.position.x=directX;group.position.z=directZ;
+  const directHeading=Math.atan2(dx,dz);
+  actor.heading=directHeading;group.rotation.y=directHeading;
+  actor.steerX=dx/distance;actor.steerZ=dz/distance;
+  ud.rakeNavigationMode='direct-target-chase';
+  rakeMaskRaycastAtRake(actor,p.x,p.z);
+  return true;
+ }
+ rakeMaskRaycastAtRake(actor,p.x,p.z);
  const guide=rakeMaskGuideDirection(actor,goal,agentRadius);
  if(!guide){
   ud.rakeNavigationMode='ray-obstacle-fallback';
