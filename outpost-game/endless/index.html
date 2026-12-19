@@ -4,7 +4,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · DIRECT TARGET TRIANGLE · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: direct target-triangle pursuit<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · MASK RAYCAST · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: blue-mask raycast detection<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: ENDLESS FOREST</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER ENDLESS FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -171,6 +171,55 @@ function rakeTriangleAt(x,z){
  const half=lz<=lx?0:1;
  return rakeTriangleMap.get(rakeTriangleId(ix,iz,half))||null;
 }
+// The blue floor mask is the sensor: it raycasts upward from its surface
+// toward the Rake and confirms that the Rake is actually above walkable mask.
+const rakeMaskRaycaster=new THREE.Raycaster();
+const rakeMaskRayOrigin=new THREE.Vector3();
+const rakeMaskRayDirection=new THREE.Vector3();
+const rakeMaskRayTargets=[];
+function rakeMaskFloorHit(x,z){
+ rakeMaskRayTargets.length=0;
+ for(const chunk of chunkMap.values())if(chunk.navMesh)rakeMaskRayTargets.push(chunk.navMesh);
+ if(!rakeMaskRayTargets.length)return null;
+ rakeMaskRaycaster.set(new THREE.Vector3(x,1200,z),new THREE.Vector3(0,-1,0));
+ rakeMaskRaycaster.far=2400;
+ const hits=rakeMaskRaycaster.intersectObjects(rakeMaskRayTargets,false);
+ return hits.length?hits[0]:null;
+}
+function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z){
+ // First find the actual blue-mask surface. That surface then casts a ray
+ // toward the Rake model; the Rake does not cast a ray at the floor.
+ const floorHit=rakeMaskFloorHit(x,z);
+ if(!floorHit)return false;
+ rakeMaskRayOrigin.copy(floorHit.point).addScaledVector(floorHit.face?.normal||new THREE.Vector3(0,1,0),.025);
+ const target=actor.group.position.clone();target.y+=1.0;
+ rakeMaskRayDirection.subVectors(target,rakeMaskRayOrigin);
+ const distance=rakeMaskRayDirection.length();
+ if(distance<.001)return true;
+ rakeMaskRayDirection.normalize();
+ rakeMaskRaycaster.set(rakeMaskRayOrigin,rakeMaskRayDirection);
+ rakeMaskRaycaster.far=distance+.2;
+ const hits=rakeMaskRaycaster.intersectObject(actor.group,true);
+ return hits.length>0;
+}
+function rakeMaskSegmentClear(x1,z1,x2,z2){
+ const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(length/.45));
+ for(let i=1;i<=steps;i++){
+  const t=i/steps,x=x1+(x2-x1)*t,z=z1+(z2-z1)*t;
+  if(!rakeMaskFloorHit(x,z))return false;
+ }
+ return true;
+}
+function rakeNearestMaskPoint(x,z,maxRadius=7){
+ if(rakeMaskFloorHit(x,z))return {x,z};
+ for(let radius=.5;radius<=maxRadius;radius+=.5){
+  for(let i=0;i<24;i++){
+   const a=i*Math.PI/12,px=x+Math.sin(a)*radius,pz=z+Math.cos(a)*radius;
+   if(rakeMaskFloorHit(px,pz))return {x:px,z:pz};
+  }
+ }
+ return null;
+}
 function rakeSegmentStaysOnMask(x1,z1,x2,z2){
  const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(length/.22));
  for(let i=1;i<=steps;i++){
@@ -211,75 +260,33 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
- const targetKey=targetRef&&typeof targetRef==='object'?targetRef:goal;
- let targetTriangle=rakeTriangleAt(goal.x,goal.z);
- if(targetTriangle)rakeTargetLastValidTriangle.set(targetKey,targetTriangle);
- else targetTriangle=rakeTargetLastValidTriangle.get(targetKey)||null;
- if(!targetTriangle){ud.rakeNavigationMode='triangle-target-off-mask';return false}
- const targetOnMask=!!rakeTriangleAt(goal.x,goal.z);
- const destination=targetOnMask?{x:goal.x,z:goal.z}:{x:targetTriangle.x,z:targetTriangle.z};
+ const floorHit=rakeMaskFloorHit(p.x,p.z);
+ const maskSeesRake=floorHit&&rakeMaskRaycastAtRake(actor,p.x,p.z);
+ let destination={x:goal.x,z:goal.z};
+ if(!floorHit||!maskSeesRake){
+  const recovery=rakeNearestMaskPoint(p.x,p.z,8);
+  if(!recovery){ud.rakeNavigationMode='mask-cannot-detect-rake-no-nearby-floor';return false}
+  destination=recovery;
+  ud.rakeNavigationMode='mask-detecting-rake-recovery';
+ }
  const dx=destination.x-p.x,dz=destination.z-p.z,distance=Math.hypot(dx,dz);
- ud.rakeTargetTriangleId=targetTriangle.id;ud.rakeTargetOnMask=targetOnMask;
- if(distance<.18){ud.rakeNavigationMode=targetOnMask?'triangle-target-reached':'triangle-last-valid-target';return false}
- const startNode=rakeTriangleAt(p.x,p.z);
- if(!startNode){ud.rakeNavigationMode='triangle-rake-off-mask';return false}
- const farthest=rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle);
- ud.rakeScanFrontier=ud.rakeTriangleScan?.head||0;
- ud.rakeScanCount=ud.rakeTriangleScan?.visited?.size||0;
- ud.rakeScanComplete=!!ud.rakeTriangleScan?.complete;
- // Recover the triangle-by-triangle route from the scan's parent links.
- // This makes the Rake follow connected mask triangles around missing cutout
- // triangles instead of steering straight through the cutout and getting stuck.
- const scan=ud.rakeTriangleScan;
- const chain=[];let routeId=farthest.id,guard=0;
- while(routeId&&guard++<scan.visited.size+1){
-  chain.push(routeId);
-  if(routeId===scan.startId)break;
-  routeId=scan.parent.get(routeId);
- }
- chain.reverse();
- let routeIndex=chain.indexOf(startNode.id);
- let nextNode=routeIndex>=0&&routeIndex+1<chain.length?rakeTriangleMap.get(chain[routeIndex+1]):null;
- // If the scan's original start is behind the moving Rake, use a safe
- // connected neighbor that makes the most progress toward the scanned frontier.
- if(!nextNode){
-  let bestScore=Infinity;
-  for(const id of rakeTriangleNeighbors(startNode)){
-   const n=rakeTriangleMap.get(id);if(!n)continue;
-   const score=Math.hypot(farthest.x-n.x,farthest.z-n.z)+Math.hypot(destination.x-n.x,destination.z-n.z)*.12;
-   if(score<bestScore){bestScore=score;nextNode=n}
-  }
- }
- let aim=nextNode?{x:nextNode.x,z:nextNode.z}:{x:farthest.x,z:farthest.z};
- const aimDistance=Math.hypot(aim.x-p.x,aim.z-p.z);
- if(!nextNode&&aimDistance<.7&&targetOnMask&&rakeSegmentStaysOnMask(p.x,p.z,destination.x,destination.z))aim=destination;
- const tx=aim.x-p.x,tz=aim.z-p.z,waypointDistance=Math.hypot(tx,tz);
- if(waypointDistance<.18){ud.rakeNavigationMode='triangle-scan-reached';return false}
- const desiredHeading=Math.atan2(tx,tz);
- // Alignment-driven steering: large heading errors turn quickly;
- // near-perfect alignment receives gentle corrections to keep pursuit straight.
- if(ud.rakeHeadingLockTarget!==targetTriangle.id||!Number.isFinite(ud.rakeLockedHeading)){
-  ud.rakeHeadingLockTarget=targetTriangle.id;
-  ud.rakeLockedHeading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
- }
- let heading=ud.rakeLockedHeading;
- const step=Math.min(speed*frameDt,waypointDistance);
- let nx=p.x,nz=p.z,moved=false;
- const headingError=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
- // Scale turn speed continuously with angular misalignment: gentle when lined
- // up, increasingly decisive as the desired direction moves farther away.
+ if(distance<.18){ud.rakeNavigationMode='mask-raycast-target-reached';return false}
+ const desiredHeading=Math.atan2(dx,dz);
+ if(!Number.isFinite(actor.heading))actor.heading=group.rotation.y||desiredHeading;
+ const headingError=Math.atan2(Math.sin(desiredHeading-actor.heading),Math.cos(desiredHeading-actor.heading));
  const misalignment=Math.min(1,Math.abs(headingError)/Math.PI);
  const correctionRate=1.2+26.8*Math.pow(misalignment,1.35);
  const blend=1-Math.exp(-correctionRate*frameDt);
- const candidateHeading=heading+headingError*blend;
- const candidateX=p.x+Math.sin(candidateHeading)*step,candidateZ=p.z+Math.cos(candidateHeading)*step;
- if(rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&rakeSegmentStaysOnMask(p.x,p.z,candidateX,candidateZ)){
-  heading=candidateHeading;nx=candidateX;nz=candidateZ;moved=true;
+ const heading=actor.heading+headingError*blend;
+ const step=Math.min(speed*frameDt,distance);
+ const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
+ if(!rakeMaskSegmentClear(p.x,p.z,nx,nz)||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
+  ud.rakeNavigationMode='mask-raycast-path-blocked';return false;
  }
- ud.rakeLockedHeading=heading;actor.heading=heading;group.rotation.y=heading;actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- if(!moved){ud.rakeNavigationMode='triangle-cutout-route-blocked';return false}
  p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- ud.rakeNavigationMode=targetOnMask?'triangle-cutout-steering':'triangle-cutout-last-valid-steering';
+ actor.heading=heading;group.rotation.y=heading;
+ actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
+ ud.rakeNavigationMode=destination===goal?'mask-raycast-pursuit':'mask-raycast-recovery';
  return true;
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
@@ -672,6 +679,6 @@ function updatePlayer(dt){
  if(p.y<=ground){p.y=ground;playerVerticalVelocity=0}
 }
 updateChunks();
-function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · BLUE-MASK TRIANGLES · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-farthest-scan'?'SCANNING FAR TRIANGLES':navMode==='triangle-last-valid-scan'?'SCANNING FROM LAST VALID TARGET':navMode==='triangle-scan-blocked'?'SCAN PATH BLOCKED':navMode==='triangle-target-off-mask'?'TARGET OFF MASK':navMode==='triangle-scan-reached'?'SCAN DESTINATION REACHED':'IDLE');}renderer.render(scene,camera)}tick();
+function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navMode=rake?.userData?.rakeNavigationMode||'';document.getElementById('rakeNav').textContent='NAV · BLUE-MASK RAYCAST · '+(navMode==='geometry-direct'?'DIRECT':navMode.includes('off-mask')?'OFF-MASK LOCK':navMode.includes('tangent')?'TANGENT':navMode==='geometry-waiting-for-floor'?'FLOOR MISS':navMode==='simple-attacking'?'ATTACKING':navMode==='triangle-farthest-scan'?'SCANNING FAR TRIANGLES':navMode==='triangle-last-valid-scan'?'SCANNING FROM LAST VALID TARGET':navMode==='triangle-scan-blocked'?'SCAN PATH BLOCKED':navMode==='triangle-target-off-mask'?'TARGET OFF MASK':navMode==='mask-detecting-rake-recovery'?'MASK RECOVERY':navMode==='mask-raycast-path-blocked'?'MASK PATH BLOCKED':navMode==='mask-cannot-detect-rake-no-nearby-floor'?'MASK FLOOR NOT FOUND':navMode==='mask-raycast-pursuit'?'MASK TRACKING RAKE':navMode==='mask-raycast-recovery'?'RETURNING TO MASK':navMode==='mask-raycast-target-reached'?'MASK TARGET REACHED':'IDLE');}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
