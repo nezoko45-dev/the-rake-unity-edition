@@ -192,13 +192,13 @@ function rakeMaskFloorHit(x,z){
 }
 const rakeMaskSensorCache=new WeakMap();
 function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=null){
- // Eight nearby mask probes confirm the Rake is over walkable mask.
- // Cache briefly so mesh raycasts do not run on every animation frame.
+ // The nearby blue mask emits eight short inward rays toward the Rake.
+ // Cache their local surface points; movement steering consumes these same rays.
  const cached=rakeMaskSensorCache.get(actor);
  if(cached&&elapsed<cached.nextAt&&Math.hypot(x-cached.x,z-cached.z)<.45)return cached.hit;
  rakeMaskRayTarget.set(actor.group.position.x,actor.group.position.y+1.0,actor.group.position.z);
  let hitCount=0,rayIndex=0;
- const ringRadius=1.0,probeCount=8;
+ const ringRadius=2.5,probeCount=8,points=[];
  for(let i=0;i<probeCount;i++){
   const angle=i*Math.PI*2/probeCount,px=x+Math.sin(angle)*ringRadius,pz=z+Math.cos(angle)*ringRadius;
   const floorHit=rakeMaskFloorHit(px,pz);
@@ -214,15 +214,33 @@ function rakeMaskRaycastAtRake(actor,x=actor.pos.x,z=actor.pos.z,centerFloorHit=
   rakeMaskRaycaster.set(rakeMaskRayOrigin,rakeMaskRayDirection);
   rakeMaskRaycaster.far=distance+.2;
   const hits=rakeMaskRaycaster.intersectObject(actor.group,true);
-  const clear=hits.length>0;
-  if(clear)hitCount++;
-  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,rakeMaskRayTarget.x,rakeMaskRayTarget.y,rakeMaskRayTarget.z,clear,true,floorHit.point);
+  const hit=hits.length>0;
+  if(hit){hitCount++;points.push({x:px,z:pz,distance:ringRadius,angle});}
+  if(rakeRayGizmosVisible)updateRakeRayGizmo(rayIndex,actor,rakeMaskRayTarget.x,rakeMaskRayTarget.y,rakeMaskRayTarget.z,hit,true,floorHit.point);
   rayIndex++;
  }
  if(rakeRayGizmosVisible)hideUnusedRakeRayGizmos(rayIndex);
  const hit=hitCount>0;
- rakeMaskSensorCache.set(actor,{x,z,hit,nextAt:elapsed+.12});
+ rakeMaskSensorCache.set(actor,{x,z,hit,points,nextAt:elapsed+.12});
  return hit;
+}
+function rakeMaskGuideDirection(actor,goal,agentRadius){
+ const cached=rakeMaskSensorCache.get(actor);
+ if(!cached?.hit||!cached.points?.length)return null;
+ const dx=goal.x-actor.pos.x,dz=goal.z-actor.pos.z,distance=Math.hypot(dx,dz);
+ if(distance<.001)return null;
+ // Rank the mask's inward-ray origins by how directly their outward direction
+ // advances toward the target. Validate only candidates in that order.
+ const candidates=cached.points.map(point=>{
+  const vx=point.x-actor.pos.x,vz=point.z-actor.pos.z,len=Math.hypot(vx,vz)||1;
+  return {point,heading:Math.atan2(vx,vz),score:(vx*dx+vz*dz)/(len*distance)};
+ }).sort((a,b)=>b.score-a.score);
+ for(const candidate of candidates){
+  const {point}=candidate;
+  if(!rakeCandidateSegmentClear(actor.pos.x,actor.pos.z,point.x,point.z,agentRadius,actor.group.position.y||0))continue;
+  return {heading:candidate.heading,clear:point.distance,score:candidate.score};
+ }
+ return null;
 }
 function rakeMaskSegmentClear(x1,z1,x2,z2){
  const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(1,Math.ceil(length/.45));
@@ -278,33 +296,6 @@ function rakeScanFarthestTriangle(ud,startNode,destination,targetTriangle,force=
  if(scanNow.head>=scanNow.queue.length)scanNow.complete=true;
  return rakeTriangleMap.get(scanNow.bestId)||startNode;
 }
-function rakeMaskGuideDirection(actor,goal,maxDistance,agentRadius){
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,targetDistance=Math.hypot(dx,dz);
- if(targetDistance<.001)return null;
- const direct=Math.atan2(dx,dz),rayAngles=[0,35,-35,75,-75,115,-115];
- // Seven nearby directions with coarse samples keep the scan lightweight.
- let best=null,rayIndex=0;
- for(const offset of rayAngles){
-  const heading=direct+offset*Math.PI/180,sx=Math.sin(heading),sz=Math.cos(heading);
-  let clear=0,endY=actor.group.position.y+.12,blocked=false;
-  for(let d=1.0;d<=maxDistance+.001;d+=1.0){
-   const x=p.x+sx*d,z=p.z+sz*d;
-   const floorHit=rakeMaskFloorHit(x,z);
-   if(!floorHit||!obstacleClear(x,z,agentRadius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),agentRadius,1.9)){
-    blocked=true;break;
-   }
-   clear=d;endY=floorHit.point.y+.08;
-  }
-  const endX=p.x+sx*clear,endZ=p.z+sz*clear;
-  rayIndex++;
-  if(clear<.45)continue;
-  if(!rakeMaskSegmentClear(p.x,p.z,endX,endZ)||!rakeCandidateSegmentClear(p.x,p.z,endX,endZ,agentRadius,actor.group.position.y||0))continue;
-  const progress=(endX-p.x)*dx/targetDistance+(endZ-p.z)*dz/targetDistance;
-  const score=progress-clear*.035;
-  if(!best||score>best.score)best={heading,clear,score,offset};
- }
- return best;
-}
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -321,9 +312,8 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  }
  const dx=destination.x-p.x,dz=destination.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.18){ud.rakeNavigationMode='mask-raycast-target-reached';return false}
- // The mask's ray fan finds connected floor corridors around every cutout.
- // It selects the clearest ray that still makes the most progress to target.
- const guide=rakeMaskGuideDirection(actor,destination,Math.min(7,Math.max(3,distance)),agentRadius);
+ // Use the nearby mask-origin rays only; no Rake-origin steering fan.
+ const guide=rakeMaskGuideDirection(actor,destination,agentRadius);
  if(!guide){ud.rakeNavigationMode='mask-raycast-no-clear-corridor';return false}
  const heading=guide.heading,step=Math.min(speed*frameDt,guide.clear,distance);
  const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
