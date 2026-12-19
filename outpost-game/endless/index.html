@@ -258,9 +258,10 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  let heading=Number.isFinite(actor.heading)?actor.heading:desiredHeading;
  const step=Math.min(speed*frameDt,waypointDistance);
  let nx=p.x,nz=p.z,moved=false;
- // Exponential shortest-angle interpolation smooths frame-to-frame waypoint
- // changes, keeping the Rake's travel line steady instead of twitching.
- for(const smoothing of [4.0,6.5]){
+ // Slower exponential shortest-angle interpolation makes the Rake hold its
+ // travel heading longer, smoothing small waypoint changes into a straighter line.
+ // The fallback is only slightly quicker when the preferred step is blocked.
+ for(const smoothing of [2.0,3.0]){
   const delta=Math.atan2(Math.sin(desiredHeading-heading),Math.cos(desiredHeading-heading));
   const blend=1-Math.exp(-smoothing*frameDt);
   const candidateHeading=heading+delta*blend;
