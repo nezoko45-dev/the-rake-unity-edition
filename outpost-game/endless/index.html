@@ -193,37 +193,34 @@ function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=n
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={});
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.18){ud.rakeNavigationMode='ray-target-reached';return false}
- // Keep the Rake's chase direct whenever the target is genuinely reachable.
- // Fixed-origin rays are reserved for steering around a blocked direct route.
+ // Give fixed-origin ray steering first priority, even when a direct route is clear.
+ // Direct target movement is only a fallback when no usable ray guide exists.
+ rakeMaskRaycastAtRake(actor,p.x,p.z);
+ const guide=rakeMaskGuideDirection(actor,goal,agentRadius);
+ if(guide){
+  const heading=guide.heading;
+  const step=Math.min(speed*frameDt,guide.clear,distance);
+  const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
+  if(rakeActorSegmentClear(actor,p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
+   p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
+   actor.heading=heading;group.rotation.y=heading;
+   actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
+   ud.rakeNavigationMode='fixed-origin-ray-steering';
+   return true;
+  }
+ }
+ // Fallback only: preserve pursuit if the local ray field has no valid guide.
  const directStep=Math.min(speed*frameDt,distance),directX=p.x+dx/distance*directStep,directZ=p.z+dz/distance*directStep;
  if(rakeActorSegmentClear(actor,p.x,p.z,directX,directZ,agentRadius,group.position.y||0)){
   p.x=directX;p.z=directZ;group.position.x=directX;group.position.z=directZ;
   const directHeading=Math.atan2(dx,dz);
   actor.heading=directHeading;group.rotation.y=directHeading;
   actor.steerX=dx/distance;actor.steerZ=dz/distance;
-  ud.rakeNavigationMode='direct-target-chase';
-  ud.rakeRayDetourSide=0;
-  rakeMaskRaycastAtRake(actor,p.x,p.z);
+  ud.rakeNavigationMode='direct-target-fallback';
   return true;
  }
- rakeMaskRaycastAtRake(actor,p.x,p.z);
- const guide=rakeMaskGuideDirection(actor,goal,agentRadius);
- if(!guide){
-  ud.rakeNavigationMode='ray-obstacle-fallback';
-  return scoreRakeDirection(actor,goal,frameDt,speed,agentRadius);
- }
- const heading=guide.heading;
- const step=Math.min(speed*frameDt,guide.clear,distance);
- const nx=p.x+Math.sin(heading)*step,nz=p.z+Math.cos(heading)*step;
- if(!rakeActorSegmentClear(actor,p.x,p.z,nx,nz,agentRadius,group.position.y||0)){
-  ud.rakeNavigationMode='ray-obstacle-fallback';
-  return scoreRakeDirection(actor,goal,frameDt,speed,agentRadius);
- }
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- actor.heading=heading;group.rotation.y=heading;
- actor.steerX=Math.sin(heading);actor.steerZ=Math.cos(heading);
- ud.rakeNavigationMode='fixed-origin-ray-steering';
- return true;
+ ud.rakeNavigationMode='ray-obstacle-fallback';
+ return scoreRakeDirection(actor,goal,frameDt,speed,agentRadius);
 }
 function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  const minX=Math.min(ax,bx)-padding,maxX=Math.max(ax,bx)+padding,minZ=Math.min(az,bz)-padding,maxZ=Math.max(az,bz)+padding;
