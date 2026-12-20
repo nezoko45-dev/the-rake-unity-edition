@@ -221,7 +221,7 @@ function firetowerBeam(a,b,r=.12,material=firetowerMaterial,collide=true){
  const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),delta=B.clone().sub(A),len=delta.length();
  const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,7),material);
  mesh.position.copy(A).add(B).multiplyScalar(.5);mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());
- mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.firetower=true;scene.add(mesh);
+ mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.firetower=true;scene.add(mesh);obstacleMeshes.push(mesh);
  if(collide)firetowerBeamColliders.push({a:A,b:B,r});
  return mesh;
 }
