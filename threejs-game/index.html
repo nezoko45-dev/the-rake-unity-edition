@@ -112,7 +112,7 @@ window.__startGameAudio=()=>{
  // user-gesture requirement for audio playback.
  void playMusicMode(mode);
 };
-const clock=new THREE.Clock();let elapsed=0,night=false,gameStarted=false;const DAY_LENGTH=600;const keys={};addEventListener('keydown',e=>{if(e.code==='KeyF'&&!e.repeat){setFlashlight(!flashlightOn);return}keys[e.code]=true});addEventListener('keyup',e=>keys[e.code]=false);
+const clock=new THREE.Clock();let elapsed=0,night=false,gameStarted=false;const DAY_LENGTH=600;const keys={};addEventListener('keydown',e=>{if(e.code==='KeyF'&&!e.repeat){setFlashlight(!flashlightOn);return}if(e.code==='KeyG'&&!e.repeat)rakeObjectGizmos.toggle();keys[e.code]=true});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{gameStarted=true;window.__gameStartedRequested=true;if(window.__startGameAudio)window.__startGameAudio();document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look');}};controls.addEventListener('lock',()=>document.getElementById('overlay').style.display='none');controls.addEventListener('unlock',()=>{if(!gameStarted)document.getElementById('overlay').style.display='grid';else document.getElementById('overlay').style.display='none'});renderer.domElement.addEventListener('click',()=>{if(gameStarted&&player.alive&&!controls.isLocked)controls.lock()});
 function makeHealthBar(){const el=document.createElement('div');el.className='worldbar';el.innerHTML='<i></i>';document.getElementById('worldBars').appendChild(el);return el}
 function updateHealthBar(a){if(!a?.healthBar||!a.pos||!Number.isFinite(a.pos.x)||!Number.isFinite(a.pos.z))return;const el=a.healthBar;if(!a.alive||a.isRake){el.style.display='none';return}el.style.display='block';el.classList.toggle('downed',!!a.downed);if(a.kind==='ally'&&player.alive&&!hasLineOfSight(player,a)){el.style.display='none';return}const p=new THREE.Vector3(a.pos.x,a.pos.y+(a.kind==='player'?2.55:2.25),a.pos.z).project(camera);if(p.z>1||p.z< -1){el.style.display='none';return}el.style.left=((p.x*.5+.5)*innerWidth)+'px';el.style.top=((-p.y*.5+.5)*innerHeight)+'px';el.firstElementChild.style.width=(Math.max(0,a.hp/(a.maxHp||100))*100)+'%'}
@@ -144,20 +144,36 @@ function walkablePoint(x,z){return !blocked(x,z)}
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const targetY=-.035+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
 
+function createObjectRayGizmos(parent,maxRays=40){
+ const positions=new Float32Array(maxRays*6),colors=new Float32Array(maxRays*6),geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+ geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
+ const material=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.92,depthTest:true});
+ const lines=new THREE.LineSegments(geometry,material);lines.frustumCulled=false;lines.visible=false;parent.add(lines);
+ let count=0,enabled=false;
+ return {begin(){count=0},add(a,b,clear){if(count>=maxRays)return;const i=count++*6;
+  positions[i]=a.x;positions[i+1]=a.y;positions[i+2]=a.z;positions[i+3]=b.x;positions[i+4]=b.y;positions[i+5]=b.z;
+  const r=clear?.12:1,g=clear?1:.12,bv=clear?.22:.12;
+  colors[i]=r;colors[i+1]=g;colors[i+2]=bv;colors[i+3]=r;colors[i+4]=g;colors[i+5]=bv;
+ },end(){geometry.attributes.position.needsUpdate=true;geometry.attributes.color.needsUpdate=true;geometry.setDrawRange(0,count*2)},toggle(){enabled=!enabled;lines.visible=enabled;return enabled},setVisible(v){enabled=!!v;lines.visible=enabled}};
+}
+const rakeObjectGizmos=createObjectRayGizmos(scene);
 const rakeObjectRaycaster=new THREE.Raycaster(),rakeObjectRayBox=new THREE.Box3(),rakeObjectRayNpc=new THREE.Vector3(),rakeObjectRayOrigin=new THREE.Vector3(),rakeObjectRayDir=new THREE.Vector3(),rakeObjectRaySum=new THREE.Vector3();
 function rakeObjectRaySteer(position,goal,meshes,range=14){
  const desired=new THREE.Vector3(goal.x-position.x,0,goal.z-position.z);if(desired.lengthSq()<1e-7)return desired;desired.normalize();
  rakeObjectRayNpc.set(position.x,1.05,position.z);const nearby=[];
  for(const mesh of meshes){if(!mesh?.geometry||!mesh.visible)continue;mesh.updateWorldMatrix(true,false);const box=rakeObjectRayBox.setFromObject(mesh),center=box.getCenter(new THREE.Vector3()),d=center.distanceTo(rakeObjectRayNpc);if(d>0.05&&d<range)nearby.push({mesh,d})}
  nearby.sort((a,b)=>a.d-b.d);rakeObjectRaySum.set(0,0,0);let clear=0;
+ rakeObjectGizmos.begin();
  for(const item of nearby.slice(0,28)){
   const box=rakeObjectRayBox.setFromObject(item.mesh);box.clampPoint(rakeObjectRayNpc,rakeObjectRayOrigin);
   if(rakeObjectRayOrigin.distanceToSquared(rakeObjectRayNpc)<.0004){const center=box.getCenter(new THREE.Vector3()),dir=rakeObjectRayNpc.clone().sub(center).normalize(),size=box.getSize(new THREE.Vector3());if(dir.lengthSq()<.5)continue;rakeObjectRayOrigin.copy(center).addScaledVector(dir,Math.max(size.x,size.y,size.z)*.5)}
   rakeObjectRayDir.subVectors(rakeObjectRayNpc,rakeObjectRayOrigin);const d=rakeObjectRayDir.length();if(d<.08)continue;rakeObjectRayDir.multiplyScalar(1/d);
   rakeObjectRaycaster.set(rakeObjectRayOrigin,rakeObjectRayDir);rakeObjectRaycaster.near=.015;rakeObjectRaycaster.far=d-.04;
   const hits=rakeObjectRaycaster.intersectObjects(nearby.map(v=>v.mesh),false).filter(h=>h.object!==item.mesh);
-  if(hits.length)continue;rakeObjectRaySum.addScaledVector(rakeObjectRayDir,1/(1+item.d*.1));clear++;
+  const rayClear=hits.length===0;rakeObjectGizmos.add(rakeObjectRayOrigin,rakeObjectRayNpc,rayClear);if(!rayClear)continue;rakeObjectRaySum.addScaledVector(rakeObjectRayDir,1/(1+item.d*.1));clear++;
  }
+ rakeObjectGizmos.end();
  if(clear)desired.addScaledVector(rakeObjectRaySum.normalize(),.82).normalize();
  return desired;
 }
