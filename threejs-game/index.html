@@ -27,7 +27,6 @@ window.addEventListener('unhandledrejection',function(e){
 </script>
 <script type="module">
 import * as THREE from 'three';
-let initRecast=null,NavMeshQuery=null,threeToSoloNavMesh=null;
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -44,57 +43,10 @@ const obstacles=[],trees=[],treeMeshes=[];let seed=991;
 let rakeKills=0,rakeSpeed=7;
 const RAKE_CLOSE_CHASE_RANGE=45;
 function recordRakeKill(){rakeKills++;if(Math.random()<.03)rake.runAnimUntil=(elapsed||0)+2.5;console.info('Rake kill count:',rakeKills)}
-// Rake navigation uses floor-mask raycasts and a radial ring of downward probes.
 function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
 const FOREST_CHUNK=40,FOREST_RADIUS=1,forestChunks=new Map();let lastForestAnchor='';
-const navFloorGeometry=new THREE.PlaneGeometry(FOREST_CHUNK*5,FOREST_CHUNK*5);
-let rakeJoinedFloorMask=null;
-function rakeMergeChunkFloorGeometry(meshes){
- const positions=[];const v=new THREE.Vector3();
- for(const mesh of meshes){if(!mesh?.geometry?.attributes?.position)continue;mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,idx=g.index;
-  const count=idx?idx.count:a.count;for(let i=0;i+2<count;i+=3){for(let k=0;k<3;k++){const vi=idx?idx.getX(i+k):i+k;v.fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld);positions.push(v.x,v.y,v.z)}}
- }
- if(!positions.length)return null;const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere();return geo;
-}
-function rakeRebuildJoinedFloorMask(){
- const sourceMasks=[...forestChunks.values()].map(c=>c.floorMask).filter(Boolean);if(!sourceMasks.length){if(rakeJoinedFloorMask){scene.remove(rakeJoinedFloorMask);rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask=null}return;}
- const geo=rakeMergeChunkFloorGeometry(sourceMasks);if(!geo)return;
- if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_SingleGroundPlane_WithCutouts';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});rakeJoinedFloorMask.frustumCulled=false;scene.add(rakeJoinedFloorMask)}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
-}
-
-const rakeFloorNavigationRaycaster=new THREE.Raycaster();
-function rakeFloorMaskProbe(actor,dx=0,dz=0){
- if(!rakeJoinedFloorMask||!actor?.pos)return null;
- const p=actor.pos;
- rakeFloorNavigationRaycaster.set(new THREE.Vector3(p.x+dx,p.y+2.2,p.z+dz),new THREE.Vector3(0,-1,0));
- rakeFloorNavigationRaycaster.near=0;rakeFloorNavigationRaycaster.far=6;
- return rakeFloorNavigationRaycaster.intersectObject(rakeJoinedFloorMask,false)[0]||null;
-}
-function rakeFloorMaskRing(actor,yaw,radius=1.45,count=16){
- const samples=[];let frontGap=false,frontHits=0;
- for(let i=0;i<count;i++){
-  const angle=i*Math.PI*2/count,dx=Math.sin(angle)*radius,dz=Math.cos(angle)*radius;
-  const hit=rakeFloorMaskProbe(actor,dx,dz);
-  const forward=Math.sin(yaw)*Math.sin(angle)+Math.cos(yaw)*Math.cos(angle);
-  const front=forward>.25;
-  if(front){if(hit)frontHits++;else frontGap=true}
-  samples.push({dx,dz,hit:!!hit,front});
- }
- actor.userData||(actor.userData={});
- actor.userData.floorMaskRing=samples;
- return {frontGap,frontHits,samples};
-}
-function rakeFloorRay(actor,dx,dz,reach){
- if(!rakeJoinedFloorMask)return null;const p=actor.pos,len=Math.hypot(dx,dz);if(len<1e-5)return null;
- rakeFloorNavigationRaycaster.set(new THREE.Vector3(p.x,p.y+1.35,p.z),new THREE.Vector3(dx/len,-.36,dz/len).normalize());
- rakeFloorNavigationRaycaster.near=0;rakeFloorNavigationRaycaster.far=Math.max(7,reach*2.2);
- return rakeFloorNavigationRaycaster.intersectObject(rakeJoinedFloorMask,false)[0]||null;
-}
 function chunkRandFactory(cx,cz){let state=(Math.imul(cx+8191,73856093)^Math.imul(cz+8191,19349663)^991)>>>0;return ()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296}}
-function buildForestChunk(cx,cz){const key=cx+','+cz;if(forestChunks.has(key))return;const rr=chunkRandFactory(cx,cz),meshes=[],chunkTrees=[];for(let i=0;i<12;i++){const x=cx*FOREST_CHUNK+rr()*FOREST_CHUNK,z=cz*FOREST_CHUNK+rr()*FOREST_CHUNK;if(Math.hypot(x,z)<9||Math.hypot(x+43,z+43)<7)continue;const h=3+rr()*7,r=.35+rr()*.55;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.65,r,h,7),mat(0x40352a));trunk.position.set(x,h/2,z);trunk.castShadow=false;scene.add(trunk);meshes.push(trunk);const crown=new THREE.Mesh(new THREE.ConeGeometry(1.7+rr()*1.4,4+rr()*4,7),mat(rr()>.5?0x1c3428:0x263d2c));crown.position.set(x,h+1.4,z);crown.castShadow=false;scene.add(crown);meshes.push(crown);chunkTrees.push({x,z,r:r+1.0});}const floorShape=new THREE.Shape(),fx=cx*FOREST_CHUNK,fz=cz*FOREST_CHUNK;floorShape.moveTo(fx,-fz);floorShape.lineTo(fx+FOREST_CHUNK,-fz);floorShape.lineTo(fx+FOREST_CHUNK,-(fz+FOREST_CHUNK));floorShape.lineTo(fx,-(fz+FOREST_CHUNK));floorShape.closePath();
- for(const tree of chunkTrees){const hole=new THREE.Path();hole.absarc(tree.x,-tree.z,Math.max(.2,tree.r-1.0)+.06,0,Math.PI*2,true);floorShape.holes.push(hole)}
- const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.y=.04;Object.assign(floorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});floorMask.frustumCulled=false;scene.add(floorMask);meshes.push(floorMask);
- forestChunks.set(key,{meshes,trees:chunkTrees,cx,cz,floorMask});}function updateForestChunks(){const anchors=[player?.pos,rake?.pos].filter(p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z));if(!anchors.length)return;const anchorKey=anchors.map(p=>Math.floor(p.x/FOREST_CHUNK)+','+Math.floor(p.z/FOREST_CHUNK)).join('|');if(anchorKey===lastForestAnchor)return;lastForestAnchor=anchorKey;const wanted=new Set();for(const p of anchors){const cx=Math.floor(p.x/FOREST_CHUNK),cz=Math.floor(p.z/FOREST_CHUNK);for(let dx=-FOREST_RADIUS;dx<=FOREST_RADIUS;dx++)for(let dz=-FOREST_RADIUS;dz<=FOREST_RADIUS;dz++){const x=cx+dx,z=cz+dz,key=x+','+z;wanted.add(key);buildForestChunk(x,z)}}for(const [key,c] of forestChunks){if(!wanted.has(key)){for(const m of c.meshes){scene.remove(m);m.geometry.dispose();if(m.material&&m.material.dispose)m.material.dispose()}forestChunks.delete(key)}}rakeRebuildJoinedFloorMask();obstacles.length=0;trees.length=0;treeMeshes.length=0;for(const c of forestChunks.values()){obstacles.push(...c.trees.map(o=>({x:o.x,z:o.z,r:o.r+0.1})));trees.push(...c.trees);treeMeshes.push(...c.meshes)}/* Ray-bridge navigation reads obstacle cells directly; no navmesh rebuild. */for(const a of allies){if(a.alive&&blocked(a.pos.x,a.pos.z)){const safe=randomAISpawn();a.pos.copy(safe);a.spawn.copy(safe);a.group.position.copy(safe);a.path=[];a.pathGoal=null;a.think=0}}}
+function buildForestChunk(cx,cz){const key=cx+','+cz;if(forestChunks.has(key))return;const rr=chunkRandFactory(cx,cz),meshes=[],chunkTrees=[];for(let i=0;i<12;i++){const x=cx*FOREST_CHUNK+rr()*FOREST_CHUNK,z=cz*FOREST_CHUNK+rr()*FOREST_CHUNK;if(Math.hypot(x,z)<9||Math.hypot(x+43,z+43)<7)continue;const h=3+rr()*7,r=.35+rr()*.55;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.65,r,h,7),mat(0x40352a));trunk.position.set(x,h/2,z);trunk.castShadow=false;scene.add(trunk);meshes.push(trunk);const crown=new THREE.Mesh(new THREE.ConeGeometry(1.7+rr()*1.4,4+rr()*4,7),mat(rr()>.5?0x1c3428:0x263d2c));crown.position.set(x,h+1.4,z);crown.castShadow=false;scene.add(crown);meshes.push(crown);chunkTrees.push({x,z,r:r+1.0});} forestChunks.set(key,{meshes,trees:chunkTrees,cx,cz});}function updateForestChunks(){const anchors=[player?.pos,rake?.pos].filter(p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z));if(!anchors.length)return;const anchorKey=anchors.map(p=>Math.floor(p.x/FOREST_CHUNK)+','+Math.floor(p.z/FOREST_CHUNK)).join('|');if(anchorKey===lastForestAnchor)return;lastForestAnchor=anchorKey;const wanted=new Set();for(const p of anchors){const cx=Math.floor(p.x/FOREST_CHUNK),cz=Math.floor(p.z/FOREST_CHUNK);for(let dx=-FOREST_RADIUS;dx<=FOREST_RADIUS;dx++)for(let dz=-FOREST_RADIUS;dz<=FOREST_RADIUS;dz++){const x=cx+dx,z=cz+dz,key=x+','+z;wanted.add(key);buildForestChunk(x,z)}}for(const [key,c] of forestChunks){if(!wanted.has(key)){for(const m of c.meshes){scene.remove(m);m.geometry.dispose();if(m.material&&m.material.dispose)m.material.dispose()}forestChunks.delete(key)}}obstacles.length=0;trees.length=0;treeMeshes.length=0;for(const c of forestChunks.values()){obstacles.push(...c.trees.map(o=>({x:o.x,z:o.z,r:o.r+0.1})));trees.push(...c.trees);treeMeshes.push(...c.meshes)}/* Mathematical midpoint navigation reads generated tree obstacle circles directly. */for(const a of allies){if(a.alive&&blocked(a.pos.x,a.pos.z)){const safe=randomAISpawn();a.pos.copy(safe);a.spawn.copy(safe);a.group.position.copy(safe);a.path=[];a.pathGoal=null;a.think=0}}}
 
 const camp=new THREE.Group();for(let i=0;i<4;i++){const b=new THREE.Mesh(new THREE.CylinderGeometry(.08,.13,1.7,6),mat(0x5c4631));b.position.set(Math.cos(i*Math.PI/2)*1.4,.85,Math.sin(i*Math.PI/2)*1.4);b.rotation.z=(i%2?-.7:.7);camp.add(b)}const fire=new THREE.PointLight(0xff7c26,8,16);fire.position.set(0,1,0);camp.add(fire);scene.add(camp);camp.position.set(-43,0,-43);
 const loader=new GLTFLoader();let rakeTemplate=null,animations=[];const mixers=[];
@@ -192,23 +144,6 @@ function walkablePoint(x,z){return !blocked(x,z)}
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const targetY=-.035+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
 
-let rakeBlueMeshNav=null;
-function rakeGetBlueMeshNav(){
- const mesh=rakeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;
- mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
- if(rakeBlueMeshNav?.mesh===mesh&&rakeBlueMeshNav.stamp===stamp)return rakeBlueMeshNav;
- const nodes=[],edgeMap=new Map(),cell=2,grid=new Map(),keyEdge=(a,b)=>{const p=[Math.round(a.x*1000),Math.round(a.z*1000)],q=[Math.round(b.x*1000),Math.round(b.z*1000)];return p[0]<q[0]||p[0]===q[0]&&p[1]<=q[1]?p.join(',')+'|'+q.join(','):q.join(',')+'|'+p.join(',')};
- const count=ix?ix.count:a.count;
- for(let i=0;i+2<count;i+=3){const tri=[];for(let k=0;k<3;k++){const vi=ix?ix.getX(i+k):i+k;tri.push(new THREE.Vector3().fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld))}
-  const [p,q,r]=tri;if(Math.abs((q.x-p.x)*(r.z-p.z)-(q.z-p.z)*(r.x-p.x))<1e-8)continue;
-  const n={id:nodes.length,tri,x:(p.x+q.x+r.x)/3,z:(p.z+q.z+r.z)/3,edges:[],minX:Math.min(p.x,q.x,r.x),maxX:Math.max(p.x,q.x,r.x),minZ:Math.min(p.z,q.z,r.z),maxZ:Math.max(p.z,q.z,r.z)};nodes.push(n);
-  for(const [u,v] of [[p,q],[q,r],[r,p]]){const key=keyEdge(u,v),old=edgeMap.get(key),mx=(u.x+v.x)/2,mz=(u.z+v.z)/2;if(old!==undefined){nodes[old].edges.push({id:n.id,x:mx,z:mz});n.edges.push({id:old,x:mx,z:mz})}else edgeMap.set(key,n.id)}
-  for(let x=Math.floor(n.minX/cell);x<=Math.floor(n.maxX/cell);x++)for(let z=Math.floor(n.minZ/cell);z<=Math.floor(n.maxZ/cell);z++){const k=x+','+z;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(n.id)}
- }
- return rakeBlueMeshNav={mesh,stamp,nodes,grid,cell};
-}
-function rakeBlueTriangleAt(x,z,nav){for(const id of nav.grid.get(Math.floor(x/nav.cell)+','+Math.floor(z/nav.cell))||[]){const n=nav.nodes[id],[a,b,c]=n.tri,den=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z);if(Math.abs(den)<1e-10)continue;const u=((b.z-c.z)*(x-c.x)+(c.x-b.x)*(z-c.z))/den,v=((c.z-a.z)*(x-c.x)+(a.x-c.x)*(z-c.z))/den,w=1-u-v;if(u>=-1e-5&&v>=-1e-5&&w>=-1e-5)return id}return -1}
-function rakeBlueNearestTriangle(x,z,nav){let id=-1,best=Infinity;for(const n of nav.nodes){const d=(n.x-x)**2+(n.z-z)**2;if(d<best){best=d;id=n.id}}return id}
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;const p=actor.pos,fd=Math.max(0,Math.min(dt||0,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(fd<=0||speed<=0||dist<.001)return false;
  const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx,radius=actor.isRake?.72:.48;let left=null,right=null;
@@ -401,7 +336,7 @@ if(target){
 }
 floatRakeAboveGround(rake,dt)}
 function updateDayNight(){const t=elapsed%DAY_LENGTH;const isNight=t>=DAY_LENGTH*.25;if(isNight!==night){night=isNight;notify(night?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');}const k=night?1:0;scene.background.lerpColors(new THREE.Color(0x91a9b3),new THREE.Color(0x000000),k);scene.fog.color.copy(scene.background);scene.fog.near=night?2:48;scene.fog.far=night?24:150;sun.intensity=night?0:2.2;ambientLight.intensity=night?0.015:2.6;ambientLight.color.set(night?0x020309:0xd8e7f0);ambientLight.groundColor.set(night?0x000000:0x3d4932);fire.intensity=night?2:5;flashlight.intensity=flashlightOn?95:0}
-const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: FLOOR-MASK RAYCASTS</b><br>Steering status: '+(rake.obstacleCandidateStatus||'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
+const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: MATHEMATICAL MIDPOINT STEERING · NO RAYCASTING</b><br>Steering status: '+(rake.obstacleCandidateStatus||'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
