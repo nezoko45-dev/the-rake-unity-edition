@@ -88,8 +88,8 @@ function makeChunk(cx,cz){
  foliage.count=foliage.userData.instanceCount;foliage.instanceMatrix.needsUpdate=true;
  if(foliage.instanceColor)foliage.instanceColor.needsUpdate=true;
  trunks.count=trunks.userData.instanceCount;trunks.instanceMatrix.needsUpdate=true;
- if(foliage.count){scene.add(foliage);items.push(foliage)}
- if(trunks.count){scene.add(trunks);items.push(trunks)}
+ if(foliage.count){scene.add(foliage);items.push(foliage);obstacleMeshes.push(foliage)}
+ if(trunks.count){scene.add(trunks);items.push(trunks);obstacleMeshes.push(trunks)}
  for(let i=0;i<3;i++){
   const x=cx*CHUNK+(cr()-.5)*CHUNK,z=cz*CHUNK+(cr()-.5)*CHUNK;
   if(Math.abs(x)<10&&Math.abs(z)<10)continue;
@@ -100,7 +100,7 @@ function makeChunk(cx,cz){
  const chunk={items,obs,cx,cz};chunkMap.set(key,chunk);obstacles.push(...obs);
  for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
 }
-function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items)scene.remove(o);for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
+function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);const mi=obstacleMeshes.indexOf(o);if(mi>=0)obstacleMeshes.splice(mi,1)}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
 
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
  // Use the full 360-degree field of obstacle-clearance gaps. This avoids
@@ -405,61 +405,31 @@ function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  actor.group.rotation.y=actor.heading;
  return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
 }
+const rakeObjectToNpcRaycaster=new THREE.Raycaster(),rakeObjectToNpcOrigin=new THREE.Vector3(),rakeObjectToNpcDir=new THREE.Vector3(),rakeObjectToNpcSum=new THREE.Vector3();
+function rakeObjectToNpcSteering(actor,goal,agentRadius=.55){
+ const p=actor.pos,desired=new THREE.Vector3(goal.x-p.x,0,goal.z-p.z);if(desired.lengthSq()<1e-7)return desired;desired.normalize();
+ const baseY=actor.group.position.y||0,near=rakeNearbyObstacles(p.x-15,p.z-15,p.x+15,p.z+15,1),sources=[];
+ for(const o of near){const dx=p.x-o.x,dz=p.z-o.z,d=Math.hypot(dx,dz);if(d<.08||d>15)continue;sources.push({o,d,dx:dx/d,dz:dz/d})}
+ sources.sort((a,b)=>a.d-b.d);rakeObjectToNpcSum.set(0,0,0);let clear=0;
+ for(const q of sources.slice(0,36)){
+  const sourceRadius=q.o.type==='tree'?.72:Math.max(.25,q.o.r||.6);
+  rakeObjectToNpcOrigin.set(q.o.x+q.dx*sourceRadius,baseY+1.0,q.o.z+q.dz*sourceRadius);
+  rakeObjectToNpcDir.set(p.x-rakeObjectToNpcOrigin.x,0,p.z-rakeObjectToNpcOrigin.z);const length=rakeObjectToNpcDir.length();if(length<.08)continue;rakeObjectToNpcDir.multiplyScalar(1/length);
+  rakeObjectToNpcRaycaster.set(rakeObjectToNpcOrigin,rakeObjectToNpcDir);rakeObjectToNpcRaycaster.near=.08;rakeObjectToNpcRaycaster.far=length-.04;
+  if(rakeObjectToNpcRaycaster.intersectObjects(obstacleMeshes,false).length)continue;
+  rakeObjectToNpcSum.addScaledVector(rakeObjectToNpcDir,1/(1+q.d*.09));clear++;
+ }
+ if(clear)desired.addScaledVector(rakeObjectToNpcSum.normalize(),.9).normalize();return desired;
+}
 function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12){ud.rakeNavigationMode='midpoint-360-arrived';return false}
- const direct=Math.atan2(dx,dz),look=Math.min(7,distance),near=rakeNearbyObstacles(p.x-look,p.z-look,p.x+look,p.z+look,3);
- const blocked=[];
- for(const o of near){
-  const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz),clearance=rakeObstacleAvoidRadius(o,agentRadius)+.35;
-  if(d<.001||d>look+clearance)continue;
-  const half=Math.asin(Math.min(.999,clearance/d)),bearing=Math.atan2(ox,oz);
-  blocked.push({start:bearing-half,end:bearing+half});
- }
- // Convert obstacle bearings into merged blocked angular intervals on a full 360° circle.
- const intervals=[];
- for(const b of blocked){
-  let a=b.start,e=b.end;
-  while(a<0){a+=Math.PI*2;e+=Math.PI*2}
-  while(a>=Math.PI*2){a-=Math.PI*2;e-=Math.PI*2}
-  if(e<=Math.PI*2)intervals.push([a,e]);
-  else{intervals.push([a,Math.PI*2],[0,e-Math.PI*2])}
- }
- intervals.sort((a,b)=>a[0]-b[0]);
- const merged=[];
- for(const v of intervals){const last=merged[merged.length-1];if(last&&v[0]<=last[1])last[1]=Math.max(last[1],v[1]);else merged.push(v.slice())}
- const candidates=[direct];
- if(!merged.length)candidates.push(...Array.from({length:24},(_,i)=>i*Math.PI/12));
- else{
-  for(let i=0;i<merged.length;i++){
-   const current=merged[i],next=merged[(i+1)%merged.length];
-   let end=next[0]+(i===merged.length-1?Math.PI*2:0),gap=end-current[1];
-   if(gap>.015)candidates.push((current[1]+gap*.5)%(Math.PI*2));
-  }
- }
- // Also sample the entire compass at 15° intervals so narrow, irregular clearings are not missed.
- for(let i=0;i<24;i++)candidates.push(i*Math.PI/12);
- const unique=[...new Set(candidates.map(a=>(((a%(Math.PI*2))+Math.PI*2)%(Math.PI*2)).toFixed(4)))].map(Number);
- const waypointDistance=Math.min(look,Math.max(2.2,distance)),ranked=[];
- for(const angle of unique){
-  const vx=Math.sin(angle),vz=Math.cos(angle),wx=p.x+vx*waypointDistance,wz=p.z+vz*waypointDistance;
-  const progress=distance-Math.hypot(goal.x-wx,goal.z-wz);
-  if(progress<-.15)continue;
-  if(!rakeCandidateSegmentClear(p.x,p.z,wx,wz,agentRadius,group.position.y||0))continue;
-  const turn=Math.abs(Math.atan2(Math.sin(angle-direct),Math.cos(angle-direct)));
-  ranked.push({angle,score:progress-turn*.12,turn});
- }
- ranked.sort((a,b)=>b.score-a.score);
- const chosen=ranked[0];
- if(!chosen){ud.rakeNavigationMode='midpoint-360-no-clear-route';return false}
- const step=Math.min(speed*frameDt,distance),nx=p.x+Math.sin(chosen.angle)*step,nz=p.z+Math.cos(chosen.angle)*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='midpoint-360-step-blocked';return false}
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;
- actor.heading=chosen.angle;group.rotation.y=chosen.angle;
- actor.steerX=Math.sin(chosen.angle);actor.steerZ=Math.cos(chosen.angle);
- ud.rakeNavigationMode=chosen.turn<.04?'midpoint-360-direct':'midpoint-360-gap';
- return true;
+ if(distance<.12){ud.rakeNavigationMode='object-rays-arrived';return false}
+ const guided=rakeObjectToNpcSteering(actor,goal,agentRadius),angle=Math.atan2(guided.x,guided.z),look=Math.min(6.5,distance),wayX=p.x+guided.x*look,wayZ=p.z+guided.z*look;
+ if(!rakeCandidateSegmentClear(p.x,p.z,wayX,wayZ,agentRadius,group.position.y||0)){ud.rakeNavigationMode='object-rays-no-clear-route';return false}
+ const step=Math.min(speed*frameDt,distance),nx=p.x+guided.x*step,nz=p.z+guided.z*step;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='object-rays-step-blocked';return false}
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=angle;group.rotation.y=angle;actor.steerX=guided.x;actor.steerZ=guided.z;ud.rakeNavigationMode='OBJECT_TO_NPC_CLEAR_RAYS';return true;
 }
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
  return scoreRakeTrianglePath(actor,goal,dt,speed,radius,targetRef);
