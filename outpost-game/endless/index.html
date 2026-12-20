@@ -420,32 +420,64 @@ function createObjectRayGizmos(parent,maxRays=40){
 }
 const rakeObjectToNpcGizmos=createObjectRayGizmos(scene);
 const rakeObjectToNpcRaycaster=new THREE.Raycaster(),rakeObjectToNpcOrigin=new THREE.Vector3(),rakeObjectToNpcDir=new THREE.Vector3(),rakeObjectToNpcSum=new THREE.Vector3();
+// Deterministic 2D gradient Perlin noise used to bias obstacle-clear steering.
+function rakePerlinHash(ix,iz,seed){
+ let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;
+ h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;
+}
+function rakePerlinNoise(x,z,seed){
+ const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz;
+ const fade=t=>t*t*t*(t*(t*6-15)+10);
+ const grad=(gx,gz,dx,dz)=>{const h=rakePerlinHash(gx,gz,seed)*8|0;const dirs=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.707,-.707]];const v=dirs[h];return v[0]*dx+v[1]*dz};
+ const u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),d=grad(ix,iz+1,fx,fz-1),e=grad(ix+1,iz+1,fx-1,fz-1);
+ const lerp=(p,q,t)=>p+(q-p)*t;return lerp(lerp(a,b,u),lerp(d,e,u),v)*1.65;
+}
 function rakeObjectToNpcSteering(actor,goal,agentRadius=.55){
- const p=actor.pos,desired=new THREE.Vector3(goal.x-p.x,0,goal.z-p.z);if(desired.lengthSq()<1e-7)return desired;desired.normalize();
- const baseY=actor.group.position.y||0,near=rakeNearbyObstacles(p.x-15,p.z-15,p.x+15,p.z+15,1),sources=[];
- for(const o of near){const dx=p.x-o.x,dz=p.z-o.z,d=Math.hypot(dx,dz);if(d<.08||d>15)continue;sources.push({o,d,dx:dx/d,dz:dz/d})}
- sources.sort((a,b)=>a.d-b.d);rakeObjectToNpcSum.set(0,0,0);let clear=0;
- rakeObjectToNpcGizmos.begin();
- for(const q of sources.slice(0,36)){
-  const sourceRadius=q.o.type==='tree'?.72:Math.max(.25,q.o.r||.6);
-  rakeObjectToNpcOrigin.set(q.o.x+q.dx*sourceRadius,baseY+1.0,q.o.z+q.dz*sourceRadius);
-  rakeObjectToNpcDir.set(p.x-rakeObjectToNpcOrigin.x,0,p.z-rakeObjectToNpcOrigin.z);const length=rakeObjectToNpcDir.length();if(length<.08)continue;rakeObjectToNpcDir.multiplyScalar(1/length);
-  rakeObjectToNpcRaycaster.set(rakeObjectToNpcOrigin,rakeObjectToNpcDir);rakeObjectToNpcRaycaster.near=.08;rakeObjectToNpcRaycaster.far=length-.04;
-  const rayClear=rakeObjectToNpcRaycaster.intersectObjects(obstacleMeshes,false).length===0;rakeObjectToNpcGizmos.add(rakeObjectToNpcOrigin,new THREE.Vector3(p.x,baseY+1.0,p.z),rayClear);if(!rayClear)continue;
-  rakeObjectToNpcSum.addScaledVector(rakeObjectToNpcDir,1/(1+q.d*.09));clear++;
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<1e-7)return new THREE.Vector3();
+ const forwardX=dx/distance,forwardZ=dz/distance,look=Math.min(7,Math.max(3.2,distance));
+ const ud=actor.group.userData||(actor.group.userData={});
+ if(!Number.isFinite(ud.rakeNoiseSeed)){
+  let seed=2166136261;const id=actor.group.uuid||'rake';
+  for(let i=0;i<id.length;i++)seed=Math.imul(seed^id.charCodeAt(i),16777619);
+  ud.rakeNoiseSeed=seed|0;
  }
- rakeObjectToNpcGizmos.end();
- if(clear)desired.addScaledVector(rakeObjectToNpcSum.normalize(),.9).normalize();return desired;
+ const nearby=rakeNearbyObstacles(p.x-look-2,p.z-look-2,p.x+look+2,p.z+look+2,1);
+ let nearest=Infinity;
+ for(const o of nearby)nearest=Math.min(nearest,Math.max(0,Math.hypot(o.x-p.x,o.z-p.z)-(o.r||.7)));
+ // Noise only has a meaningful steering influence near obstacles; in open
+ // space the NPC keeps a direct, stable route toward its target.
+ const noiseWeight=nearby.length?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0;
+ const time=(typeof elapsed==='number'?elapsed:0)*.035,angles=[0];
+ for(let a=15;a<=165;a+=15){angles.push(a,-a)}
+ let best=null,bestScore=-Infinity;
+ for(const degrees of angles){
+  const angle=degrees*Math.PI/180,cs=Math.cos(angle),sn=Math.sin(angle);
+  const dirX=forwardX*cs-forwardZ*sn,dirZ=forwardX*sn+forwardZ*cs;
+  const endX=p.x+dirX*look,endZ=p.z+dirZ*look;
+  if(!rakeCandidateSegmentClear(p.x,p.z,endX,endZ,agentRadius,actor.group.position.y||0))continue;
+  const alignment=dirX*forwardX+dirZ*forwardZ;
+  const noise=rakePerlinNoise(endX*.17+time,endZ*.17-time,ud.rakeNoiseSeed);
+  const score=alignment*2.2+noise*noiseWeight;
+  if(score>bestScore){bestScore=score;best={x:dirX,z:dirZ,degrees,noise}}
+ }
+ if(!best){
+  ud.rakeNavigationMode='PERLIN_NOISE_NO_CLEAR_PATH';
+  return new THREE.Vector3();
+ }
+ ud.rakeNoiseValue=best.noise;ud.rakeNoiseTurn=best.degrees;
+ ud.rakeNavigationMode=best.degrees===0?'PERLIN_DIRECT':'PERLIN_OBSTACLE_STEER';
+ return new THREE.Vector3(best.x,0,best.z);
 }
 function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12){ud.rakeNavigationMode='object-rays-arrived';return false}
+ if(distance<.12){ud.rakeNavigationMode='perlin-arrived';return false}
  const guided=rakeObjectToNpcSteering(actor,goal,agentRadius),angle=Math.atan2(guided.x,guided.z),look=Math.min(6.5,distance),wayX=p.x+guided.x*look,wayZ=p.z+guided.z*look;
- if(!rakeCandidateSegmentClear(p.x,p.z,wayX,wayZ,agentRadius,group.position.y||0)){ud.rakeNavigationMode='object-rays-no-clear-route';return false}
+ if(!rakeCandidateSegmentClear(p.x,p.z,wayX,wayZ,agentRadius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_NO_CLEAR_LOOKAHEAD';return false}
  const step=Math.min(speed*frameDt,distance),nx=p.x+guided.x*step,nz=p.z+guided.z*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='object-rays-step-blocked';return false}
- p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=angle;group.rotation.y=angle;actor.steerX=guided.x;actor.steerZ=guided.z;ud.rakeNavigationMode='OBJECT_TO_NPC_CLEAR_RAYS';return true;
+ if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_STEP_BLOCKED';return false}
+ p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=angle;group.rotation.y=angle;actor.steerX=guided.x;actor.steerZ=guided.z;ud.rakeNavigationMode='PERLIN_NOISE_NAVIGATION';return true;
 }
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
  return scoreRakeTrianglePath(actor,goal,dt,speed,radius,targetRef);
