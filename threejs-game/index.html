@@ -144,13 +144,28 @@ function walkablePoint(x,z){return !blocked(x,z)}
 function floatRakeAboveGround(actor,dt){if(!actor?.isRake||!actor.group)return;const targetY=-.035+(actor.groundOffset??.05);const currentY=Number.isFinite(actor.pos.y)?actor.pos.y:actor.group.position.y;const adjustedY=THREE.MathUtils.damp(currentY,targetY,12,dt||.016);actor.pos.y=adjustedY;actor.group.position.y=adjustedY}
 function hasLineOfSight(from,to){if(!from?.pos||!to?.pos||![from.pos.x,from.pos.z,to.pos.x,to.pos.z].every(Number.isFinite))return false;const dx=to.pos.x-from.pos.x,dz=to.pos.z-from.pos.z,len=Math.hypot(dx,dz);if(len<.01)return true;for(const o of obstacles){const t=Math.max(0,Math.min(1,((o.x-from.pos.x)*dx+(o.z-from.pos.z)*dz)/(len*len)));const px=from.pos.x+dx*t,pz=from.pos.z+dz*t;if(Math.hypot(px-o.x,pz-o.z)<o.r+.25)return false}return true}
 
+const rakeObjectRaycaster=new THREE.Raycaster(),rakeObjectRayBox=new THREE.Box3(),rakeObjectRayNpc=new THREE.Vector3(),rakeObjectRayOrigin=new THREE.Vector3(),rakeObjectRayDir=new THREE.Vector3(),rakeObjectRaySum=new THREE.Vector3();
+function rakeObjectRaySteer(position,goal,meshes,range=14){
+ const desired=new THREE.Vector3(goal.x-position.x,0,goal.z-position.z);if(desired.lengthSq()<1e-7)return desired;desired.normalize();
+ rakeObjectRayNpc.set(position.x,1.05,position.z);const nearby=[];
+ for(const mesh of meshes){if(!mesh?.geometry||!mesh.visible)continue;mesh.updateWorldMatrix(true,false);const box=rakeObjectRayBox.setFromObject(mesh),center=box.getCenter(new THREE.Vector3()),d=center.distanceTo(rakeObjectRayNpc);if(d>0.05&&d<range)nearby.push({mesh,d})}
+ nearby.sort((a,b)=>a.d-b.d);rakeObjectRaySum.set(0,0,0);let clear=0;
+ for(const item of nearby.slice(0,28)){
+  const box=rakeObjectRayBox.setFromObject(item.mesh);box.clampPoint(rakeObjectRayNpc,rakeObjectRayOrigin);
+  if(rakeObjectRayOrigin.distanceToSquared(rakeObjectRayNpc)<.0004){const center=box.getCenter(new THREE.Vector3()),dir=rakeObjectRayNpc.clone().sub(center).normalize(),size=box.getSize(new THREE.Vector3());if(dir.lengthSq()<.5)continue;rakeObjectRayOrigin.copy(center).addScaledVector(dir,Math.max(size.x,size.y,size.z)*.5)}
+  rakeObjectRayDir.subVectors(rakeObjectRayNpc,rakeObjectRayOrigin);const d=rakeObjectRayDir.length();if(d<.08)continue;rakeObjectRayDir.multiplyScalar(1/d);
+  rakeObjectRaycaster.set(rakeObjectRayOrigin,rakeObjectRayDir);rakeObjectRaycaster.near=.015;rakeObjectRaycaster.far=d-.04;
+  const hits=rakeObjectRaycaster.intersectObjects(nearby.map(v=>v.mesh),false).filter(h=>h.object!==item.mesh);
+  if(hits.length)continue;rakeObjectRaySum.addScaledVector(rakeObjectRayDir,1/(1+item.d*.1));clear++;
+ }
+ if(clear)desired.addScaledVector(rakeObjectRaySum.normalize(),.82).normalize();
+ return desired;
+}
 function movePath(actor,speed,dt){
  const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;const p=actor.pos,fd=Math.max(0,Math.min(dt||0,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(fd<=0||speed<=0||dist<.001)return false;
  const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx,radius=actor.isRake?.72:.48;let left=null,right=null;
  for(const o of obstacles){const ox=o.x-p.x,oz=o.z-p.z,forward=ox*fx+oz*fz,side=ox*lx+oz*lz,d=Math.max(0,Math.hypot(ox,oz)-o.r-radius);if(d>8||forward< -1.25)continue;const q={o,d,side};if(side>0&&(!left||d<left.d))left=q;else if(side<0&&(!right||d<right.d))right=q}
- let vx=fx,vz=fz,mode='MIDPOINT_CHASE';
- if(left&&right){const pt=q=>{const ox=p.x-q.o.x,oz=p.z-q.o.z,n=Math.hypot(ox,oz)||1,r=q.o.r+radius+.55;return {x:q.o.x+ox/n*r,z:q.o.z+oz/n*r}},a=pt(left),b=pt(right),offset=((a.x+b.x)*.5-p.x)*lx+((a.z+b.z)*.5-p.z)*lz,c=Math.max(-.9,Math.min(.9,offset*.9));vx+=lx*c;vz+=lz*c;mode='MIDPOINT_CORRIDOR'}
- else{const q=left||right;if(q&&q.d<5.5){const sign=left?-1:1,c=Math.pow(Math.max(0,1-q.d/5.5),2)*.95;vx+=lx*sign*c;vz+=lz*sign*c;mode='MIDPOINT_ONE_SIDE'}}
+ const guided=rakeObjectRaySteer(p,goal,treeMeshes);let vx=guided.x,vz=guided.z,mode='OBJECT_TO_NPC_CLEAR_RAYS';
  const n=Math.hypot(vx,vz)||1;vx/=n;vz/=n;const step=Math.min(speed*fd,Math.max(0,dist-.55)),sx=vx*step,sz=vz*step,ox=p.x,oz=p.z;
  if(!blocked(p.x+sx,p.z+sz,radius)){p.x+=sx;p.z+=sz}else{if(!blocked(p.x+sx,p.z,radius))p.x+=sx;if(!blocked(p.x,p.z+sz,radius))p.z+=sz}
  const mx=p.x-ox,mz=p.z-oz,moved=Math.hypot(mx,mz);if(moved>.0001){actor.group.position.x=p.x;actor.group.position.z=p.z;actor.group.rotation.y=Math.atan2(mx,mz);actor.obstacleCandidateStatus=mode;return true}actor.obstacleCandidateStatus='MIDPOINT_BLOCKED';return false;
