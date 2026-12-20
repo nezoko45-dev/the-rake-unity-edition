@@ -548,6 +548,6 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
 const navLabel=navMode==='PERLIN_DIRECT'?'DIRECT PURSUIT':navMode==='PERLIN_OBSTACLE_STEER'?'NOISE STEERING':navMode==='PERLIN_NOISE_NAVIGATION'?'PERLIN NAV ACTIVE':navMode==='PERLIN_NO_CLEAR_PATH'?'NO CLEAR DIRECTION':navMode==='PERLIN_NO_CLEAR_LOOKAHEAD'?'LOOKAHEAD BLOCKED':navMode==='PERLIN_STEP_BLOCKED'?'STEP BLOCKED':navMode==='perlin-arrived'?'TARGET REACHED':navMode==='simple-attacking'?'ATTACKING':navMode.includes('PERLIN')?'PERLIN · '+navMode.replaceAll('_',' '):'IDLE';
 const noiseValue=Number.isFinite(navData.rakeNoiseValue)?navData.rakeNoiseValue.toFixed(2):'--';
 const noiseTurn=Number.isFinite(navData.rakeNoiseTurn)?Math.round(navData.rakeNoiseTurn)+'°':'0°';
-document.getElementById('rakeNav').textContent='NAV · PERLIN NOISE · '+navLabel+' · FIELD '+noiseValue+' · TURN '+noiseTurn;);}renderer.render(scene,camera)}tick();
+document.getElementById('rakeNav').textContent='NAV · PERLIN NOISE · '+navLabel+' · FIELD '+noiseValue+' · TURN '+noiseTurn;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
