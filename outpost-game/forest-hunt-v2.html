@@ -198,6 +198,25 @@ function rakeNearestCameraMaskPoint(actor,goal,maxDistance=6){
 }
 function rakeFindNearestRemainingMaskPoint(actor,maxDistance=6,goal=null){const p=actor.pos;return rakeNearestCameraMaskPoint(actor,goal||{x:p.x+Math.sin(actor.heading||0)*12,z:p.z+Math.cos(actor.heading||0)*12},maxDistance)}
 function rakeNearestMaskPointTo(x,z,level,maxDistance=8){let best=null,bd=Infinity;for(const q of rakeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
+
+// Depth-frame optical-flow perception; existing floor-mask, beam, and segment checks remain authoritative.
+const opticalFlowDepthTarget=new THREE.WebGLRenderTarget(48,28,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
+const opticalFlowDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+const opticalFlowDepthCamera=new THREE.PerspectiveCamera(55,48/28,.12,36),opticalFlowDepthPixels=new Uint8Array(48*28*4);
+function opticalFlowDesiredYaw(actor,target,dt){
+ if(!actor?.position||!target)return null;const ud=actor.userData||(actor.userData={}),now=performance.now()/1000;if(ud._opticalFlowCache&&now-ud._opticalFlowCache.time<.2)return ud._opticalFlowCache.yaw;
+ const cam=opticalFlowDepthCamera;cam.aspect=48/28;cam.near=.12;cam.far=36;cam.fov=55;cam.position.set(actor.position.x,actor.position.y+1.15,actor.position.z);cam.rotation.set(0,(Number.isFinite(actor.rotation?.y)?actor.rotation.y:0)+Math.PI,0);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const oldTarget=renderer.getRenderTarget(),oldOverride=scene.overrideMaterial,oldAuto=renderer.autoClear,oldColor=renderer.getClearColor(new THREE.Color()).clone(),oldAlpha=renderer.getClearAlpha(),visible=actor.visible;
+ try{actor.visible=false;scene.overrideMaterial=opticalFlowDepthMaterial;renderer.autoClear=true;renderer.setClearColor(0xffffff,1);renderer.setRenderTarget(opticalFlowDepthTarget);renderer.clear();renderer.render(scene,cam);renderer.readRenderTargetPixels(opticalFlowDepthTarget,0,0,48,28,opticalFlowDepthPixels)}
+ finally{renderer.setRenderTarget(oldTarget);scene.overrideMaterial=oldOverride;renderer.autoClear=oldAuto;renderer.setClearColor(oldColor,oldAlpha);actor.visible=visible}
+ const depth=new Float32Array(48*28);for(let i=0;i<depth.length;i++){const k=i*4;depth[i]=opticalFlowDepthPixels[k]/255+opticalFlowDepthPixels[k+1]/65025+opticalFlowDepthPixels[k+2]/16581375+opticalFlowDepthPixels[k+3]/4228250625}
+ const prior=ud._opticalFlowDepth,risk=new Array(9).fill(0),count=new Array(9).fill(0);
+ if(prior)for(let y=5;y<=22;y+=5)for(let x=4;x<=44;x+=5){const center=depth[y*48+x];if(center>=.9998)continue;let best=Infinity,bx=0,by=0;for(let sy=-2;sy<=2;sy++)for(let sx=-2;sx<=2;sx++){let cost=0,n=0;for(let py=-1;py<=1;py++)for(let px=-1;px<=1;px++){const ax=x+px,ay=y+py,xx=ax+sx,yy=ay+sy;if(xx<1||xx>=47||yy<1||yy>=27)continue;const a=depth[ay*48+ax],b=prior[yy*48+xx];if(a>=.9998&&b>=.9998)continue;cost+=Math.abs(a-b);n++}if(n>=4){cost/=n;cost+=Math.hypot(sx,sy)*.00004;if(cost<best){best=cost;bx=sx;by=sy}}}if(best>.035||!Number.isFinite(best))continue;const sector=Math.min(8,Math.floor(x/48*9)),distance=(.12*36)/(1-center*(36-.12)),near=THREE.MathUtils.clamp((36-distance)/30,0,1);risk[sector]+=Math.max(0,((x-24)*bx+(y-14)*by)/22)*(.5+near*2)+Math.hypot(bx,by)*.015*near;count[sector]++}
+ if(prior)for(let i=0;i<9;i++)if(count[i])risk[i]/=count[i];ud._opticalFlowDepth=depth;const targetYaw=Math.atan2(target.x-actor.position.x,target.z-actor.position.z),half=Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect);let yaw=targetYaw,bestScore=-Infinity;
+ for(let i=0;i<9;i++){const u=((i+.5)/9)*2-1,candidate=(actor.rotation?.y||targetYaw)+Math.atan(u*Math.tan(half)),err=Math.atan2(Math.sin(candidate-targetYaw),Math.cos(candidate-targetYaw)),score=Math.cos(err)*3.2-risk[i]*2.1-Math.abs(err)*.08;if(score>bestScore){bestScore=score;yaw=candidate}}
+ ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw};return yaw;
+}
+
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -247,6 +266,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const directMaskPathClear=underfoot&&rakeMaskTargetRayClear(p.x,p.z,navGoal.x,navGoal.z,firetowerGroundHeight(p.x,p.z))&&rakeFloorMaskSegmentClear(actor,targetYaw,step);
  const needsTangent=!!targetHit||!directMaskPathClear;
  let yaw=targetYaw,mode='geometry-direct';
+ if(!needsTangent){const flowYaw=opticalFlowDesiredYaw(group,navGoal,frameDt);if(Number.isFinite(flowYaw)){const fx=Math.sin(flowYaw),fz=Math.cos(flowYaw),nxFlow=p.x+fx*step,nzFlow=p.z+fz*step;if(rakeFloorMaskSegmentClear(actor,flowYaw,step)&&!firetowerBeamBlocks(nxFlow,nzFlow,firetowerGroundHeight(nxFlow,nzFlow),agentRadius,1.9))yaw=flowYaw;}}
  if(needsTangent){
   const side=lock.side||1;
   yaw=targetYaw+side*Math.PI*.5;
