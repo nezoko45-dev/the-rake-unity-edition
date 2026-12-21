@@ -166,6 +166,28 @@ function nightPerlinNoise(x,z,seed){const ix=Math.floor(x),iz=Math.floor(z),fx=x
 const opticalFlowDepthTarget=new THREE.WebGLRenderTarget(48,28,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
 const opticalFlowDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
 const opticalFlowDepthCamera=new THREE.PerspectiveCamera(55,48/28,.12,36),opticalFlowDepthPixels=new Uint8Array(48*28*4);
+
+// Optical-flow sector gizmos: G toggles them; they are invisible by default.
+let opticalFlowGizmosEnabled=false;
+const opticalFlowGizmoActors=new Set();
+function updateOpticalFlowGizmo(actor,target,yaw,risk,halfFov){
+ if(!actor?.position)return;const ud=actor.userData||(actor.userData={});let gizmo=ud._opticalFlowGizmo;
+ if(!gizmo){
+  const positions=new Float32Array(11*6),colors=new Float32Array(11*6),geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
+  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.92,depthTest:true}));
+  lines.frustumCulled=false;lines.visible=false;scene.add(lines);gizmo=ud._opticalFlowGizmo={lines,geometry};opticalFlowGizmoActors.add(actor);
+ }
+ const p=actor.position,pa=gizmo.geometry.attributes.position,ca=gizmo.geometry.attributes.color;
+ const put=(index,angle,rgb)=>{const x=Math.sin(angle),z=Math.cos(angle),i=index*6;pa.array[i]=p.x;pa.array[i+1]=p.y+.28;pa.array[i+2]=p.z;pa.array[i+3]=p.x+x*5;pa.array[i+4]=p.y+.28;pa.array[i+5]=p.z+z*5;for(let k=0;k<2;k++){ca.array[i+k*3]=rgb[0];ca.array[i+k*3+1]=rgb[1];ca.array[i+k*3+2]=rgb[2]}};
+ const heading=Number.isFinite(actor.rotation?.y)?actor.rotation.y:yaw;
+ for(let i=0;i<9;i++){const u=((i+.5)/9)*2-1,angle=heading+Math.atan(u*Math.tan(halfFov)),v=THREE.MathUtils.clamp((risk[i]||0)*3,0,1);put(i,angle,[.12+v*.88,.92-v*.78,.16])}
+ put(9,yaw,[.05,1,1]);put(10,Math.atan2(target.x-p.x,target.z-p.z),[.15,.42,1]);
+ pa.needsUpdate=true;ca.needsUpdate=true;gizmo.geometry.setDrawRange(0,22);gizmo.lines.visible=opticalFlowGizmosEnabled;
+}
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;for(const actor of opticalFlowGizmoActors){const g=actor.userData?._opticalFlowGizmo;if(g)g.lines.visible=opticalFlowGizmosEnabled}}});
+
 function opticalFlowDesiredYaw(actor,target,dt){
  if(!actor?.position||!target)return null;const ud=actor.userData||(actor.userData={}),now=performance.now()/1000;
  if(ud._opticalFlowCache&&now-ud._opticalFlowCache.time<.2)return ud._opticalFlowCache.yaw;
@@ -179,7 +201,7 @@ function opticalFlowDesiredYaw(actor,target,dt){
  if(prior)for(let i=0;i<9;i++)if(count[i])risk[i]/=count[i];ud._opticalFlowDepth=depth;
  const targetYaw=Math.atan2(target.x-actor.position.x,target.z-actor.position.z),half=Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect);let yaw=targetYaw,scoreBest=-Infinity;
  for(let i=0;i<9;i++){const u=((i+.5)/9)*2-1,candidate=(actor.rotation?.y||targetYaw)+Math.atan(u*Math.tan(half)),err=Math.atan2(Math.sin(candidate-targetYaw),Math.cos(candidate-targetYaw)),score=Math.cos(err)*3.2-risk[i]*2.1-Math.abs(err)*.08;if(score>scoreBest){scoreBest=score;yaw=candidate}}
- ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw};return yaw;
+ ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw:yaw};updateOpticalFlowGizmo(actor,target,yaw,risk,Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect));return yaw;
 }
 
 function rakeObjectRaySteer(position,goal,meshes,range=14){const dx=goal.x-position.x,dz=goal.z-position.z,dist=Math.hypot(dx,dz);if(dist<1e-7)return new THREE.Vector3();const fx=dx/dist,fz=dz/dist,look=Math.min(range,Math.max(3.2,dist));let nearest=Infinity;for(const o of obstacles)nearest=Math.min(nearest,Math.max(0,Math.hypot(o.x-position.x,o.z-position.z)-(o.r||.7)));const weight=obstacles.length?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0,time=(typeof elapsed==='number'?elapsed:0)*.035,seed=7717,angles=[0];for(let a=15;a<=165;a+=15)angles.push(a,-a);let best=null,bestScore=-Infinity;for(const degrees of angles){const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=fx*c-fz*s,vz=fx*s+fz*c,ex=position.x+vx*look,ez=position.z+vz*look,steps=Math.max(2,Math.ceil(look/.35));let clear=true;for(let i=1;i<=steps;i++){const t=i/steps;if(blocked(position.x+(ex-position.x)*t,position.z+(ez-position.z)*t,.55)){clear=false;break}}if(!clear)continue;const noise=nightPerlinNoise(ex*.17+time,ez*.17-time,seed),alignment=vx*fx+vz*fz,score=alignment*2.2+noise*weight;if(score>bestScore){bestScore=score;best={x:vx,z:vz,noise,degrees}}}if(!best)return new THREE.Vector3();position.rakeNoiseValue=best.noise;position.rakeNoiseTurn=best.degrees;return new THREE.Vector3(best.x,0,best.z);}
