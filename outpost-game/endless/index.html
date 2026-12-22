@@ -573,14 +573,19 @@ function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.82)return false;
- const direction=rakeObjectToNpcSteering(actor,goal,radius);
- if(direction.lengthSq()<.0001)return false;
- const step=Math.min(speed*fd,Math.max(0,distance-.82)),mx=direction.x*step,mz=direction.z*step;
- if(step<=.0001)return false;
- if(!rakeCandidateSegmentClear(p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_STEP_BLOCKED';return false}
- p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;
- actor.heading=Math.atan2(direction.x,direction.z);group.rotation.y=actor.heading;
- actor.steerX=direction.x;actor.steerZ=direction.z;ud.rakeNavigationMode='PERLIN_NOISE_STEERING';return true;
+ const forward=Math.atan2(dx,dz),look=Math.min(7,Math.max(3.2,distance)),seed=ud.rakeNoiseSeed||(ud.rakeNoiseSeed=2166136261);
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=forward+signed*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
+  if(!rakeCandidateSegmentClear(p.x,p.z,ex,ez,radius,group.position.y||0))continue;
+  const noise=rakePerlinNoise(ex*.17+elapsed*.025,ez*.17-elapsed*.025,seed|0),alignment=(vx*dx+vz*dz)/distance,score=alignment*2.2+noise*1.05-Math.abs(signed)*.0007;
+  if(score>bestScore)bestScore=score,best={vx,vz,noise,degrees:signed};
+ }return best};
+ let side=ud._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._perlinSide=side}
+ if(!best){ud.rakeNavigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
+ const step=Math.min(speed*fd,Math.max(0,distance-.82)),mx=best.vx*step,mz=best.vz*step;
+ if(step<=.0001||!rakeCandidateSegmentClear(p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_STEP_BLOCKED';return false}
+ p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(best.vx,best.vz);group.rotation.y=actor.heading;
+ actor.steerX=best.vx;actor.steerZ=best.vz;ud.rakeNoiseValue=best.noise;ud.rakeNoiseTurn=best.degrees;ud.rakeNavigationMode='PERLIN_NOISE_STEERING';return true;
 }
 function updateRake(dt){
  if(!rake)return;
