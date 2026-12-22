@@ -383,19 +383,17 @@ function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPE
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.65)return false;
  const seed=ud.perlinSeed||(ud.perlinSeed=2166136261),forward=Math.atan2(dx,dz),look=Math.min(6.5,Math.max(3,distance));
- let best=null,bestScore=-Infinity;
- for(let degrees=-165;degrees<=165;degrees+=15){
-  const yaw=forward+degrees*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=forward+signed*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
   if(!rakeActorSegmentClear(actor,p.x,p.z,ex,ez,radius,group.position.y||0))continue;
-  const noise=rakePerlinNoise(ex*.17+elapsed*.025,ez*.17-elapsed*.025,seed|0),alignment=(vx*dx+vz*dz)/distance;
-  const score=alignment*2.2+noise*1.05-Math.abs(degrees)*.0007;
-  if(score>bestScore){bestScore=score;best={vx,vz,noise,degrees}}
- }
+  const noise=rakePerlinNoise(ex*.17+elapsed*.025,ez*.17-elapsed*.025,seed|0),alignment=(vx*dx+vz*dz)/distance,score=alignment*2.2+noise*1.05-Math.abs(signed)*.0007;
+  if(score>bestScore)bestScore=score,best={vx,vz,noise,degrees:signed};
+ }return best};
+ let side=ud._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._perlinSide=side}
  if(!best){ud.rakeNavigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
  const step=Math.min(speed*fd,Math.max(0,distance-.65)),mx=best.vx*step,mz=best.vz*step;
  if(step<=.0001||!rakeActorSegmentClear(actor,p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_STEP_BLOCKED';return false}
- p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;
- const heading=Math.atan2(best.vx,best.vz);group.rotation.y=heading;
+ p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(best.vx,best.vz);
  ud.rakeNoiseValue=best.noise;ud.rakeNoiseTurn=best.degrees;ud.rakeNavigationMode='PERLIN_NOISE_STEERING';
  group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
 }
