@@ -12,21 +12,9 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
-function curlNoise2D(x,z,time,seed=0){
- // Lorenz-attractor steering field: deterministic per NPC and world sample.
- // The attractor perturbs heading only; target pursuit and collision tests remain authoritative.
- let ax=((seed*0.000173+x*0.013+time*0.071)%1)*2-1;
- let ay=((seed*0.000317+z*0.017-time*0.053)%1)*2-1;
- let az=24+(((seed*0.000119+x*.007-z*.009)%1)+1)*2;
- const sigma=10,rho=28,beta=8/3,h=.006;
- for(let i=0;i<64;i++){
-  const dx=sigma*(ay-ax),dy=ax*(rho-az)-ay,dz=ax*ay-beta*az;
-  ax+=dx*h;ay+=dy*h;az+=dz*h;
-  if(!Number.isFinite(ax+ay+az)){ax=1;ay=1;az=25;break}
- }
- const vx=ay, vz=ax*.72+((az-25)/18)*.28, n=Math.hypot(vx,vz)||1;
- return {x:vx/n,z:vz/n};
-}
+
+function rakePerlinHash(ix,iz,seed){let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295}
+function rakePerlinNoise(x,z,seed){const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,fade=t=>t*t*t*(t*(t*6-15)+10),grad=(gx,gz,dx,dz)=>{const h=rakePerlinHash(gx,gz,seed)*8|0,dirs=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[-.707,-.707],[.707,-.707]],v=dirs[h];return v[0]*dx+v[1]*dz},u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),d=grad(ix,iz+1,fx,fz-1),e=grad(ix+1,iz+1,fx-1,fz-1),lerp=(p,q,t)=>p+(q-p)*t;return lerp(lerp(a,b,u),lerp(d,e,u),v)*1.65}
 function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
  const dx=Math.sin(targetYaw),dz=Math.cos(targetYaw);let best=null,bestT=Infinity;
  for(const b of boxes){if(!b||![b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite))continue;
@@ -376,15 +364,23 @@ function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 const SURVIVOR_MOVE_SPEED=4.1;
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
-  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
-  if(fd<=0||distance<.65)return false;if(!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
-  const flow=curlNoise2D(p.x,p.z,elapsed,ud._curlSeed),fx=dx/distance,fz=dz/distance;let side=ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1);
-  const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
-  let v=dir(side),step=Math.min(speed*fd,Math.max(0,distance-.65));if(step<=.0001)return false;const look=Math.max(step,1.5),clearPath=(x,z)=>rakeActorSegmentClear(actor,p.x,p.z,x,z,radius,group.position.y||0);
-  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='LORENZ_COLLISION_HOLD';return false}}
-  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='LORENZ_STEP_BLOCKED';return false}
-  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(v.x,v.z);ud.rakeNavigationMode='LORENZ_CHAOS_STEERING';group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
- }
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.65)return false;
+ const seed=ud.perlinSeed||(ud.perlinSeed=2166136261),forward=Math.atan2(dx,dz),look=Math.min(6.5,Math.max(3,distance));
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=forward+signed*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
+  if(!rakeActorSegmentClear(actor,p.x,p.z,ex,ez,radius,group.position.y||0))continue;
+  const noise=rakePerlinNoise(ex*.17+elapsed*.025,ez*.17-elapsed*.025,seed|0),alignment=(vx*dx+vz*dz)/distance,score=alignment*2.2+noise*1.05-Math.abs(signed)*.0007;
+  if(score>bestScore)bestScore=score,best={vx,vz,noise,degrees:signed};
+ }return best};
+ let side=ud._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._perlinSide=side}
+ if(!best){ud.rakeNavigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
+ const step=Math.min(speed*fd,Math.max(0,distance-.65)),mx=best.vx*step,mz=best.vz*step;
+ if(step<=.0001||!rakeActorSegmentClear(actor,p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_STEP_BLOCKED';return false}
+ p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(best.vx,best.vz);
+ ud.rakeNoiseValue=best.noise;ud.rakeNoiseTurn=best.degrees;ud.rakeNavigationMode='PERLIN_NOISE_STEERING';
+ group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
+}
 function damage(victim,amount){
  if(!victim||!victim.alive)return;
  victim.hp-=amount;
@@ -495,15 +491,22 @@ function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
  p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(mx,mz);group.rotation.y=actor.heading;actor.steerX=mx/(step||1);actor.steerZ=mz/(step||1);ud.rakeNavigationMode=waypoint?'TARGET_VECTOR_WAYPOINT':'TARGET_VECTOR_FLOW';return true;
 }
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
-  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
-  if(fd<=0||distance<.82)return false;if(!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
-  const flow=curlNoise2D(p.x,p.z,elapsed,ud._curlSeed),fx=dx/distance,fz=dz/distance;let side=ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1);
-  const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
-  let v=dir(side),step=Math.min(speed*fd,Math.max(0,distance-.82));if(step<=.0001)return false;const look=Math.max(step,1.5),clearPath=(x,z)=>rakeCandidateSegmentClear(p.x,p.z,x,z,radius,group.position.y||0);
-  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='LORENZ_COLLISION_HOLD';return false}}
-  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='LORENZ_STEP_BLOCKED';return false}
-  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(v.x,v.z);group.rotation.y=actor.heading;actor.steerX=v.x;actor.steerZ=v.z;ud.rakeNavigationMode='LORENZ_CHAOS_STEERING';return true;
- }
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.82)return false;
+ const forward=Math.atan2(dx,dz),look=Math.min(7,Math.max(3.2,distance)),seed=ud.rakeNoiseSeed||(ud.rakeNoiseSeed=2166136261);
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=forward+signed*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
+  if(!rakeCandidateSegmentClear(p.x,p.z,ex,ez,radius,group.position.y||0))continue;
+  const noise=rakePerlinNoise(ex*.17+elapsed*.025,ez*.17-elapsed*.025,seed|0),alignment=(vx*dx+vz*dz)/distance,score=alignment*2.2+noise*1.05-Math.abs(signed)*.0007;
+  if(score>bestScore)bestScore=score,best={vx,vz,noise,degrees:signed};
+ }return best};
+ let side=ud._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._perlinSide=side}
+ if(!best){ud.rakeNavigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
+ const step=Math.min(speed*fd,Math.max(0,distance-.82)),mx=best.vx*step,mz=best.vz*step;
+ if(step<=.0001||!rakeCandidateSegmentClear(p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_STEP_BLOCKED';return false}
+ p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(best.vx,best.vz);group.rotation.y=actor.heading;
+ actor.steerX=best.vx;actor.steerZ=best.vz;ud.rakeNoiseValue=best.noise;ud.rakeNoiseTurn=best.degrees;ud.rakeNavigationMode='PERLIN_NOISE_STEERING';return true;
+}
 function updateRake(dt){
  if(!rake)return;
  rakeAttack=Math.max(0,rakeAttack-dt);
@@ -567,7 +570,7 @@ function updatePlayer(dt){
 }
 updateChunks();
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navData=rake?.userData||{},navMode=navData.rakeNavigationMode||'';
-const navLabel=navMode==='LORENZ_CHAOS_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
+const navLabel=navMode==='PERLIN_CHAOS_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
 document.getElementById('rakeNav').textContent='NAV · INDEPENDENT RAYS · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
