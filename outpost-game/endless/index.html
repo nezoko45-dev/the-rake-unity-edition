@@ -167,7 +167,7 @@ function updateOpticalFlowGizmo(actor,target,yaw,risk,halfFov){
  put(9,yaw,[.05,1,1]);put(10,Math.atan2(target.x-p.x,target.z-p.z),[.15,.42,1]);
  pa.needsUpdate=true;ca.needsUpdate=true;gizmo.geometry.setDrawRange(0,22);gizmo.lines.visible=opticalFlowGizmosEnabled;
 }
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;for(const actor of opticalFlowGizmoActors){const g=actor.userData?._opticalFlowGizmo;if(g)g.lines.visible=opticalFlowGizmosEnabled}}});
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;togglePerlinGizmos();for(const actor of opticalFlowGizmoActors){const g=actor.userData?._opticalFlowGizmo;if(g)g.lines.visible=opticalFlowGizmosEnabled}}});
 
 function opticalFlowDesiredYaw(actor,target,dt){
  if(!actor?.position||!target)return null;const ud=actor.userData||(actor.userData={}),now=performance.now()/1000;
