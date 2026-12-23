@@ -13,13 +13,19 @@ import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 function curlNoise2D(x,z,time,seed=0){
- const fade=t=>t*t*(3-2*t),mix=(a,b,t)=>a+(b-a)*t;
- const hash=(ix,iy,iz)=>{let h=(Math.imul(ix|0,374761393)^Math.imul(iy|0,668265263)^Math.imul(iz|0,1442695041)^Math.imul(seed|0,1274126177))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/2147483647.5-1};
- const noise=(a,b,c)=>{const ix=Math.floor(a),iy=Math.floor(b),iz=Math.floor(c),u=fade(a-ix),v=fade(b-iy),w=fade(c-iz);const x00=mix(hash(ix,iy,iz),hash(ix+1,iy,iz),u),x10=mix(hash(ix,iy+1,iz),hash(ix+1,iy+1,iz),u),x01=mix(hash(ix,iy,iz+1),hash(ix+1,iy,iz+1),u),x11=mix(hash(ix,iy+1,iz+1),hash(ix+1,iy+1,iz+1),u);return mix(mix(x00,x10,v),mix(x01,x11,v),w)};
- const px=x*.115,pz=z*.115,pt=time*.19,eps=.055;
- const dx=(noise(px+eps,pz,pt)-noise(px-eps,pz,pt))/(2*eps);
- const dz=(noise(px,pz+eps,pt)-noise(px,pz-eps,pt))/(2*eps);
- const len=Math.hypot(dx,dz)||1;return {x:dz/len,z:-dx/len};
+ // Lorenz-attractor steering field: deterministic per NPC and world sample.
+ // The attractor perturbs heading only; target pursuit and collision tests remain authoritative.
+ let ax=((seed*0.000173+x*0.013+time*0.071)%1)*2-1;
+ let ay=((seed*0.000317+z*0.017-time*0.053)%1)*2-1;
+ let az=24+(((seed*0.000119+x*.007-z*.009)%1)+1)*2;
+ const sigma=10,rho=28,beta=8/3,h=.006;
+ for(let i=0;i<64;i++){
+  const dx=sigma*(ay-ax),dy=ax*(rho-az)-ay,dz=ax*ay-beta*az;
+  ax+=dx*h;ay+=dy*h;az+=dz*h;
+  if(!Number.isFinite(ax+ay+az)){ax=1;ay=1;az=25;break}
+ }
+ const vx=ay, vz=ax*.72+((az-25)/18)*.28, n=Math.hypot(vx,vz)||1;
+ return {x:vx/n,z:vz/n};
 }
 function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
  const dx=Math.sin(targetYaw),dz=Math.cos(targetYaw);let best=null,bestT=Infinity;
@@ -375,9 +381,9 @@ function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPE
   const flow=curlNoise2D(p.x,p.z,elapsed,ud._curlSeed),fx=dx/distance,fz=dz/distance;let side=ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1);
   const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
   let v=dir(side),step=Math.min(speed*fd,Math.max(0,distance-.65));if(step<=.0001)return false;const look=Math.max(step,1.5),clearPath=(x,z)=>rakeActorSegmentClear(actor,p.x,p.z,x,z,radius,group.position.y||0);
-  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='CURL_COLLISION_HOLD';return false}}
-  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='CURL_STEP_BLOCKED';return false}
-  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(v.x,v.z);ud.rakeNavigationMode='CURL_NOISE_STEERING';group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
+  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='LORENZ_COLLISION_HOLD';return false}}
+  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='LORENZ_STEP_BLOCKED';return false}
+  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(v.x,v.z);ud.rakeNavigationMode='LORENZ_CHAOS_STEERING';group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
  }
 function damage(victim,amount){
  if(!victim||!victim.alive)return;
@@ -494,9 +500,9 @@ function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
   const flow=curlNoise2D(p.x,p.z,elapsed,ud._curlSeed),fx=dx/distance,fz=dz/distance;let side=ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1);
   const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
   let v=dir(side),step=Math.min(speed*fd,Math.max(0,distance-.82));if(step<=.0001)return false;const look=Math.max(step,1.5),clearPath=(x,z)=>rakeCandidateSegmentClear(p.x,p.z,x,z,radius,group.position.y||0);
-  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='CURL_COLLISION_HOLD';return false}}
-  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='CURL_STEP_BLOCKED';return false}
-  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(v.x,v.z);group.rotation.y=actor.heading;actor.steerX=v.x;actor.steerZ=v.z;ud.rakeNavigationMode='CURL_NOISE_STEERING';return true;
+  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='LORENZ_COLLISION_HOLD';return false}}
+  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='LORENZ_STEP_BLOCKED';return false}
+  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(v.x,v.z);group.rotation.y=actor.heading;actor.steerX=v.x;actor.steerZ=v.z;ud.rakeNavigationMode='LORENZ_CHAOS_STEERING';return true;
  }
 function updateRake(dt){
  if(!rake)return;
@@ -561,7 +567,7 @@ function updatePlayer(dt){
 }
 updateChunks();
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navData=rake?.userData||{},navMode=navData.rakeNavigationMode||'';
-const navLabel=navMode==='CURL_NOISE_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
+const navLabel=navMode==='LORENZ_CHAOS_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
 document.getElementById('rakeNav').textContent='NAV · INDEPENDENT RAYS · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
