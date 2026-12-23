@@ -12,6 +12,15 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
+function curlNoise2D(x,z,time,seed=0){
+ const fade=t=>t*t*(3-2*t),mix=(a,b,t)=>a+(b-a)*t;
+ const hash=(ix,iy,iz)=>{let h=(Math.imul(ix|0,374761393)^Math.imul(iy|0,668265263)^Math.imul(iz|0,1442695041)^Math.imul(seed|0,1274126177))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/2147483647.5-1};
+ const noise=(a,b,c)=>{const ix=Math.floor(a),iy=Math.floor(b),iz=Math.floor(c),u=fade(a-ix),v=fade(b-iy),w=fade(c-iz);const x00=mix(hash(ix,iy,iz),hash(ix+1,iy,iz),u),x10=mix(hash(ix,iy+1,iz),hash(ix+1,iy+1,iz),u),x01=mix(hash(ix,iy,iz+1),hash(ix+1,iy,iz+1),u),x11=mix(hash(ix,iy+1,iz+1),hash(ix+1,iy+1,iz+1),u);return mix(mix(x00,x10,v),mix(x01,x11,v),w)};
+ const px=x*.115,pz=z*.115,pt=time*.19,eps=.055;
+ const dx=(noise(px+eps,pz,pt)-noise(px-eps,pz,pt))/(2*eps);
+ const dz=(noise(px,pz+eps,pt)-noise(px,pz-eps,pt))/(2*eps);
+ const len=Math.hypot(dx,dz)||1;return {x:dz/len,z:-dx/len};
+}
 function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
  const dx=Math.sin(targetYaw),dz=Math.cos(targetYaw);let best=null,bestT=Infinity;
  for(const b of boxes){if(!b||![b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite))continue;
@@ -380,20 +389,15 @@ function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 const SURVIVOR_MOVE_SPEED=4.1;
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.65)return false;
- const forward=Math.atan2(dx,dz),look=Math.min(6.5,Math.max(3,distance)),time=elapsed;
- if(!Number.isFinite(ud._rayGizmoBase))ud._rayGizmoBase=(rakeNextRayGizmoBase+=17);
- const base=ud._rayGizmoBase,rays=[];
- for(let i=0;i<17;i++){const baseAngle=(i-8)*18.75*Math.PI/180,wobble=Math.sin(time*(.6+(i%5)*.12)+i*2.399)*.13+Math.sin(time*(.38+(i%4)*.1)+i*1.713)*.075,angle=baseAngle+wobble,yaw=forward+angle,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look,clearPath=rakeActorSegmentClear(actor,p.x,p.z,ex,ez,radius,group.position.y||0);updateRakeRayGizmo(base+i,actor,ex,ez,group.position.y||0,clearPath);rays.push({vx,vz,clearPath,degrees:angle*180/Math.PI})}
- const pick=side=>{let best=null,bestScore=-Infinity;for(const ray of rays){if(!ray.clearPath)continue;if(side>0&&ray.degrees<-.01||side<0&&ray.degrees>.01)continue;const alignment=(ray.vx*dx+ray.vz*dz)/distance,score=alignment*2.2-Math.abs(ray.degrees)*.0007;if(score>bestScore){bestScore=score;best=ray}}return best};
- let side=ud._raySide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._raySide=side}
- if(!best){ud.rakeNavigationMode='RAYS_NO_CLEAR_DIRECTION';return false}
- const step=Math.min(speed*fd,Math.max(0,distance-.65)),mx=best.vx*step,mz=best.vz*step;
- if(step<=.0001||!rakeActorSegmentClear(actor,p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='RAYS_STEP_BLOCKED';return false}
- p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(best.vx,best.vz);
- ud.rayTurn=best.degrees;ud.rakeNavigationMode='INDEPENDENT_RAY_STEERING';group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
-}
+  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+  if(fd<=0||distance<.65)return false;if(!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
+  const flow=curlNoise2D(p.x,p.z,elapsed,ud._curlSeed),fx=dx/distance,fz=dz/distance;let side=ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1);
+  const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
+  let v=dir(side),step=Math.min(speed*fd,Math.max(0,distance-.65));if(step<=.0001)return false;const look=Math.max(step,1.5),clearPath=(x,z)=>rakeActorSegmentClear(actor,p.x,p.z,x,z,radius,group.position.y||0);
+  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='CURL_COLLISION_HOLD';return false}}
+  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='CURL_STEP_BLOCKED';return false}
+  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(v.x,v.z);ud.rakeNavigationMode='CURL_NOISE_STEERING';group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
+ }
 function damage(victim,amount){
  if(!victim||!victim.alive)return;
  victim.hp-=amount;
@@ -517,19 +521,15 @@ function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
  p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(mx,mz);group.rotation.y=actor.heading;actor.steerX=mx/(step||1);actor.steerZ=mz/(step||1);ud.rakeNavigationMode=waypoint?'TARGET_VECTOR_WAYPOINT':'TARGET_VECTOR_FLOW';return true;
 }
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.82)return false;
- const forward=Math.atan2(dx,dz),look=Math.min(7,Math.max(3.2,distance)),time=elapsed;
- if(!Number.isFinite(ud._rayGizmoBase))ud._rayGizmoBase=(rakeNextRayGizmoBase+=17);
- const base=ud._rayGizmoBase,rays=[];
- for(let i=0;i<17;i++){const baseAngle=(i-8)*18.75*Math.PI/180,wobble=Math.sin(time*(.6+(i%5)*.12)+i*2.399)*.13+Math.sin(time*(.38+(i%4)*.1)+i*1.713)*.075,angle=baseAngle+wobble,yaw=forward+angle,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look,clearPath=rakeCandidateSegmentClear(p.x,p.z,ex,ez,radius,group.position.y||0);updateRakeRayGizmo(base+i,actor,ex,ez,group.position.y||0,clearPath);rays.push({vx,vz,clearPath,degrees:angle*180/Math.PI})}
- const pick=side=>{let best=null,bestScore=-Infinity;for(const ray of rays){if(!ray.clearPath)continue;if(side>0&&ray.degrees<-.01||side<0&&ray.degrees>.01)continue;const alignment=(ray.vx*dx+ray.vz*dz)/distance,score=alignment*2.2-Math.abs(ray.degrees)*.0007;if(score>bestScore){bestScore=score;best=ray}}return best};
- let side=ud._raySide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._raySide=side}
- if(!best){ud.rakeNavigationMode='RAYS_NO_CLEAR_DIRECTION';return false}
- const step=Math.min(speed*fd,Math.max(0,distance-.82)),mx=best.vx*step,mz=best.vz*step;
- if(step<=.0001||!rakeCandidateSegmentClear(p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='RAYS_STEP_BLOCKED';return false}
- p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(best.vx,best.vz);group.rotation.y=actor.heading;actor.steerX=best.vx;actor.steerZ=best.vz;ud.rayTurn=best.degrees;ud.rakeNavigationMode='INDEPENDENT_RAY_STEERING';return true;
-}
+  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+  if(fd<=0||distance<.82)return false;if(!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
+  const flow=curlNoise2D(p.x,p.z,elapsed,ud._curlSeed),fx=dx/distance,fz=dz/distance;let side=ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1);
+  const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
+  let v=dir(side),step=Math.min(speed*fd,Math.max(0,distance-.82));if(step<=.0001)return false;const look=Math.max(step,1.5),clearPath=(x,z)=>rakeCandidateSegmentClear(p.x,p.z,x,z,radius,group.position.y||0);
+  if(!clearPath(p.x+v.x*look,p.z+v.z*look)){side=-side;v=dir(side);if(!clearPath(p.x+v.x*look,p.z+v.z*look)){ud.rakeNavigationMode='CURL_COLLISION_HOLD';return false}}
+  ud._curlSide=side;if(!clearPath(p.x+v.x*step,p.z+v.z*step)){ud.rakeNavigationMode='CURL_STEP_BLOCKED';return false}
+  p.x+=v.x*step;p.z+=v.z*step;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(v.x,v.z);group.rotation.y=actor.heading;actor.steerX=v.x;actor.steerZ=v.z;ud.rakeNavigationMode='CURL_NOISE_STEERING';return true;
+ }
 function updateRake(dt){
  if(!rake)return;
  rakeAttack=Math.max(0,rakeAttack-dt);
