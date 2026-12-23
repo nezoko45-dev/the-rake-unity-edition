@@ -561,7 +561,7 @@ function updatePlayer(dt){
 }
 updateChunks();
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navData=rake?.userData||{},navMode=navData.rakeNavigationMode||'';
-const navLabel=navMode==='RAYS_NO_CLEAR_DIRECTION'?'NO CLEAR DIRECTION':navMode==='RAYS_STEP_BLOCKED'?'STEP BLOCKED':navMode==='INDEPENDENT_RAY_STEERING'?'RAY STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
+const navLabel=navMode==='CURL_NOISE_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
 document.getElementById('rakeNav').textContent='NAV · INDEPENDENT RAYS · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
