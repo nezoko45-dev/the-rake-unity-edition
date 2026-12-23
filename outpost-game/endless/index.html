@@ -142,25 +142,6 @@ function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
  return true;
 }
 const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});let rakeSampleGizmosVisible=false;
-let rakeRayGizmosVisible=false,rakeNextRayGizmoBase=0;
-const rakeRayGizmoLines=[];
-function updateRakeRayGizmo(index,actor,endX,endZ,endY,clear,fromMask=false,maskPoint=null){
- let line=rakeRayGizmoLines[index];
- if(!line){
-  const geometry=new THREE.BufferGeometry();
-  const material=new THREE.LineBasicMaterial({color:clear?0x35ff8a:0xff4055,depthTest:false,transparent:true,opacity:.95});
-  line=new THREE.Line(geometry,material);line.frustumCulled=false;line.renderOrder=999;
-  rakeRayGizmoLines[index]=line;scene.add(line);
- }
- line.material.color.setHex(clear?0x35ff8a:0xff4055);
- line.visible=rakeRayGizmosVisible;
- const origin=fromMask&&maskPoint?maskPoint:new THREE.Vector3(actor.pos.x,actor.group.position.y+.12,actor.pos.z);
- const destination=fromMask?new THREE.Vector3(endX,endY,endZ):new THREE.Vector3(endX,Math.max(endY,origin.y-.05),endZ);
- line.geometry.setFromPoints([origin,destination]);
-}
-function hideUnusedRakeRayGizmos(count){
- for(let i=count;i<rakeRayGizmoLines.length;i++)rakeRayGizmoLines[i].visible=false;
-}
 function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  const state=ud.agentMouseLook||(ud.agentMouseLook={yaw:Number.isFinite(cam.rotation.y)?cam.rotation.y:initialYaw,pitch:Number.isFinite(cam.rotation.x)?cam.rotation.x:-.08});
  const dx=point.x-cam.position.x,dz=point.z-cam.position.z,dy=point.y-cam.position.y,targetYaw=Math.atan2(dx,dz)+Math.PI,targetPitch=Math.atan2(dy,Math.max(.001,Math.hypot(dx,dz))),blend=1-Math.exp(-Math.max(0,dt)*6.5);
@@ -383,7 +364,7 @@ const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3'
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeRayGizmosVisible=!rakeRayGizmosVisible;for(const line of rakeRayGizmoLines)line.visible=rakeRayGizmosVisible;rakeObjectToNpcGizmos.toggle();notice('OBJECT RAY GIZMOS '+(rakeRayGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
@@ -462,20 +443,7 @@ function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
  actor.group.rotation.y=actor.heading;
  return {x:Math.sin(actor.heading),z:Math.cos(actor.heading)};
 }
-function createObjectRayGizmos(parent,maxRays=40){
- const positions=new Float32Array(maxRays*6),colors=new Float32Array(maxRays*6),geometry=new THREE.BufferGeometry();
- geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
- geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
- const material=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.92,depthTest:true});
- const lines=new THREE.LineSegments(geometry,material);lines.frustumCulled=false;lines.visible=false;parent.add(lines);
- let count=0,enabled=false;
- return {begin(){count=0},add(a,b,clear){if(count>=maxRays)return;const i=count++*6;
-  positions[i]=a.x;positions[i+1]=a.y;positions[i+2]=a.z;positions[i+3]=b.x;positions[i+4]=b.y;positions[i+5]=b.z;
-  const r=clear?.12:1,g=clear?1:.12,bv=clear?.22:.12;
-  colors[i]=r;colors[i+1]=g;colors[i+2]=bv;colors[i+3]=r;colors[i+4]=g;colors[i+5]=bv;
- },end(){geometry.attributes.position.needsUpdate=true;geometry.attributes.color.needsUpdate=true;geometry.setDrawRange(0,count*2)},toggle(){enabled=!enabled;lines.visible=enabled;return enabled},setVisible(v){enabled=!!v;lines.visible=enabled}};
-}
-const rakeObjectToNpcGizmos=createObjectRayGizmos(scene);
+
 const rakeObjectToNpcRaycaster=new THREE.Raycaster(),rakeObjectToNpcOrigin=new THREE.Vector3(),rakeObjectToNpcDir=new THREE.Vector3(),rakeObjectToNpcSum=new THREE.Vector3();
 function rakeTargetVectorAt(x,z,goal,radius=.55){
  const dx=goal.x-x,dz=goal.z-z,len=Math.hypot(dx,dz)||1,fx=dx/len,fz=dz/len;let vx=fx*2.4,vz=fz*2.4;
