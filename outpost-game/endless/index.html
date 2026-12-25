@@ -959,7 +959,7 @@ function npcCandidateGizmoUpdate(root,diag){
  const pick=diag?.selected,mark=group.userData.selected;mark.visible=!!pick;if(pick)mark.position.set(pick.x,root.position.y+.32,pick.z);
 }
 let npcCandidateGizmosEnabled=false;
-addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcCandidateGizmosEnabled=!npcCandidateGizmosEnabled;for(const root of npcCandidateGizmoRoots){const g=root.userData?._npcCandidateGizmo;if(g)g.visible=npcCandidateGizmosEnabled}}});
+addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcCandidateGizmosEnabled=!npcCandidateGizmosEnabled;for(const root of npcCandidateGizmoRoots){const g=root.userData?._npcCandidateGizmo;if(g)g.visible=npcCandidateGizmosEnabled}}},true);
 const npcCandidateGizmoRoots=new Set();
 
 function npcLockedCandidateTarget(root,targetX,targetZ,radius,source,shape='circle'){
