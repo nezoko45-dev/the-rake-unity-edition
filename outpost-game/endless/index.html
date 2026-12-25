@@ -683,7 +683,8 @@ function npcVisionObstacleHits(root,records,radius=.5){
   const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
   const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
   // Use the actor's actual movement clearance; no dome volume or contact audio.
-  if(clearance<=Math.max(.7,radius+ .45)){
+  // Infrared thermal detection ignores visual occlusion and senses obstacles through walls.
+  if(clearance<=18){
    hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
   }
  }
@@ -759,7 +760,7 @@ function objectSoundDirection(root,hits,targetX,targetZ){
  const len=Math.hypot(sx,sz);
  return total>.018&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
 }
-function rakeBranchRaySteer(actor,targetX,targetZ,radius){const root=actor.group,p=actor.pos;const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}),radius);return perlinSteer(root,targetX,targetZ,radius,hits);}
+function rakeBranchRaySteer(actor,targetX,targetZ,radius){const root=actor.group,p=actor.pos;const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-18,p.z-18,p.x+18,p.z+18,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}),radius);return perlinSteer(root,targetX,targetZ,radius,hits);}
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group,radius);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
  let best=null;const boundaryStates=ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map());let boundaryCrossed=false;
