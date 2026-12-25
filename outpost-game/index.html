@@ -302,14 +302,22 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
     if(rakeAxisClear(nx,nz,candidateYaw)){
      p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=candidateYaw;group.rotation.y=candidateYaw;actor.steerX=Math.sin(candidateYaw);actor.steerZ=Math.cos(candidateYaw);ud.rakeNavigationMode='OBJECT_CANDIDATE_LOCKED_UNTIL_REACHED';return true;
     }
-    // Collision-checked axis slide: test each component independently.
+    // Collision-checked axis slide: test each component independently,
+    // then recheck the remaining component after the first axis is applied.
     const slideX=p.x+Math.sin(candidateYaw)*candidateStep,slideZ=p.z+Math.cos(candidateYaw)*candidateStep;
     const xYaw=Math.sign(slideX-p.x)*Math.PI/2,zYaw=slideZ>=p.z?0:Math.PI;
     const canX=Math.abs(slideX-p.x)>.00001&&rakeAxisClear(slideX,p.z,xYaw);
     const canZ=Math.abs(slideZ-p.z)>.00001&&rakeAxisClear(p.x,slideZ,zYaw);
-    if(canX||canZ){
-     const useX=canX&&(!canZ||Math.abs(slideX-p.x)>=Math.abs(slideZ-p.z));
-     const sx=useX?slideX:p.x,sz=useX?p.z:slideZ,slideYaw=useX?xYaw:zYaw;
+    const tryOrder=(xFirst)=>{
+     let sx=p.x,sz=p.z;
+     if(xFirst&&canX){sx=slideX;if(canZ&&rakeAxisClear(sx,slideZ,zYaw))sz=slideZ}
+     else if(!xFirst&&canZ){sz=slideZ;if(canX&&rakeAxisClear(slideX,sz,xYaw))sx=slideX}
+     if(sx===p.x&&sz===p.z){if(canX)sx=slideX;else if(canZ)sz=slideZ}
+     return sx!==p.x||sz!==p.z?{x:sx,z:sz}:null;
+    };
+    const result=tryOrder(Math.abs(slideX-p.x)>=Math.abs(slideZ-p.z))||tryOrder(Math.abs(slideX-p.x)<Math.abs(slideZ-p.z));
+    if(result){
+     const sx=result.x,sz=result.z,slideYaw=Math.atan2(sx-p.x,sz-p.z);
      p.x=sx;p.z=sz;group.position.x=sx;group.position.z=sz;actor.heading=slideYaw;group.rotation.y=slideYaw;actor.steerX=Math.sin(slideYaw);actor.steerZ=Math.cos(slideYaw);ud.rakeNavigationMode='OBJECT_CANDIDATE_AXIS_SLIDE';return true;
     }
    }
