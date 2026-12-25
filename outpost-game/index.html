@@ -144,9 +144,28 @@ function rakeNearbyObstacles(ax,az,bx,bz,padding=3){
  }
  return found;
 }
+function rakeObstacleSegmentClear(ax,az,bx,bz,radius){
+ const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(2,Math.ceil(distance/.12));
+ const near=rakeNearbyObstacles(ax,az,bx,bz,radius+3);
+ for(const o of near){
+  const limit=rakeCutoutRadius(o,radius),limitSq=limit*limit;
+  const startX=ax-o.x,startZ=az-o.z,startD=startX*startX+startZ*startZ,startInside=startD<limitSq;
+  let previous=startD,exited=false;
+  for(let i=1;i<=steps;i++){
+   const t=i/steps,dx=ax+(bx-ax)*t-o.x,dz=az+(bz-az)*t-o.z,d=dx*dx+dz*dz;
+   if(startInside&&!exited){
+    // If spawned against an object bound, permit monotonic outward escape.
+    if(d+0.0004<previous)return false;
+    previous=d;if(d>=limitSq)exited=true;
+   }else if(d<limitSq)return false;
+  }
+ }
+ return true;
+}
 function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
- const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(2,Math.ceil(distance/.3));
- for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t,y=firetowerGroundHeight(x,z);if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,y,radius,1.9))return false}
+ const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(2,Math.ceil(distance/.16));
+ if(!rakeObstacleSegmentClear(ax,az,bx,bz,radius))return false;
+ for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t,y=firetowerGroundHeight(x,z);if(firetowerBeamBlocks(x,z,y,radius,1.9))return false}
  return true;
 }
 function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
