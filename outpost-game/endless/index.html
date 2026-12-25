@@ -591,7 +591,7 @@ function ensureRakeSteeringSphere(actor,radius=.55){
 }
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group,radius);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
- let best=null;for(const o of rakeNearbyObstacles(p.x-5,p.z-5,p.x+5,p.z+5,0)){const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz),clearance=d-rakeObstacleAvoidRadius(o,radius);if(clearance>5)continue;if(!best||clearance<best.clearance)best={o,d,ox,oz,clearance}}
+ let best=null;const boundaryStates=ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map());let boundaryCrossed=false;for(const o of rakeNearbyObstacles(p.x-5,p.z-5,p.x+5,p.z+5,0)){const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz),clearance=d-rakeObstacleAvoidRadius(o,radius),key=o.id||o,intersects=clearance<=0,was=boundaryStates.get(key);if(was!==undefined&&was!==intersects)boundaryCrossed=true;boundaryStates.set(key,intersects);if(clearance>5)continue;if(!best||clearance<best.clearance)best={o,d,ox,oz,clearance}}if(boundaryCrossed){ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1;ud._sphereBoundaryCrossed=true}else ud._sphereBoundaryCrossed=false;
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}
  const key=best.o.id||best.o;let nx=best.d>.001?-best.ox/best.d:-gx,nz=best.d>.001?-best.oz/best.d:-gz,lock=ud._sphereEdgeLock;
  if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock=ud._sphereEdgeLock={key,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1}}
