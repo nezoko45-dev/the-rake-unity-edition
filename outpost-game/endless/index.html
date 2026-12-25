@@ -585,11 +585,22 @@ function rakeMoveWithSurfaceSlide(actor,dx,dz,radius=.55){
  if(moved){p.x=x;p.z=z;group.position.x=x;group.position.z=z}
  return {moved,dx:x-p.x+(moved?0:0),dz:z-p.z+(moved?0:0),x,z};
 }
+function ensureRakeSteeringSphere(actor){
+ const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(8,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 8-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);ud._steeringSphere=mesh}ud._steeringSphere.visible=true;
+}
+function rakeSphereEdgeDirection(actor,gx,gz,radius){
+ const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
+ let best=null;for(const o of rakeNearbyObstacles(p.x-11,p.z-11,p.x+11,p.z+11,0)){const d=Math.hypot(o.x-p.x,o.z-p.z),clearance=d-rakeObstacleAvoidRadius(o,radius);if(clearance>8||(o.x-p.x)*gx+(o.z-p.z)*gz<-.18*Math.max(.001,d))continue;if(!best||clearance<best.clearance)best={o,d,clearance}}
+ if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}
+ const key=best.o.id||best.o,old=ud._sphereEdgeLock;
+ if(!old||old.key!==key){const nx=best.d>.001?(p.x-best.o.x)/best.d:-gx,nz=best.d>.001?(p.z-best.o.z)/best.d:-gz;let tx=-nz,tz=nx;if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}const ex=tx*.88+gx*.12,ez=tz*.88+gz*.12,en=Math.hypot(ex,ez)||1;ud._sphereEdgeLock={key,x:ex/en,z:ez/en,edgeX:p.x+ex/en*8,edgeZ:p.z+ez/en*8}}
+ return {x:ud._sphereEdgeLock.x,z:ud._sphereEdgeLock.z};
+}
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  if(fd<=0||distance<.82){ud.rakeNavigationMode='OBJECT_FIELD_ARRIVED';return false}
- const gx=dx/distance,gz=dz/distance;
+ let gx=dx/distance,gz=dz/distance;const sphereSteering=rakeSphereEdgeDirection(actor,gx,gz,radius);gx=sphereSteering.x;gz=sphereSteering.z;
  // Object-Field Steering (OFS): every registered obstacle contributes a
  // continuous repulsion field based on its real footprint/radius. A tangent
  // component guides the Rake around an object's side instead of stopping at it.
