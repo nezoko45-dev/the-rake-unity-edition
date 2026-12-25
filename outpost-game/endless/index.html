@@ -656,8 +656,48 @@ function ensureNPCVisionCamera(root){
    return cam;
   });
  }
+ npcUpdateVisionInspection(root);
  updateNPCVisionFrustumGizmos(root);
  return ud._npcVisionCameras;
+}
+
+function npcVisionPerlin1D(x){
+ const i=Math.floor(x),t=x-i,u=t*t*(3-2*t);
+ const hash=n=>{let h=Math.imul(n^0x9e3779b9,0x85ebca6b);h=Math.imul(h^(h>>>13),0xc2b2ae35);return ((h^(h>>>16))>>>0)/2147483648-1};
+ return hash(i)*(1-u)+hash(i+1)*u;
+}
+function npcUpdateVisionInspection(root){
+ const ud=root.userData||{},cams=ud._npcVisionCameras||[],state=ud._npcVisionInspection;
+ if(!cams.length)return;
+ if(!state){
+  cams.forEach((cam,i)=>{const base=[-.48,0,.48][i];cam.userData.npcVisionYawOffset=base;cam.rotation.y=Math.PI+base;});
+  return;
+ }
+ const elapsed=performance.now()-state.startedAt;
+ const active=Math.min(2,Math.floor(elapsed/700));
+ state.activeCamera=active;
+ for(let i=0;i<cams.length;i++){
+  const base=[-.48,0,.48][i];
+  const scan=i===active;
+  const noise=scan?npcVisionPerlin1D(elapsed*.0022+i*17.31)*.92:0;
+  cams[i].userData.npcVisionYawOffset=base+noise;
+  cams[i].rotation.y=Math.PI+base+noise;
+ }
+}
+function npcVisionInspectionHold(root,objectKey){
+ const ud=root.userData||(root.userData={}),now=performance.now();
+ let state=ud._npcVisionInspection;
+ if(!state||state.key!==objectKey){
+  if(ud._npcVisionInspectedKey===objectKey)return false;
+  state=ud._npcVisionInspection={key:objectKey,startedAt:now,activeCamera:0};
+  npcUpdateVisionInspection(root);
+  return true;
+ }
+ if(now-state.startedAt<2100)return true;
+ ud._npcVisionInspectedKey=objectKey;
+ ud._npcVisionInspection=null;
+ npcUpdateVisionInspection(root);
+ return false;
 }
 function npcVisualTangentSide(root){
  const ud=root.userData||{},detections=ud._npcVisionDetections||[];
@@ -703,7 +743,7 @@ function npcScheduleVisionScan(root){
      // People are excluded so players and survivor targets are never obstacle detections.
      for(const d of found){
       if(d.class==='person'||d.score<.42)continue;
-      allDetections.push({class:d.class,score:d.score,centerX:d.bbox[0]+d.bbox[2]*.5,centerY:d.bbox[1]+d.bbox[3]*.5,width:d.bbox[2],height:d.bbox[3],cameraIndex,cameraYaw:cam.rotation.y});
+      allDetections.push({class:d.class,score:d.score,centerX:d.bbox[0]+d.bbox[2]*.5,centerY:d.bbox[1]+d.bbox[3]*.5,width:d.bbox[2],height:d.bbox[3],cameraIndex,cameraYaw:(cam.userData.npcVisionYawOffset||0)});
      }
     }
    }finally{renderer.setRenderTarget(oldTarget);renderer.autoClear=oldAuto;}
@@ -778,6 +818,8 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
   ud._visualTangentSteering=null;
   return {x:gx,z:gz,branch:false,obstacleContact:false,waypointDistance:dist};
  }
+
+ if(npcVisionInspectionHold(root,best.key))return {x:0,z:0,branch:true,obstacleContact:true,inspecting:true,waypointDistance:dist};
 
  let lock=ud._obstacleTangentLock;
  if(!lock){
