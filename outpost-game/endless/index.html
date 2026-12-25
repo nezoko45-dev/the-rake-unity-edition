@@ -602,53 +602,6 @@ function ensureRakeSteeringSphere(actor,radius=.55){
  const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}const anchor=ud._sphereEdgeLock?.anchor;ud._steeringSphere.position.set(anchor?anchor.x-group.position.x:0,0,anchor?anchor.z-group.position.z:0);ud._steeringSphere.scale.set(.7,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 
-function ensureNPCBodySensors(root){
- const ud=root.userData||(root.userData={});
- if(!ud._bodySensorDome){
-  const geometry=new THREE.SphereGeometry(1,32,24);
-  const material=new THREE.MeshBasicMaterial({color:0x39e8ff,wireframe:true,transparent:true,opacity:.62,depthWrite:false});
-  const dome=new THREE.Mesh(geometry,material);
-  dome.name='NPC continuous curved environment sensor dome';
-  dome.position.set(0,.85,0);
-  dome.scale.set(1,1,1); // 3-unit radius in every direction
-  dome.userData.noCollision=true;dome.userData.navigationOnly=true;dome.userData.sensorOnly=true;
-  dome.raycast=()=>{};dome.frustumCulled=false;dome.visible=!!window.npcSensorGizmosVisible;
-  root.add(dome);ud._bodySensorDome=dome;npcBodySensorMeshes.add(dome);
- }
- ensureNPCVisionCamera(root);
- return ud._bodySensorDome;
-}
-const npcBodySensorMeshes=new Set();
-window.npcSensorGizmosVisible=window.npcSensorGizmosVisible||false;
-addEventListener('keydown',e=>{
- if(e.code==='KeyH'&&!e.repeat){
-  window.npcSensorGizmosVisible=!window.npcSensorGizmosVisible;
-  for(const sensor of npcBodySensorMeshes)sensor.visible=window.npcSensorGizmosVisible;
- }
-});
-function npcEmitContactSound(root,key,x,y,z){
- const ud=root.userData||(root.userData={}),states=ud._npcContactSoundStates||(ud._npcContactSoundStates=new Map());
- const state=states.get(key);if(state&&state.active)return;
- states.set(key,{active:true,last:performance.now()});
- const events=window.__npcContactSoundEvents||(window.__npcContactSoundEvents=[]),now=performance.now();
- events.push({key,x,y,z,time:now});while(events.length&&now-events[0].time>900)events.shift();
- try{
-  let ctx=window.__npcContactAudioContext;
-  if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;if(AC)ctx=window.__npcContactAudioContext=new AC()}
-  if(ctx){
-   const play=()=>{if(ctx.state!=='running')return;
-    const osc=ctx.createOscillator(),gain=ctx.createGain(),pan=ctx.createStereoPanner?ctx.createStereoPanner():null;
-    const dx=x-root.position.x,dz=z-root.position.z,angle=Math.atan2(dx,dz)-(root.rotation?.y||0);
-    osc.type='triangle';osc.frequency.setValueAtTime(210,ctx.currentTime);osc.frequency.exponentialRampToValueAtTime(115,ctx.currentTime+.09);
-    gain.gain.setValueAtTime(.0001,ctx.currentTime);gain.gain.exponentialRampToValueAtTime(.035,ctx.currentTime+.008);gain.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+.12);
-    osc.connect(gain);if(pan){pan.pan.value=Math.max(-1,Math.min(1,Math.sin(angle)));gain.connect(pan);pan.connect(ctx.destination)}else gain.connect(ctx.destination);
-    osc.start();osc.stop(ctx.currentTime+.125);
-   };
-   if(ctx.state==='running')play();else ctx.resume().then(play).catch(()=>{});
-  }
- }catch(_){}
-}
-
 const NPC_VISION_WIDTH=160,NPC_VISION_HEIGHT=96;
 const npcVisionCanvas=document.createElement('canvas');
 npcVisionCanvas.width=NPC_VISION_WIDTH;npcVisionCanvas.height=NPC_VISION_HEIGHT;
@@ -716,32 +669,18 @@ function npcScheduleVisionScan(root){
  })();
 }
 
-function npcVisionObstacleHits(root,records){
- const dome=ensureNPCBodySensors(root);root.updateMatrixWorld(true);
- npcScheduleVisionScan(root);
- const center=dome.getWorldPosition(new THREE.Vector3());
- const scale=dome.getWorldScale(new THREE.Vector3());
- const rx=Math.abs(scale.x),ry=Math.abs(scale.y),rz=Math.abs(scale.z);
- const hits=[],soundStates=root.userData._npcContactSoundStates||(root.userData._npcContactSoundStates=new Map()),soundSeen=new Set();
+function npcVisionObstacleHits(root,records,radius=.5){
+ npcScheduleVisionScan(root,radius);
+ const hits=[];
  for(const b of records){
-  const cx=(b.minX+b.maxX)*.5,cy=(b.minY+b.maxY)*.5,cz=(b.minZ+b.maxZ)*.5;
-  const dx=cx-root.position.x,dz=cz-root.position.z,d=Math.hypot(dx,dz);
-  if(d>8)continue;
-  // Closest point on the obstacle AABB to the dome's center. If it lies
-  // inside the ellipsoid volume, the obstacle overlaps the continuous dome.
-  const qx=THREE.MathUtils.clamp(center.x,b.minX,b.maxX);
-  const qy=THREE.MathUtils.clamp(center.y,b.minY,b.maxY);
-  const qz=THREE.MathUtils.clamp(center.z,b.minZ,b.maxZ);
-  const nx=(qx-center.x)/Math.max(rx,.0001);
-  const ny=(qy-center.y)/Math.max(ry,.0001);
-  const nz=(qz-center.z)/Math.max(rz,.0001);
-  if(nx*nx+ny*ny+nz*nz<=1){
-   const soundKey=[cx,cy,cz,b.minX,b.maxX,b.minZ,b.maxZ].map(v=>Number(v).toFixed(2)).join(':');
-   soundSeen.add(soundKey);npcEmitContactSound(root,soundKey,cx,cy,cz);
-   hits.push({x:cx,z:cz,d,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5,soundKey});
+  const qx=THREE.MathUtils.clamp(root.position.x,b.minX,b.maxX);
+  const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
+  const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
+  // Use the actor's actual movement clearance; no dome volume or contact audio.
+  if(clearance<=Math.max(.7,radius+ .45)){
+   hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
   }
  }
- for(const [key,state] of soundStates)if(!soundSeen.has(key))state.active=false;
  return hits;
 }
 function rakeSlideMove(position,dx,dz,radius){
@@ -768,8 +707,8 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return {x:0,z:0,branch:false};
  const gx=dx/dist,gz=dz/dist;
- // Only sensor-sphere overlaps create contacts; no forward corridor or body sweep tests.
- const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}));
+ // Nearby obstacle bounds guide tangent steering; the visual camera chooses the clearer side.
+ const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}));
  let best=null;
  for(const hit of hits){
   const minX=hit.x-hit.halfX,maxX=hit.x+hit.halfX;
@@ -788,17 +727,14 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
   const clearance=Math.hypot(p.x-qx,p.z-qz);
   if(!best||clearance<best.clearance)best={hit,key,nx,nz,clearance};
  }
- if(best){
-  const soundEvent=(window.__npcContactSoundEvents||[]).filter(e=>e.key===best.hit.soundKey).slice(-1)[0];
-  if(soundEvent){const ax=p.x-soundEvent.x,az=p.z-soundEvent.z,al=Math.hypot(ax,az)||1;/* Acoustic-only steering: the contact sound's position supplies the outward direction. */best.nx=ax/al;best.nz=az/al;ud._npcSoundBearing={x:ax/al,z:az/al,sourceX:soundEvent.x,sourceZ:soundEvent.z,time:soundEvent.time};}
- }
+
  if(!best){
-  ud._sensorTangentLock=null;
-  ud._cameraSensorSteering=null;
-  return {x:gx,z:gz,branch:false,sensorContact:false,waypointDistance:dist};
+  ud._obstacleTangentLock=null;
+  ud._visualTangentSteering=null;
+  return {x:gx,z:gz,branch:false,obstacleContact:false,waypointDistance:dist};
  }
 
- let lock=ud._sensorTangentLock;
+ let lock=ud._obstacleTangentLock;
  if(!lock){
   const leftX=-best.nz,leftZ=best.nx,rightX=best.nz,rightZ=-best.nx;
   const leftScore=leftX*gx+leftZ*gz,rightScore=rightX*gx+rightZ*gz;
@@ -808,9 +744,9 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
   const vx=tx+best.nx*.12,vz=tz+best.nz*.12;
   const len=Math.hypot(vx,vz)||1;
   const sx=vx/len,sz=vz/len;
-  // Snapshot a fixed tangent waypoint once, at first dome contact.
-  // It is not regenerated while any sensor overlap remains.
-  lock=ud._sensorTangentLock={
+  // Snapshot a fixed tangent waypoint once, at first obstacle approach.
+  // It is not regenerated while the obstacle remains nearby.
+  lock=ud._obstacleTangentLock={
    key:best.key,side,dirX:sx,dirZ:sz,
    anchorX:p.x,anchorZ:p.z,
    waypointX:p.x+sx*3,waypointZ:p.z+sz*3
@@ -819,11 +755,11 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const wx=lock.waypointX-p.x,wz=lock.waypointZ-p.z;
  const wd=Math.hypot(wx,wz);
  // Follow the same captured waypoint; after passing it, preserve the
- // captured tangent heading until the dome has completely cleared.
+ // captured tangent heading until the obstacle has cleared.
  const sx=wd>.15?wx/wd:lock.dirX;
  const sz=wd>.15?wz/wd:lock.dirZ;
- ud._cameraSensorSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ};
- return {x:sx,z:sz,branch:true,sensorContact:true,tangent:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
+ ud._visualTangentSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ};
+ return {x:sx,z:sz,branch:true,obstacleContact:true,tangent:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
 }
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group,radius);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
