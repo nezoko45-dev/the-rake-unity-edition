@@ -605,13 +605,14 @@ function ensureRakeSteeringSphere(actor,radius=.55){
 }
 
 function rakeBranchRaySteer(actor,targetX,targetZ,radius){
- const p=POS,ud=UD;
+ const p=actor.pos,ud=actor.group.userData||(actor.group.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return {x:0,z:0};
  const goalX=dx/dist,goalZ=dz/dist;
  // Invisible oversized body box: any obstacle touching one of its four sides
  // pushes the steering direction away from that contact side.
  const halfX=Math.max(.9,radius+1.25),halfZ=Math.max(.9,radius+1.25);
+ // Virtual overlap sensor only: no mesh, rigid body, or collision response is created.
  let pushX=0,pushZ=0,contacts=0;
  const addBox=(minX,maxX,minZ,maxZ)=>{
   if(maxX<p.x-halfX||minX>p.x+halfX||maxZ<p.z-halfZ||minZ>p.z+halfZ)return;
