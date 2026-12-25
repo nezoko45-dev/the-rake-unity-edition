@@ -645,13 +645,21 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
 for(const o of rakeNearbyObstacles(p.x-halfX-3,p.z-halfZ-3,p.x+halfX+3,p.z+halfZ+3,0))addCircle(o.x,o.z,rakeObstacleAvoidRadius(o,radius));
  const avoidLen=Math.hypot(pushX,pushZ);
  if(avoidLen>.001){
-  // Strongly bias away from the touched side, while retaining some goal intent.
-  const strength=Math.min(4.5,2.2+contacts*.45);
-  const vx=goalX+pushX/avoidLen*strength,vz=goalZ+pushZ/avoidLen*strength,l=Math.hypot(vx,vz)||1;
-  ud._bodyBoxContact={x:pushX/avoidLen,z:pushZ/avoidLen,contacts};
+  // Turn along the contacted box face instead of pushing straight backward into it.
+  const nx=pushX/avoidLen,nz=pushZ/avoidLen;
+  let tx=-nz,tz=nx;
+  if(tx*goalX+tz*goalZ<0){tx=-tx;tz=-tz}
+  // Keep a small outward bias so the path clears the obstacle, while the
+  // tangent component carries the NPC around its edge.
+  const vx=goalX*.22+tx*1.65+nx*.35;
+  const vz=goalZ*.22+tz*1.65+nz*.35;
+  const l=Math.hypot(vx,vz)||1;
+  ud._bodyBoxContact={x:nx,z:nz,contacts};
+  ud._bodyBoxSteering={x:vx/l,z:vz/l,contacts};
   return {x:vx/l,z:vz/l,branch:true,boxContact:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
  }
  ud._bodyBoxContact=null;
+ ud._bodyBoxSteering=null;
  return {x:goalX,z:goalZ,branch:false,boxContact:false,waypointDistance:dist};
 }
 
