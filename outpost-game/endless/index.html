@@ -602,30 +602,6 @@ function ensureRakeSteeringSphere(actor,radius=.55){
  const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}const anchor=ud._sphereEdgeLock?.anchor;ud._steeringSphere.position.set(anchor?anchor.x-group.position.x:0,0,anchor?anchor.z-group.position.z:0);ud._steeringSphere.scale.set(.7,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 
-function updateNPCVisionFrustumGizmos(root){
- root.updateMatrixWorld(true);
- const ud=root.userData||(root.userData={});
- const cameras=[];
- if(!ud._npcVisionFrustumHelpers){
-  ud._npcVisionFrustumHelpers=cameras.map(cam=>{
-   const helper=new THREE.CameraHelper(cam);
-   helper.name=cam.name+' frustum gizmo';
-   helper.userData.noCollision=true;
-   helper.userData.navigationOnly=true;
-   helper.userData.sensorOnly=true;
-   helper.raycast=()=>{};
-   helper.visible=npcVisionFrustumsVisible;
-   scene.add(helper);
-   npcVisionFrustumHelpers.add(helper);
-   return helper;
-  });
- }
- for(const helper of ud._npcVisionFrustumHelpers){
-  helper.visible=npcVisionFrustumsVisible;
-  helper.update();
- }
-}
-
 const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
 const npcFloorMaskObjectsNow=()=>{return [...chunkMap.values()].flatMap(c=>(c.items||[]).filter(m=>m?.geometry?.type==='PlaneGeometry'&&m.position.y<.1));};
