@@ -607,6 +607,38 @@ const npcVisionCanvas=document.createElement('canvas');
 npcVisionCanvas.width=NPC_VISION_WIDTH;npcVisionCanvas.height=NPC_VISION_HEIGHT;
 const npcVisionContext=npcVisionCanvas.getContext('2d',{willReadFrequently:true});
 let npcVisionModelPromise=null;
+
+let npcVisionFrustumsVisible=false;
+const npcVisionFrustumHelpers=new Set();
+addEventListener('keydown',e=>{
+ if(e.code==='KeyH'&&!e.repeat){
+  npcVisionFrustumsVisible=!npcVisionFrustumsVisible;
+  for(const helper of npcVisionFrustumHelpers)helper.visible=npcVisionFrustumsVisible;
+ }
+});
+function updateNPCVisionFrustumGizmos(root){
+ const ud=root.userData||(root.userData={});
+ const cameras=ud._npcVisionCameras||[];
+ if(!ud._npcVisionFrustumHelpers){
+  ud._npcVisionFrustumHelpers=cameras.map(cam=>{
+   const helper=new THREE.CameraHelper(cam);
+   helper.name=cam.name+' frustum gizmo';
+   helper.userData.noCollision=true;
+   helper.userData.navigationOnly=true;
+   helper.userData.sensorOnly=true;
+   helper.raycast=()=>{};
+   helper.visible=npcVisionFrustumsVisible;
+   scene.add(helper);
+   npcVisionFrustumHelpers.add(helper);
+   return helper;
+  });
+ }
+ for(const helper of ud._npcVisionFrustumHelpers){
+  helper.visible=npcVisionFrustumsVisible;
+  helper.update();
+ }
+}
+
 function ensureNPCVisionCamera(root){
  const ud=root.userData||(root.userData={});
  if(!ud._npcVisionCameras||ud._npcVisionCameras.length!==3){
@@ -623,6 +655,7 @@ function ensureNPCVisionCamera(root){
    return cam;
   });
  }
+ updateNPCVisionFrustumGizmos(root);
  return ud._npcVisionCameras;
 }
 function npcVisualTangentSide(root){
