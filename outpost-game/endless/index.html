@@ -708,6 +708,36 @@ function rakeSlideMove(position,dx,dz,radius){
  }
  if(moved){position.x=x;position.z=z}return moved;
 }
+let navmeshAudioContext=null,navmeshLastAudibleEvent=0;
+function navmeshUnlockAudio(){
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+ if(!navmeshAudioContext)navmeshAudioContext=new AC();
+ if(navmeshAudioContext.state==="suspended")navmeshAudioContext.resume().catch(()=>{});
+}
+document.addEventListener("pointerdown",navmeshUnlockAudio,{passive:true});
+document.addEventListener("keydown",navmeshUnlockAudio,{passive:true});
+function navmeshPlayObjectSound(root,hit,distance){
+ const ctx=navmeshAudioContext;if(!ctx||ctx.state!=="running")return;
+ const now=performance.now();if(now-navmeshLastAudibleEvent<190)return;
+ navmeshLastAudibleEvent=now;
+ const p=root.position,cam=typeof camera!=="undefined"?camera:null;
+ let pan=0;
+ if(cam){
+  cam.updateMatrixWorld(true);
+  const right=new THREE.Vector3(1,0,0).applyQuaternion(cam.quaternion);
+  const dx=hit.x-cam.position.x,dz=hit.z-cam.position.z;
+  pan=THREE.MathUtils.clamp((dx*right.x+dz*right.z)/Math.max(1,distance),-1,1);
+ }
+ const t=ctx.currentTime,volume=Math.max(.012,.095/(1+distance*.10));
+ const osc=ctx.createOscillator(),harm=ctx.createOscillator(),gain=ctx.createGain(),filter=ctx.createBiquadFilter(),stereo=ctx.createStereoPanner();
+ osc.type="triangle";osc.frequency.setValueAtTime(620,t);osc.frequency.exponentialRampToValueAtTime(310,t+.105);
+ harm.type="sine";harm.frequency.setValueAtTime(930,t);harm.frequency.exponentialRampToValueAtTime(465,t+.085);
+ filter.type="lowpass";filter.frequency.setValueAtTime(2200,t);
+ stereo.pan.setValueAtTime(pan,t);
+ gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(volume,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.14);
+ osc.connect(filter);harm.connect(filter);filter.connect(gain);gain.connect(stereo);stereo.connect(ctx.destination);
+ osc.start(t);harm.start(t);osc.stop(t+.15);harm.stop(t+.15);
+}
 function navmeshObjectSoundDirection(root,hits,targetX,targetZ){
  const p=root.position,tx=targetX-p.x,tz=targetZ-p.z,tl=Math.hypot(tx,tz)||1;
  const now=performance.now()/1000,period=1.25,pulseWidth=.24;
@@ -716,12 +746,12 @@ function navmeshObjectSoundDirection(root,hits,targetX,targetZ){
   const ox=hit.x-p.x,oz=hit.z-p.z,d2=ox*ox+oz*oz;
   if(d2<.16||d2>18*18)continue;
   const d=Math.sqrt(d2),alignment=(ox*tx+oz*tz)/(d*tl);
-  if(alignment<-.28)continue;
-  // The navmesh detects this obstacle and emits a recurring event at the object's center.
+  // Each obstacle's navmesh detection produces a recurring audible event at its own position.
   const seed=Math.abs(Math.sin(hit.x*12.9898+hit.z*78.233)*43758.5453);
   const phase=(seed-Math.floor(seed))*period;
   const pulse=(now+phase)%period;
-  if(pulse>pulseWidth)continue;
+  if(pulse<=pulseWidth)navmeshPlayObjectSound(root,hit,d);
+  if(alignment<-.28||pulse>pulseWidth)continue;
   const envelope=1-pulse/pulseWidth;
   const weight=(.3+Math.max(0,alignment))*envelope/(1+d2*.12);
   sx+=ox/d*weight;sz+=oz/d*weight;total+=weight;
