@@ -288,8 +288,9 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(underfoot){
   let candidateMemory=ud.rakeCandidateMemory;
   const candidateReached=candidateMemory&&Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z)<.38;
-  const candidateBlocked=candidateMemory&&(!rakeMaskTargetRayClear(p.x,p.z,candidateMemory.x,candidateMemory.z,firetowerGroundHeight(p.x,p.z))||!rakeCandidateSegmentClear(p.x,p.z,candidateMemory.x,candidateMemory.z,agentRadius,group.position.y||0)||firetowerBeamBlocks(candidateMemory.x,candidateMemory.z,firetowerGroundHeight(candidateMemory.x,candidateMemory.z),agentRadius,1.9));
-  if(!candidateMemory||candidateReached||candidateBlocked){
+  // Keep the selected world-space coordinate locked until reached.
+  // Collision checks below may reject a step, but never replace the snapshot.
+  if(!candidateMemory||candidateReached){
    const next=rakeCandidateWaypoint(actor,navGoal,agentRadius);
    if(next)candidateMemory=ud.rakeCandidateMemory={x:next.x,z:next.z,tx:navGoal.x,tz:navGoal.z,time:performance.now()};
    else candidateMemory=ud.rakeCandidateMemory=null;
@@ -335,9 +336,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   // Commit a remembered candidate around nearby objects instead of rebuilding a tangent heading every frame.
   let candidateMemory=ud.rakeCandidateMemory;const now=performance.now();
   const candidateReached=candidateMemory&&Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z)<.38;
-  const candidateBlocked=candidateMemory&&(!rakeMaskTargetRayClear(p.x,p.z,candidateMemory.x,candidateMemory.z,firetowerGroundHeight(p.x,p.z))||!rakeCandidateSegmentClear(p.x,p.z,candidateMemory.x,candidateMemory.z,agentRadius,group.position.y||0));
-  const candidateTargetShift=candidateMemory?Math.hypot(navGoal.x-candidateMemory.tx,navGoal.z-candidateMemory.tz):Infinity;
-  if(!candidateMemory||candidateReached||candidateBlocked){
+  // Recovery uses the same immutable candidate snapshot rule.
+  if(!candidateMemory||candidateReached){
    const next=rakeCandidateWaypoint(actor,navGoal,agentRadius);
    if(!next){ud.rakeCandidateMemory=null;const headings=[0,18,-18,36,-36,58,-58,82,-82,110,-110,145,-145,180],base=targetYaw;let best=null,bestScore=-Infinity;for(const degrees of headings){const yaw=base+degrees*Math.PI/180,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step,ny=firetowerGroundHeight(nx,nz);if(!rakeMaskTargetRayClear(p.x,p.z,nx,nz,firetowerGroundHeight(p.x,p.z))||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||firetowerBeamBlocks(nx,nz,ny,agentRadius,1.9))continue;const score=Math.cos(degrees*Math.PI/180);if(score>bestScore){bestScore=score;best={yaw,nx,nz}}}if(!best){ud.rakeNavigationMode='target-fallback-blocked';return false}p.x=best.nx;p.z=best.nz;group.position.x=best.nx;group.position.z=best.nz;actor.heading=best.yaw;group.rotation.y=best.yaw;actor.steerX=Math.sin(best.yaw);actor.steerZ=Math.cos(best.yaw);ud.rakeNavigationMode='target-fallback-no-candidate';return true;}
    candidateMemory=ud.rakeCandidateMemory={x:next.x,z:next.z,tx:navGoal.x,tz:navGoal.z,time:now};
