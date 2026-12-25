@@ -52,6 +52,7 @@ function rebuildRakeBlueMask(){
  const signature=chunks.map(c=>c.cx+','+c.cz).sort().join('|')+'#'+obstacles.length;if(signature===rakeBlueMaskSignature&&gameYukaNav.mesh)return gameYukaNav.mesh;rakeBlueMaskSignature=signature;
  const x0=Math.min(...chunks.map(c=>c.cx))*CHUNK,x1=(Math.max(...chunks.map(c=>c.cx))+1)*CHUNK,z0=Math.min(...chunks.map(c=>c.cz))*CHUNK,z1=(Math.max(...chunks.map(c=>c.cz))+1)*CHUNK;
  const shape=new THREE.Shape();shape.moveTo(x0,-z0);shape.lineTo(x1,-z0);shape.lineTo(x1,-z1);shape.lineTo(x0,-z1);shape.closePath();
+ for(let cx=Math.min(...chunks.map(c=>c.cx));cx<=Math.max(...chunks.map(c=>c.cx));cx++)for(let cz=Math.min(...chunks.map(c=>c.cz));cz<=Math.max(...chunks.map(c=>c.cz));cz++){if(chunkMap.has(cx+','+cz))continue;const h=new THREE.Path(),l=cx*CHUNK,n=cz*CHUNK;h.moveTo(l,-n);h.lineTo(l,-(n+CHUNK));h.lineTo(l+CHUNK,-(n+CHUNK));h.lineTo(l+CHUNK,-n);h.closePath();shape.holes.push(h)}
  const holes=[];
  for(const o of obstacles){const r=rakeObstacleAvoidRadius(o,.5);if(o.x-r<x0||o.x+r>x1||o.z-r<z0||o.z+r>z1)continue;let overlaps=false;for(const q of holes)if(Math.hypot(q.x-o.x,q.z-o.z)<q.r+r+.04){overlaps=true;break}if(overlaps)continue;holes.push({x:o.x,z:o.z,r});const h=new THREE.Path();for(let i=0;i<12;i++){const a=i*Math.PI*2/12,x=o.x+Math.cos(a)*r,z=o.z+Math.sin(a)*r;if(!i)h.moveTo(x,-z);else h.lineTo(x,-z)}h.closePath();shape.holes.push(h)}
  const geo=new THREE.ShapeGeometry(shape);
