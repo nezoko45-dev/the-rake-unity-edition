@@ -672,6 +672,25 @@ function npcVisionObstacleHits(root,records){
  for(const [key,state] of soundStates)if(!soundSeen.has(key))state.active=false;
  return hits;
 }
+function rakeSlideMove(position,dx,dz,radius){
+ let x=position.x,z=position.z,rx=dx,rz=dz,moved=false;
+ for(let pass=0;pass<5;pass++){
+  const len=Math.hypot(rx,rz);if(len<.0001)break;
+  let earliest=1,nx=0,nz=0;
+  for(const o of rakeNearbyObstacles(x+rx*.5,z+rz*.5,len+radius+3)){
+   const rr=radius+rakeObstacleAvoidRadius(o,0),ox=x-o.x,oz=z-o.z,c=ox*ox+oz*oz-rr*rr,aa=rx*rx+rz*rz,bb=2*(ox*rx+oz*rz),disc=bb*bb-4*aa*c;
+   if(c<0){const d=Math.hypot(ox,oz)||1;x+=ox/d*(-c/(2*rr)+.012);z+=oz/d*(-c/(2*rr)+.012);moved=true}
+   if(aa<1e-10||disc<0)continue;
+   const t=(-bb-Math.sqrt(disc))/(2*aa);if(t<0||t>earliest||t>1)continue;
+   const hx=ox+rx*t,hz=oz+rz*t,hl=Math.hypot(hx,hz)||1,nnx=hx/hl,nnz=hz/hl;
+   if(rx*nnx+rz*nnz>=0)continue;earliest=t;nx=nnx;nz=nnz;
+  }
+  if(earliest>=1){x+=rx;z+=rz;moved=true;break}
+  const advance=Math.max(0,earliest-.012/(len||1));x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
+  const lx=rx*(1-advance),lz=rz*(1-advance),into=lx*nx+lz*nz;if(into<0){rx=lx-into*nx;rz=lz-into*nz}else break;
+ }
+ if(moved){position.x=x;position.z=z}return moved;
+}
 function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const root=actor.group,p=actor.pos,ud=root.userData||(root.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
