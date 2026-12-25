@@ -205,15 +205,40 @@ function opticalFlowDesiredYaw(actor,target,dt){
 }
 
 function rakeObjectRaySteer(position,goal,meshes,range=14){const dx=goal.x-position.x,dz=goal.z-position.z,dist=Math.hypot(dx,dz);if(dist<1e-7)return new THREE.Vector3();const fx=dx/dist,fz=dz/dist,look=Math.min(range,Math.max(3.2,dist));let nearest=Infinity;for(const o of obstacles)nearest=Math.min(nearest,Math.max(0,Math.hypot(o.x-position.x,o.z-position.z)-(o.r||.7)));const weight=obstacles.length?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0,time=(typeof elapsed==='number'?elapsed:0)*.035,seed=7717,angles=[0];for(let a=15;a<=165;a+=15)angles.push(a,-a);let best=null,bestScore=-Infinity;for(const degrees of angles){const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=fx*c-fz*s,vz=fx*s+fz*c,ex=position.x+vx*look,ez=position.z+vz*look,steps=Math.max(2,Math.ceil(look/.35));let clear=true;for(let i=1;i<=steps;i++){const t=i/steps;if(blocked(position.x+(ex-position.x)*t,position.z+(ez-position.z)*t,.55)){clear=false;break}}if(!clear)continue;const noise=nightPerlinNoise(ex*.17+time,ez*.17-time,seed),alignment=vx*fx+vz*fz,score=alignment*2.2+noise*weight;if(score>bestScore){bestScore=score;best={x:vx,z:vz,noise,degrees}}}if(!best)return new THREE.Vector3();position.rakeNoiseValue=best.noise;position.rakeNoiseTurn=best.degrees;return new THREE.Vector3(best.x,0,best.z);}
-function movePath(actor,speed,dt){
- const goal=actor?.pathGoal;if(!actor?.pos||!actor.group||!goal)return false;const p=actor.pos,fd=Math.max(0,Math.min(dt||0,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(fd<=0||speed<=0||dist<.001)return false;
- const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx,radius=actor.isRake?.72:.48;let left=null,right=null;
- for(const o of obstacles){const ox=o.x-p.x,oz=o.z-p.z,forward=ox*fx+oz*fz,side=ox*lx+oz*lz,d=Math.max(0,Math.hypot(ox,oz)-o.r-radius);if(d>8||forward< -1.25)continue;const q={o,d,side};if(side>0&&(!left||d<left.d))left=q;else if(side<0&&(!right||d<right.d))right=q}
- const guided=rakeObjectRaySteer(p,goal,treeMeshes);let chosen=guided,mode='OBJECT_TO_NPC_CLEAR_RAYS';const flowYaw=opticalFlowDesiredYaw(actor.group,goal,dt);if(Number.isFinite(flowYaw)){const fx=Math.sin(flowYaw),fz=Math.cos(flowYaw),look=Math.min(3.2,dist);if(!blocked(p.x+fx*look,p.z+fz*look,radius)){chosen.set(fx,0,fz);mode='OPTICAL_FLOW_STEERING'}}let vx=chosen.x,vz=chosen.z;
- const n=Math.hypot(vx,vz)||1;vx/=n;vz/=n;const step=Math.min(speed*fd,Math.max(0,dist-.55)),sx=vx*step,sz=vz*step,ox=p.x,oz=p.z;
- if(!blocked(p.x+sx,p.z+sz,radius)){p.x+=sx;p.z+=sz}else{if(!blocked(p.x+sx,p.z,radius))p.x+=sx;if(!blocked(p.x,p.z+sz,radius))p.z+=sz}
- const mx=p.x-ox,mz=p.z-oz,moved=Math.hypot(mx,mz);if(moved>.0001){actor.group.position.x=p.x;actor.group.position.z=p.z;actor.group.rotation.y=Math.atan2(mx,mz);actor.obstacleCandidateStatus=mode;return true}actor.obstacleCandidateStatus='MIDPOINT_BLOCKED';return false;
+function rakeThreeBehaviorMove(actor,goal,dt,speed){
+ if(!actor?.pos||!actor.group||!goal)return false;
+ const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz),fd=Math.max(0,Math.min(dt||0,.05));
+ if(dist<.001||fd<=0||speed<=0)return false;
+ const steering={x:dx/dist,z:dz/dist},repulsion={x:0,z:0},tangent={x:0,z:0},radius=actor.isRake?.72:.48,range=5.8;
+ for(const o of obstacles){
+  const ox=p.x-o.x,oz=p.z-o.z,raw=Math.hypot(ox,oz)||.001,clearance=raw-(o.r||.7)-radius;
+  if(clearance>=range)continue;
+  const nx=ox/raw,nz=oz/raw,influence=(range-clearance)/range,normal=1.25*influence*influence;
+  repulsion.x+=nx*normal;repulsion.z+=nz*normal;
+  let tx=-nz,tz=nx;if(tx*steering.x+tz*steering.z<0){tx=-tx;tz=-tz}
+  const side=.72*influence*influence;
+  tangent.x+=tx*side;tangent.z+=tz*side;
+ }
+ const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};
+ cap(repulsion,1.35);cap(tangent,.9);
+ const desired={x:steering.x+repulsion.x*.9+tangent.x*.75,z:steering.z+repulsion.z*.9+tangent.z*.75},dl=Math.hypot(desired.x,desired.z)||1;
+ desired.x/=dl;desired.z/=dl;
+ const step=Math.min(speed*fd,Math.max(0,dist-.55));if(step<=.0001)return false;
+ const clearSegment=(x,z)=>{const length=Math.hypot(x-p.x,z-p.z),samples=Math.max(1,Math.ceil(length/.2));for(let i=1;i<=samples;i++){const t=i/samples;if(blocked(p.x+(x-p.x)*t,p.z+(z-p.z)*t,radius))return false}return true};
+ const oldYaw=Number.isFinite(actor.group.rotation.y)?actor.group.rotation.y:Math.atan2(dx,dz),hx=Math.sin(oldYaw),hz=Math.cos(oldYaw);
+ const angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
+ let best=null;
+ for(let i=0;i<angles.length;i++){
+  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=desired.x*c-desired.z*sn,vz=desired.x*sn+desired.z*c,nx=p.x+vx*step,nz=p.z+vz*step;
+  if(!clearSegment(nx,nz))continue;
+  const score=(vx*steering.x+vz*steering.z)*1.05+(vx*repulsion.x+vz*repulsion.z)*.72+(vx*tangent.x+vz*tangent.z)*.62+(vx*hx+vz*hz)*.04-i*.00001;
+  if(!best||score>best.score)best={x:vx,z:vz,score};
+ }
+ if(!best)return false;
+ p.x+=best.x*step;p.z+=best.z*step;actor.group.position.x=p.x;actor.group.position.z=p.z;
+ actor.group.rotation.y=Math.atan2(best.x,best.z);actor.navigationMode='REPULSION_STEERING_TANGENT';return true;
 }
+function movePath(actor,speed,dt){return rakeThreeBehaviorMove(actor,actor?.pathGoal,dt,speed)}
 function setPath(actor,target){
  if(!actor?.pos||!target||![actor.pos.x,actor.pos.z,target.x,target.z].every(Number.isFinite)){if(actor){actor.pathGoal=null;actor.pathFailed=true}return}
  actor.pathGoal={x:target.x,z:target.z};actor.pathFailed=false;
@@ -223,43 +248,7 @@ function notify(t,duration=2300){const n=document.getElementById('notice');n.tex
 function respawn(a){a.alive=true;a.downed=false;a.bleedout=0;a.rakeHits=0;a.hp=a.maxHp||65;a.group.visible=true;if(a.kind==='ally')a.spawn=randomAISpawn();a.pos.copy(a.spawn||(a.isRake?RAKE_SPAWN:new THREE.Vector3(-43,0,-43)));a.group.position.copy(a.pos);a.pathGoal=null;a.pathIndex=0;a.candidateWaypoint=null;a.candidateChain=null;a.candidateIndex=0;a.candidateTarget=null;if(a.isRake)notify('The Rake has returned...')}
 let fireCooldown=0,playerAttackHeld=false;addEventListener('mousedown',e=>{if(e.button!==0||!controls.isLocked||!player.alive)return;playerAttackHeld=true;strikeRake()});addEventListener('mouseup',e=>{if(e.button===0)playerAttackHeld=false});addEventListener('blur',()=>playerAttackHeld=false);
 function strikeRake(){if(!player.alive||player.attack>0)return;player.attack=.32;if(rake.alive&&distance(player.pos,rake.pos)<3.5){damage(rake,22);notify('You struck the Rake!')}}
-function allyObjectFieldMove(actor,goal,dt,speed){
- if(!actor?.pos||!actor.group||!goal)return false;
- const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz),fd=Math.max(0,Math.min(dt||0,.05));
- if(dist<.001||fd<=0)return false;
- const gx=dx/dist,gz=dz/dist,radius=.48,range=7;
- // Three forces: target attraction, object-surface repulsion, and a
- // target-oriented tangent that bends around the nearby obstacle.
- let fx=gx*3.7,fz=gz*3.7;
- for(const o of obstacles){
-  const ox=p.x-o.x,oz=p.z-o.z,raw=Math.hypot(ox,oz),clearance=raw-(o.r||.7)-radius;
-  if(clearance>=range)continue;
-  let nx,nz;
-  if(raw>.0001){nx=ox/raw;nz=oz/raw}else{nx=gx;nz=gz}
-  const influence=THREE.MathUtils.clamp((range-clearance)/range,0,1);
-  const repulsion=5.2*influence*influence/(Math.max(.12,clearance+.55));
-  fx+=nx*repulsion;fz+=nz*repulsion;
-  let tx=-nz,tz=nx;if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}
-  const tangent=2.3*influence*influence;
-  fx+=tx*tangent;fz+=tz*tangent;
- }
- const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
- const step=Math.min(speed*fd,Math.max(0,dist-.55));if(step<=.0001)return false;
- const angles=[0,14,-14,28,-28,45,-45,65,-65,90,-90,120,-120,155,-155,180];
- let best=null;
- for(let i=0;i<angles.length;i++){
-  const a=angles[i]*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=fx*c-fz*s,vz=fx*s+fz*c;
-  if(blocked(p.x+vx*step,p.z+vz*step,radius))continue;
-  const score=(vx*gx+vz*gz)*1.3+(vx*fx+vz*fz)*.7-i*.00001;
-  if(!best||score>best.score)best={x:vx,z:vz,score};
- }
- if(!best)return false;
- p.x+=best.x*step;p.z+=best.z*step;
- actor.group.position.x=p.x;actor.group.position.z=p.z;
- actor.group.rotation.y=Math.atan2(best.x,best.z);
- actor.objectFieldMode='THREE_FORCE_OBJECT_FIELD';
- return true;
-}
+function allyObjectFieldMove(actor,goal,dt,speed){return rakeThreeBehaviorMove(actor,goal,dt,speed)}
 function updateAlly(a,dt){
  if(!a?.group)return;
  // Recover an ally whose logical position was cleared instead of letting its AI
@@ -432,7 +421,7 @@ if(target){
 }
 floatRakeAboveGround(rake,dt)}
 function updateDayNight(){const t=elapsed%DAY_LENGTH;const isNight=t>=DAY_LENGTH*.25;if(isNight!==night){night=isNight;notify(night?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');}const k=night?1:0;scene.background.lerpColors(new THREE.Color(0x91a9b3),new THREE.Color(0x000000),k);scene.fog.color.copy(scene.background);scene.fog.near=night?2:48;scene.fog.far=night?24:150;sun.intensity=night?0:2.2;ambientLight.intensity=night?0.015:2.6;ambientLight.color.set(night?0x020309:0xd8e7f0);ambientLight.groundColor.set(night?0x000000:0x3d4932);fire.intensity=night?2:5;flashlight.intensity=flashlightOn?95:0}
-const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: MATHEMATICAL MIDPOINT STEERING · NO RAYCASTING</b><br>Steering status: '+(rake.obstacleCandidateStatus||'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
+const hud=document.getElementById('stats');function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(window.__gameStartedRequested&&!gameStarted){gameStarted=true;document.getElementById('overlay').style.display='none';try{controls.lock()}catch(err){console.error('Pointer lock failed:',err);notify('Mouse lock unavailable — use WASD; click the game to retry mouse look')}}if(gameStarted){elapsed+=dt;updateDayNight();updateMusic(night);updateForestChunks();player.attack=Math.max(0,player.attack-dt);if(playerAttackHeld&&player.attack<=0)strikeRake();if(!player.alive){player.respawn-=dt;if(player.respawn<=0)respawnPlayer()}const move=new THREE.Vector3();if(keys.KeyW)move.z-=1;if(keys.KeyS)move.z+=1;if(keys.KeyA)move.x-=1;if(keys.KeyD)move.x+=1;if(move.lengthSq()){move.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).negate();const delta=forward.multiplyScalar(-move.z).add(right.multiplyScalar(move.x)).multiplyScalar(speed*dt);const p=controls.getObject().position;const x=p.x+delta.x,z=p.z+delta.z;if(!blocked(x,z)){p.x=x;p.z=z}}player.pos=controls.getObject().position;dtVibration=dt;updateActorVibration(player,keys.ShiftLeft||keys.ShiftRight?55:move.lengthSq()?45:0,keys.ShiftLeft||keys.ShiftRight?.18:.32);allies.forEach(a=>updateAlly(a,dt));for(const a of allies)updateActorVibration(a,45,.3);updateRake(dt);for(const m of mixers)m.update(dt);updateRakeHeadTracking();floatRakeAboveGround(rake,dt);hud.innerHTML=('Health: '+player.hp)+(player.alive?'':' (RESPAWNING)')+'<br>Survivors: '+allies.filter(a=>a.alive).length+' / '+allies.length+'<br>Rake: '+(!rake.alive?'down (respawning)':night?'hunting — '+rakeSpeed+' speed':'retreating — '+rakeSpeed+' speed')+'<br><b style="color:#7de3ff">Rake navigation: REPULSION + TARGET STEERING + TANGENT GUIDANCE</b><br>Steering status: '+(rake.obstacleCandidateStatus||'IDLE')+'<br>Rake kills: '+rakeKills+'<br>Time: '+(night?'NIGHT':'DAY');document.getElementById('playerHealthFill').style.width=Math.max(0,player.hp)+'%';document.getElementById('playerHealthFill').style.background=player.hp<=35?'#e34c4c':'#64d68a';updateHealthBar(player);allies.forEach(updateHealthBar);if(player.hp<=0)controls.unlock()}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 </body></html>
