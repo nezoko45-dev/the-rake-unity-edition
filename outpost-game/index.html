@@ -554,18 +554,9 @@ function updateRakeTargetSelection(living){
   if(state.until>elapsed&&state.order>movingOrder){movingTarget=candidate;movingOrder=state.order}
  }
  for(const candidate of [...rakeTargetMotion.keys()])if(!living.includes(candidate))rakeTargetMotion.delete(candidate);
- if(target&&living.includes(target)){
-  const state=rakeTargetMotion.get(target);
-  if(state&&state.until>elapsed)return target;
- }
- if(movingTarget)return movingTarget;
- let nearestSurvivor=null,nearestDistance=Infinity;
- for(const survivor of allies){
-  if(!survivor.alive)continue;
-  const range=dist(rake.position,survivor.pos);
-  if(range<nearestDistance){nearestDistance=range;nearestSurvivor=survivor}
- }
- return nearestSurvivor||(player.alive?player:null);
+ // Keep the first acquired living target; never replace it just because another actor is closer.
+ if(target&&living.includes(target))return target;
+ return living[0]||null;
 }
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(isNight&&rake)rake.visible=true}const f=nightPhase?1:0;scene.background.set(nightPhase?0x010204:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?3:55;scene.fog.far=nightPhase?38:190;hemi.intensity=nightPhase?.025:2.2;sun.intensity=nightPhase?0:2;moon.intensity=nightPhase?.12:0;document.getElementById('phase').textContent=nightPhase?'NIGHT · HUNT':'DAY · FOREST';const phaseTime=nightPhase? t-DAY_LENGTH:t;const left=nightPhase?NIGHT_LENGTH-phaseTime:DAY_LENGTH-phaseTime;document.getElementById('clock').textContent=(nightPhase?'NIGHT ':'DAY ')+Math.floor(left/60).toString().padStart(2,'0')+':'+Math.floor(left%60).toString().padStart(2,'0');}
 function turnRakeToward(actor,dx,dz,dt,turnRate=2.15){
