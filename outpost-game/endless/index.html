@@ -708,7 +708,7 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  if(dist<.001)return {x:0,z:0,branch:false};
  const gx=dx/dist,gz=dz/dist;
  // Nearby obstacle bounds guide tangent steering; the visual camera chooses the clearer side.
- const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}));
+ const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}),radius);
  let best=null;
  for(const hit of hits){
   const minX=hit.x-hit.halfX,maxX=hit.x+hit.halfX;
