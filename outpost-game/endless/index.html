@@ -617,6 +617,7 @@ addEventListener('keydown',e=>{
  }
 });
 function updateNPCVisionFrustumGizmos(root){
+ root.updateMatrixWorld(true);
  const ud=root.userData||(root.userData={});
  const cameras=ud._npcVisionCameras||[];
  if(!ud._npcVisionFrustumHelpers){
