@@ -616,6 +616,19 @@ function ensureRakeSteeringSphere(actor,radius=.55){
 const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
 const npcFloorMaskObjectsNow=()=>{return rakeBlueMask?.geometry?[rakeBlueMask]:[];};
+function npcMaskBoundarySteer(root,targetX,targetZ,radius,desired){
+ const masks=npcFloorMaskObjectsNow(),p=root?.position,ud=root?.userData||(root&&(root.userData={}));
+ if(!masks.length||!p||!ud||!desired)return desired;
+ const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz)||1,dl=Math.hypot(desired.x,desired.z)||1,gx=dx/dist,gz=dz/dist,bx=desired.x/dl,bz=desired.z/dl,now=performance.now(),cached=ud._maskBoundarySteer;
+ if(cached&&now-cached.at<85&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.8&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.42)return cached.result;
+ const hitAt=(x,z)=>{npcFloorMaskOrigin.set(x,Math.max(6,(p.y||0)+5),z);npcFloorMaskRaycaster.set(npcFloorMaskOrigin,npcFloorMaskDown);npcFloorMaskRaycaster.near=0;npcFloorMaskRaycaster.far=30;return npcFloorMaskRaycaster.intersectObjects(masks,false).length>0};
+ const step=Math.min(1.35,Math.max(.55,dist*.35));
+ if(hitAt(p.x+bx*step*.35,p.z+bz*step*.35)&&hitAt(p.x+bx*step*.7,p.z+bz*step*.7)&&hitAt(p.x+bx*step,p.z+bz*step)){ud._maskBoundarySteer=null;return desired}
+ let best=null,bestScore=-Infinity;const prior=ud._maskBoundaryHeading||{x:bx,z:bz},seed=(root.id||1)*.000173;
+ for(let i=0;i<24;i++){const a=Math.atan2(bz,bx)+i*Math.PI/12,cx=Math.cos(a),cz=Math.sin(a),d1=hitAt(p.x+cx*.32,p.z+cz*.32),d2=d1&&hitAt(p.x+cx*.68,p.z+cz*.68),d3=d2&&hitAt(p.x+cx*step,p.z+cz*step),reach=d3?1:d2?.68:d1?.32:0;if(!reach)continue;const score=(cx*gx+cz*gz)*.72+(cx*bx+cz*bz)*.18+(cx*prior.x+cz*prior.z)*.10+reach*.08+Math.cos(a+seed)*.0005;if(score>bestScore){bestScore=score;best={x:cx,z:cz,reach}}}
+ if(!best){const result={x:0,z:0,branch:true,obstacleContact:true,waypointDistance:0};ud._maskBoundarySteer={at:now,tx:targetX,tz:targetZ,px:p.x,pz:p.z,result};return result}
+ const result={x:best.x,z:best.z,branch:true,obstacleContact:true,waypointDistance:Math.min(dist,Math.max(.32,best.reach))};ud._maskBoundaryHeading={x:best.x,z:best.z};ud._maskBoundarySteer={at:now,tx:targetX,tz:targetZ,px:p.x,pz:p.z,result};return result;
+}
 const npcFloorMaskPointAllowed=(x,z)=>groundPointWalkable(x,z)&&obstacleClear(x,z,rakeNavMesh.agentRadius);
 function npcUpdateFloorMaskSensor(root){const ud=root?.userData||(root&&(root.userData={}));if(ud){ud._npcFloorMaskMissing=false;ud._npcFloorMaskRecovery=null;}}
 
@@ -821,5 +834,5 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  if(len<.0001){vx=gx;vz=gz;len=1}
  vx/=len;vz/=len;
  ud._perlinFlow={x:vx,z:vz,pressure,blocked:forwardBlocked};
- return {x:vx,z:vz,branch:forwardBlocked||pressure>.08,obstacleContact:forwardBlocked,waypointDistance:forwardBlocked?Math.min(dist,2.4):dist};
+ const maskSteer=npcMaskBoundarySteer(root,targetX,targetZ,radius,{x:vx,z:vz});return {x:maskSteer.x,z:maskSteer.z,branch:forwardBlocked||pressure>.08||!!maskSteer.branch,obstacleContact:forwardBlocked||!!maskSteer.obstacleContact,waypointDistance:maskSteer.waypointDistance||(forwardBlocked?Math.min(dist,2.4):dist)};
 }
