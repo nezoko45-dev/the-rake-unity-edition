@@ -619,6 +619,8 @@ const npcFloorMaskObjectsNow=()=>{return rakeBlueMask?.geometry?[rakeBlueMask]:[
 function npcThermalVisionSteer(root,targetX,targetZ,radius,desired,redHits){
  const p=root?.position,ud=root?.userData||(root&&(root.userData={})),masks=npcFloorMaskObjectsNow();
  if(!p||!desired)return {x:desired?.x||0,z:desired?.z||0,branch:false,waypointDistance:1};
+ const now=performance.now(),cached=ud._thermalSteer;
+ if(cached&&now-cached.at<90&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.55&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.3)return cached.result;
  const ray=npcFloorMaskRaycaster,origin=npcFloorMaskOrigin,down=npcFloorMaskDown;
  const blueAt=(x,z)=>{if(!masks?.length)return true;origin.set(x,Math.max(6,(p.y||0)+5),z);ray.set(origin,down);ray.near=0;ray.far=30;return ray.intersectObjects(masks,false).length>0};
  const redAt=(x,z)=>{for(const h of redHits||[]){const pad=radius+.12;if(x>=h.x-h.halfX-pad&&x<=h.x+h.halfX+pad&&z>=h.z-h.halfZ-pad&&z<=h.z+h.halfZ+pad)return true}return false};
@@ -635,8 +637,9 @@ function npcThermalVisionSteer(root,targetX,targetZ,radius,desired,redHits){
  }
  if(!best)return {x:desired.x/dl,z:desired.z/dl,branch:true,obstacleContact:true,waypointDistance:Math.min(dist,1.15)};
  const length=Math.hypot(best.x,best.z)||1;
+ const result={x:best.x/length,z:best.z/length,branch:valid<20,obstacleContact:false,waypointDistance:Math.min(dist,3.1)};
  ud._thermalVision={redCount:(redHits||[]).length,blueSamples:valid,mode:'red-obstacles-blue-clear'};
- return {x:best.x/length,z:best.z/length,branch:valid<20,obstacleContact:false,waypointDistance:Math.min(dist,3.1)};
+ ud._thermalSteer={at:now,tx:targetX,tz:targetZ,px:p.x,pz:p.z,result};return result;
 }
 const npcFloorMaskPointAllowed=(x,z)=>groundPointWalkable(x,z)&&obstacleClear(x,z,rakeNavMesh.agentRadius);
 function npcUpdateFloorMaskSensor(root){const ud=root?.userData||(root&&(root.userData={}));if(ud){ud._npcFloorMaskMissing=false;ud._npcFloorMaskRecovery=null;}}
