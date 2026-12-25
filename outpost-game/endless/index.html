@@ -616,52 +616,7 @@ const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
 const npcFloorMaskObjectsNow=()=>{return rakeBlueMask?.geometry?[rakeBlueMask]:[];};
 const npcFloorMaskPointAllowed=(x,z)=>groundPointWalkable(x,z)&&obstacleClear(x,z,rakeNavMesh.agentRadius);
-function npcUpdateFloorMaskSensor(root){
- const ud=root.userData||(root.userData={});
- let cam=ud._npcFloorMaskCamera;
- if(!cam){
-  cam=new THREE.PerspectiveCamera(78,1,.03,5);
-  cam.name='NPC underside floor-mask camera';
-  cam.position.set(0,.22,0);cam.rotation.set(-Math.PI/2,0,0);
-  cam.userData.noCollision=true;cam.userData.navigationOnly=true;cam.userData.sensorOnly=true;
-  cam.visible=false;root.add(cam);ud._npcFloorMaskCamera=cam;
- }
- const masks=npcFloorMaskObjectsNow();if(!masks.length)return;
- root.updateMatrixWorld(true);
- cam.getWorldPosition(npcFloorMaskOrigin);
- cam.getWorldDirection(npcFloorMaskDown);
- npcFloorMaskRaycaster.set(npcFloorMaskOrigin,npcFloorMaskDown);
- npcFloorMaskRaycaster.far=4;
- const hit=npcFloorMaskRaycaster.intersectObjects(masks,false)[0];
- if(hit&&npcFloorMaskPointAllowed(root.position.x,root.position.z)){
-  ud._npcFloorMaskMissing=false;
-  if(!Number.isFinite(ud._npcFloorMaskHeightOffset))ud._npcFloorMaskHeightOffset=root.position.y-hit.point.y;
-  root.position.y=hit.point.y+ud._npcFloorMaskHeightOffset;
-  ud._npcFloorMaskLastHit={x:hit.point.x,y:hit.point.y,z:hit.point.z};
-  return;
- }
- ud._npcFloorMaskMissing=true;
- // Probe outward from the camera to find the nearest surviving polygon.
- let best=null,bestD=Infinity;
- const sampleY=npcFloorMaskOrigin.y;
- for(let ring=1;ring<=10;ring++){
-  const radius=ring*.22;
-  for(let a=0;a<24;a++){
-   const angle=a*Math.PI*2/24;
-   npcFloorMaskOrigin.set(root.position.x+Math.cos(angle)*radius,sampleY,root.position.z+Math.sin(angle)*radius);
-   npcFloorMaskRaycaster.set(npcFloorMaskOrigin,npcFloorMaskDown);
-   const candidate=npcFloorMaskRaycaster.intersectObjects(masks,false)[0];
-   if(candidate&&npcFloorMaskPointAllowed(root.position.x+Math.cos(angle)*radius,root.position.z+Math.sin(angle)*radius)&&radius<bestD){bestD=radius;best=candidate.point.clone()}
-  }
-  if(best)break;
- }
- if(best){
-  const dx=best.x-root.position.x,dz=best.z-root.position.z,len=Math.hypot(dx,dz)||1;
-  const step=Math.min(.035,bestD);
-  root.position.x+=dx/len*step;root.position.z+=dz/len*step;
-  ud._npcFloorMaskRecovery={x:dx/len,z:dz/len,distance:bestD};
- }else ud._npcFloorMaskRecovery=null;
-}
+function npcUpdateFloorMaskSensor(root){const ud=root?.userData||(root&&(root.userData={}));if(ud){ud._npcFloorMaskMissing=false;ud._npcFloorMaskRecovery=null;}}
 
 function ensureNPCVisionCamera(root){
  const ud=root.userData||(root.userData={});
