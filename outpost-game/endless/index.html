@@ -930,5 +930,52 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
  return {...base,x,z};
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){return perlinSteer(root,targetX,targetZ,radius,hits);}
+function directTargetSteer(root,targetX,targetZ,radius,hits){return npcContinuousTrailSteer(root,targetX,targetZ,perlinSteer(root,targetX,targetZ,radius,hits));}
+
+function npcContinuousTrailSteer(root,targetX,targetZ,base){
+ const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
+ if(!p||!ud||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return base;
+ const now=performance.now(),cache=ud._continuousGroundTrail;
+ let points=null;
+ if(cache&&now-cache.at<360&&Math.hypot(cache.tx-targetX,cache.tz-targetZ)<1.0&&Math.hypot(cache.px-p.x,cache.pz-p.z)<.85)points=cache.points;
+ if(!points||points.length<2){
+  points=[];
+  let navPath=[];
+  try{if(gameYukaNav?.mesh)navPath=gameYukaNav.mesh.findPath(new YUKA.Vector3(p.x,p.y,p.z),new YUKA.Vector3(targetX,p.y,targetZ))||[]}catch(e){}
+  if(navPath.length>1)points=navPath.map(q=>new THREE.Vector3(q.x,p.y+.035,q.z));
+  if(points.length<2){
+   const bx=Number.isFinite(base?.x)?base.x:targetX-p.x,bz=Number.isFinite(base?.z)?base.z:targetZ-p.z,bl=Math.hypot(bx,bz)||1;
+   const reach=Math.min(1.35,Math.hypot(targetX-p.x,targetZ-p.z)*.55);
+   points=[new THREE.Vector3(p.x,p.y+.035,p.z),new THREE.Vector3(p.x+bx/bl*reach,p.y+.035,p.z+bz/bl*reach),new THREE.Vector3(targetX,p.y+.035,targetZ)];
+  }else{
+   const first=points[0];if(Math.hypot(first.x-p.x,first.z-p.z)>.08)points.unshift(new THREE.Vector3(p.x,p.y+.035,p.z));else points[0].set(p.x,p.y+.035,p.z);
+   const last=points[points.length-1];if(Math.hypot(last.x-targetX,last.z-targetZ)>.12)points.push(new THREE.Vector3(targetX,p.y+.035,targetZ));
+  }
+  ud._continuousGroundTrail={at:now,px:p.x,pz:p.z,tx:targetX,tz:targetZ,points};
+ }
+ let line=ud._continuousGroundTrailLine;
+ if(!line){
+  const geometry=new THREE.BufferGeometry().setFromPoints(points),material=new THREE.LineBasicMaterial({color:root.userData?.trailColor??0x65eaff,transparent:true,opacity:.88,depthWrite:false});
+  line=new THREE.Line(geometry,material);line.name='NPC continuous ground target trail';line.frustumCulled=false;
+  line.renderOrder=2;scene.add(line);ud._continuousGroundTrailLine=line;
+ }else line.geometry.setFromPoints(points);
+ // Project the actor onto the closest trail segment, then follow a short
+ // look-ahead point. This keeps horizontal movement centered on the route.
+ let bestSeg=0,bestT=0,bestD=Infinity;
+ for(let i=0;i<points.length-1;i++){
+  const a=points[i],b=points[i+1],dx=b.x-a.x,dz=b.z-a.z,ll=dx*dx+dz*dz||1;
+  const t=THREE.MathUtils.clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/ll,0,1),qx=a.x+dx*t,qz=a.z+dz*t,d=Math.hypot(p.x-qx,p.z-qz);
+  if(d<bestD){bestD=d;bestSeg=i;bestT=t}
+ }
+ const look=1.05;let remaining=look,tx=points[bestSeg].x+(points[bestSeg+1].x-points[bestSeg].x)*bestT,tz=points[bestSeg].z+(points[bestSeg+1].z-points[bestSeg].z)*bestT;
+ for(let i=bestSeg;i<points.length-1;i++){
+  const a=points[i],b=points[i+1],sx=b.x-a.x,sz=b.z-a.z,len=Math.hypot(sx,sz);
+  let startT=i===bestSeg?bestT:0,available=len*(1-startT);
+  if(remaining<=available){const t=startT+remaining/(len||1);tx=a.x+sx*t;tz=a.z+sz*t;remaining=0;break}
+  remaining-=available;tx=b.x;tz=b.z;
+ }
+ let dx=tx-p.x,dz=tz-p.z,len=Math.hypot(dx,dz);
+ if(len<.12){dx=targetX-p.x;dz=targetZ-p.z;len=Math.hypot(dx,dz)||1}
+ return {...base,x:dx/len,z:dz/len,trailFollowing:true,trailPoint:{x:tx,z:tz}};
+}
 
