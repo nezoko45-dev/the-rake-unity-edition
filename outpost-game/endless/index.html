@@ -670,7 +670,7 @@ function npcScheduleVisionScan(root){
 }
 
 function npcVisionObstacleHits(root,records,radius=.5){
- npcScheduleVisionScan(root,radius);
+ npcScheduleVisionScan(root);
  const hits=[];
  for(const b of records){
   const qx=THREE.MathUtils.clamp(root.position.x,b.minX,b.maxX);
