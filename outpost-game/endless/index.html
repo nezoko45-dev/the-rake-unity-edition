@@ -608,40 +608,31 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const p=actor.pos,ud=actor.group.userData||(actor.group.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return {x:0,z:0};
  const rayHit=(x,z,dx,dz,max,r)=>{let best=null,far=max;for(const o of rakeNearbyObstacles(x- max,z-max,x+max,z+max,0)){const rr=rakeObstacleAvoidRadius(o,r),ox=x-o.x,oz=z-o.z,b=ox*dx+oz*dz,c=ox*ox+oz*oz-rr*rr,disc=b*b-c;if(disc<0)continue;const t=-b-Math.sqrt(disc);if(t>=0&&t<far){far=t;const hx=x+dx*t-o.x,hz=z+dz*t-o.z,n=Math.hypot(hx,hz)||1;best={x:x+dx*t,z:z+dz*t,nx:hx/n,nz:hz/n}}}return best};
+
  const clear=(ax,az,bx,bz)=>{const vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz);return len<.001||!rayHit(ax,az,vx/len,vz/len,len,radius)};
  const cached=ud._targetBranchWaypoint;
- if(cached&&Math.hypot(cached.x-p.x,cached.z-p.z)>.42&&clear(p.x,p.z,cached.x,cached.z)&&Math.hypot(targetX-cached.tx,targetZ-cached.tz)<2.2){const wx=cached.x-p.x,wz=cached.z-p.z,l=Math.hypot(wx,wz)||1;return {x:wx/l,z:wz/l,branch:true};}
+ if(cached&&Math.hypot(cached.x-p.x,cached.z-p.z)>.32&&clear(p.x,p.z,cached.x,cached.z)&&Math.hypot(targetX-cached.tx,targetZ-cached.tz)<2.2){const wx=cached.x-p.x,wz=cached.z-p.z,l=Math.hypot(wx,wz)||1;return {x:wx/l,z:wz/l,branch:!cached.approach,waypointDistance:l};}
  ud._targetBranchWaypoint=null;
- const first=rayHit(p.x,p.z,dx/dist,dz/dist,dist,radius);
- if(!first){return {x:dx/dist,z:dz/dist,branch:false};}
- const seen=new Set();let visited=0,best=null,bestScore=Infinity;
- const offsets=[-115,-85,-60,-38,-20,20,38,60,85,115];
- function explore(sx,sz,depth){
-  if(depth>4||visited>72)return null;
-  const vx=targetX-sx,vz=targetZ-sz,remaining=Math.hypot(vx,vz);if(remaining<.45)return {x:targetX,z:targetZ};
-  const ux=vx/remaining,uz=vz/remaining,hit=rayHit(sx,sz,ux,uz,remaining,radius);
-  if(!hit)return {x:targetX,z:targetZ};
-  const base=Math.atan2(uz,ux),lengths=[3.4,5.2,7.4,9.2];
-  const originX=hit.x+hit.nx*.09,originZ=hit.z+hit.nz*.09;
-  for(const angle of offsets){
-   for(const reach of [lengths[Math.min(depth,3)],lengths[Math.min(depth+1,3)]]){
-    visited++;const a=base+angle*Math.PI/180,bx=originX+Math.cos(a)*reach,bz=originZ+Math.sin(a)*reach;
-    const key=Math.round(bx*2)+":"+Math.round(bz*2);if(seen.has(key))continue;seen.add(key);
-    if(rayHit(originX,originZ,Math.cos(a),Math.sin(a),reach,radius))continue;
-    const progress=remaining-Math.hypot(targetX-bx,targetZ-bz);if(progress<.35)continue;
-    if(clear(p.x,p.z,bx,bz)){
-     const score=Math.hypot(bx-p.x,bz-p.z)+Math.hypot(targetX-bx,targetZ-bz)*.22;
-     if(score<bestScore){bestScore=score;best={x:bx,z:bz,tx:targetX,tz:targetZ};}
-    }else if(depth<4)explore(bx,bz,depth+1);
-   }
-  }
-  return null;
+ const ux=dx/dist,uz=dz/dist,first=rayHit(p.x,p.z,ux,uz,dist,radius);
+ if(!first)return {x:ux,z:uz,branch:false,waypointDistance:dist};
+ const hitDistance=Math.hypot(first.x-p.x,first.z-p.z);
+ // First travel to a safe staging point just before the obstruction.
+ if(hitDistance>.72){const ax=first.x-ux*.48,az=first.z-uz*.48;if(clear(p.x,p.z,ax,az)){ud._targetBranchWaypoint={x:ax,z:az,tx:targetX,tz:targetZ,approach:true};const wx=ax-p.x,wz=az-p.z,l=Math.hypot(wx,wz)||1;return {x:wx/l,z:wz/l,branch:true,waypointDistance:l};}}
+ // From the staging point, emit side branches from the first impact and
+ // choose a reachable branch endpoint that makes progress toward the goal.
+ const tx=-first.nz,tz=first.nx,nx=first.nx,nz=first.nz;let best=null,bestScore=Infinity;
+ for(const side of [-1,1])for(const reach of [.75,1.05,1.45,1.95,2.6,3.4,4.3]){
+  const bx=first.x+nx*.22+tx*side*reach,bz=first.z+nz*.22+tz*side*reach;
+  if(!clear(p.x,p.z,bx,bz))continue;
+  const remaining=Math.hypot(targetX-bx,targetZ-bz),progress=dist-remaining;
+  if(progress<.12)continue;
+  const score=Math.hypot(bx-p.x,bz-p.z)+remaining*.24+(side*(ux*tz-uz*tx)<0?.015:0);
+  if(score<bestScore){bestScore=score;best={x:bx,z:bz,tx:targetX,tz:targetZ};}
  }
- explore(p.x,p.z,0);
- if(!best)return {x:dx/dist,z:dz/dist,branch:false,blocked:true};
+ if(!best){const sideA={x:tx,z:tz},sideB={x:-tx,z:-tz};return {x:sideA.x,z:sideA.z,branch:true,blocked:true,waypointDistance:.35};}
  ud._targetBranchWaypoint=best;
  const wx=best.x-p.x,wz=best.z-p.z,l=Math.hypot(wx,wz)||1;
- return {x:wx/l,z:wz/l,branch:true};
+ return {x:wx/l,z:wz/l,branch:true,waypointDistance:l};
 }
 
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
