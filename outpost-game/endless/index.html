@@ -13,8 +13,6 @@ import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 
-function rakePerlinHash(ix,iz,seed){let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295}
-function rakePerlinNoise(x,z,seed){const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,fade=t=>t*t*t*(t*(t*6-15)+10),grad=(gx,gz,dx,dz)=>{const h=rakePerlinHash(gx,gz,seed)*8|0,dirs=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[-.707,-.707],[.707,-.707]],v=dirs[h];return v[0]*dx+v[1]*dz},u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),d=grad(ix,iz+1,fx,fz-1),e=grad(ix+1,iz+1,fx-1,fz-1),lerp=(p,q,t)=>p+(q-p)*t;return lerp(lerp(a,b,u),lerp(d,e,u),v)*1.65}
 function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
  const dx=Math.sin(targetYaw),dz=Math.cos(targetYaw);let best=null,bestT=Infinity;
  for(const b of boxes){if(!b||![b.minX,b.maxX,b.minZ,b.maxZ].every(Number.isFinite))continue;
@@ -165,7 +163,7 @@ function updateOpticalFlowGizmo(actor,target,yaw,risk,halfFov){
  put(9,yaw,[.05,1,1]);put(10,Math.atan2(target.x-p.x,target.z-p.z),[.15,.42,1]);
  pa.needsUpdate=true;ca.needsUpdate=true;gizmo.geometry.setDrawRange(0,22);gizmo.lines.visible=opticalFlowGizmosEnabled;
 }
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;togglePerlinGizmos();for(const actor of opticalFlowGizmoActors){const g=actor.userData?._opticalFlowGizmo;if(g)g.lines.visible=opticalFlowGizmosEnabled}}});
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;toggleTangentGizmos();for(const actor of opticalFlowGizmoActors){const g=actor.userData?._opticalFlowGizmo;if(g)g.lines.visible=opticalFlowGizmosEnabled}}});
 
 function opticalFlowDesiredYaw(actor,target,dt){
  if(!actor?.position||!target)return null;const ud=actor.userData||(actor.userData={}),now=performance.now()/1000;
@@ -404,24 +402,24 @@ function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
 const SURVIVOR_MOVE_SPEED=4.1;
 
-let perlinGizmosEnabled=false;
-const perlinGizmoArrows=new Map();
-function updatePerlinGizmo(actor,vx,vz){
+let tangentGizmosEnabled=false;
+const tangentGizmoArrows=new Map();
+function updateTangentGizmo(actor,vx,vz){
  if(!actor?.position||!Number.isFinite(vx)||!Number.isFinite(vz))return;
- let arrow=perlinGizmoArrows.get(actor);
+ let arrow=tangentGizmoArrows.get(actor);
  if(!arrow){
   arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),4,0x55f5ff,.8,.38);
-  arrow.renderOrder=30;arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;scene.add(arrow);perlinGizmoArrows.set(actor,arrow);
+  arrow.renderOrder=30;arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;scene.add(arrow);tangentGizmoArrows.set(actor,arrow);
  }
  arrow.position.set(actor.position.x,actor.position.y+.48,actor.position.z);
- arrow.setDirection(new THREE.Vector3(vx,0,vz).normalize());arrow.setLength(4,.8,.38);arrow.visible=perlinGizmosEnabled;
+ arrow.setDirection(new THREE.Vector3(vx,0,vz).normalize());arrow.setLength(4,.8,.38);arrow.visible=tangentGizmosEnabled;
 }
-function togglePerlinGizmos(){
- perlinGizmosEnabled=!perlinGizmosEnabled;
- for(const arrow of perlinGizmoArrows.values())arrow.visible=perlinGizmosEnabled;
+function toggleTangentGizmos(){
+ tangentGizmosEnabled=!tangentGizmosEnabled;
+ for(const arrow of tangentGizmoArrows.values())arrow.visible=tangentGizmosEnabled;
 }
 
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();toggleTangentGizmos()}});
 function rakeVelocityDisplacement(group,dirX,dirZ,speed,dt,maxDistance){
  const ud=group.userData||(group.userData={}),v=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0}),len=Math.hypot(dirX,dirZ)||1,tx=dirX/len*speed,tz=dirZ/len*speed,dot=v.x*tx+v.z*tz,blend=Math.min(1,(dot<0?32:18)*dt);
  v.x+=(tx-v.x)*blend;v.z+=(tz-v.z)*blend;let mx=v.x*dt,mz=v.z*dt,travel=Math.hypot(mx,mz);if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
@@ -436,7 +434,7 @@ function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPE
  p.x+=move.x;p.z+=move.z;group.position.x=p.x;group.position.z=p.z;
  const yaw=Math.atan2(move.x,move.z);group.rotation.y=yaw;actor.heading=yaw;
  actor.steerX=move.x/(travel||1);actor.steerZ=move.z/(travel||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';
- ud.collisionResolved=false;updatePerlinGizmo(group,actor.steerX,actor.steerZ);
+ ud.collisionResolved=false;updateTangentGizmo(group,actor.steerX,actor.steerZ);
  group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;
  return true;
 }
@@ -744,7 +742,7 @@ function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const key=best.o.id||best.o;let nx=best.d>.001?-best.ox/best.d:-gx,nz=best.d>.001?-best.oz/best.d:-gz,lock=ud._sphereEdgeLock;
  if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock=ud._sphereEdgeLock={key,o:best.o,anchor:{x:p.x,z:p.z},nx:best.d>.001?-best.ox/best.d:-gx,nz:best.d>.001?-best.oz/best.d:-gz,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1}}
  const bounce=Math.max(0,Math.min(1,(5-Math.max(0,best.clearance))/5));return lock.side===1?{x:-nz,z:nx,normalX:best.d>.001?-best.ox/best.d:-gx,normalZ:best.d>.001?-best.oz/best.d:-gz,bounce}:{x:nz,z:-nx,normalX:best.d>.001?-best.ox/best.d:-gx,normalZ:best.d>.001?-best.oz/best.d:-gz,bounce};
-}function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(fd<=0||dist<.82){if(dist<.82)ud._npcMoveVelocity={x:0,z:0};return false}const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity);if(limit<=.0001)return false;const move=rakeVelocityDisplacement(group,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;p.x+=move.x;p.z+=move.z;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(move.x,move.z);group.rotation.y=actor.heading;actor.steerX=move.x/(travel||1);actor.steerZ=move.z/(travel||1);ud.rakeNavigationMode=d.branch?'TARGET_RAY_BRANCH':'VELOCITY_STEERING';ud.collisionResolved=false;updatePerlinGizmo(group,actor.steerX,actor.steerZ);return true;}
+}function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(fd<=0||dist<.82){if(dist<.82)ud._npcMoveVelocity={x:0,z:0};return false}const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity);if(limit<=.0001)return false;const move=rakeVelocityDisplacement(group,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;p.x+=move.x;p.z+=move.z;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(move.x,move.z);group.rotation.y=actor.heading;actor.steerX=move.x/(travel||1);actor.steerZ=move.z/(travel||1);ud.rakeNavigationMode=d.branch?'TARGET_RAY_BRANCH':'VELOCITY_STEERING';ud.collisionResolved=false;updateTangentGizmo(group,actor.steerX,actor.steerZ);return true;}
 function updateRake(dt){
  if(!rake)return;
  rakeAttack=Math.max(0,rakeAttack-dt);
@@ -808,7 +806,7 @@ function updatePlayer(dt){
 }
 updateChunks();
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);updateRakeLegWalk(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navData=rake?.userData||{},navMode=navData.rakeNavigationMode||'';
-const navLabel=navMode==='PERLIN_CHAOS_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
+const navLabel=navMode==='TANGENT_SENSOR_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
 document.getElementById('rakeNav').textContent='NAV · OBJECT-FIELD · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
