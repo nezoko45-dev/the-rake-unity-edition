@@ -607,17 +607,42 @@ function ensureRakeSteeringSphere(actor,radius=.55){
 function ensureNPCVisionCameras(root){
  const ud=root.userData||(root.userData={});
  if(!ud._visionCameras){
-  ud._visionCameras=[];
+  ud._visionCameras=[];ud._visionCameraHelpers=[];
+  const addSensor=(cam,color)=>{
+   root.add(cam);ud._visionCameras.push(cam);
+   const helper=new THREE.CameraHelper(cam);helper.name=cam.name+' gizmo';
+   helper.visible=!!window.npcSensorGizmosVisible;
+   if(helper.material?.color)helper.material.color.setHex(color);
+   if(helper.material){helper.material.transparent=true;helper.material.opacity=.82;helper.material.depthWrite=false}
+   helper.userData.noCollision=true;helper.userData.navigationOnly=true;
+   scene.add(helper);ud._visionCameraHelpers.push(helper);
+  };
   for(let i=0;i<8;i++){
    const a=i*Math.PI/4,cam=new THREE.PerspectiveCamera(105,1,.05,8);
    cam.name='NPC obstacle perception camera '+i;cam.position.set(Math.sin(a)*.28,.95,Math.cos(a)*.28);
-   cam.rotation.set(0,Math.PI+a,0);root.add(cam);ud._visionCameras.push(cam);
+   cam.rotation.set(0,Math.PI+a,0);addSensor(cam,i%2?0x35d9ff:0x72ffb5);
   }
-  const up=new THREE.PerspectiveCamera(105,1,.05,8);up.name='NPC upper perception camera';up.position.set(0,1.05,0);up.rotation.set(-Math.PI/2,0,0);root.add(up);ud._visionCameras.push(up);
-  const down=new THREE.PerspectiveCamera(105,1,.05,8);down.name='NPC lower perception camera';down.position.set(0,.55,0);down.rotation.set(Math.PI/2,0,0);root.add(down);ud._visionCameras.push(down);
+  const up=new THREE.PerspectiveCamera(105,1,.05,8);up.name='NPC upper perception camera';up.position.set(0,1.05,0);up.rotation.set(-Math.PI/2,0,0);addSensor(up,0xffd34e);
+  const down=new THREE.PerspectiveCamera(105,1,.05,8);down.name='NPC lower perception camera';down.position.set(0,.55,0);down.rotation.set(Math.PI/2,0,0);addSensor(down,0xff8a4e);
  }
  return ud._visionCameras;
 }
+window.npcSensorGizmosVisible=window.npcSensorGizmosVisible||false;
+addEventListener('keydown',e=>{
+ if(e.code==='KeyH'&&!e.repeat){
+  window.npcSensorGizmosVisible=!window.npcSensorGizmosVisible;
+  for(const actor of (typeof actors!=='undefined'?actors:[])){
+   const root=actor.root||actor,helpers=root.userData?._visionCameraHelpers||[];
+   for(const helper of helpers)helper.visible=window.npcSensorGizmosVisible;
+  }
+  for(const actor of (typeof survivors!=='undefined'?survivors:[])){
+   const root=actor.group||actor,helpers=root.userData?._visionCameraHelpers||[];
+   for(const helper of helpers)helper.visible=window.npcSensorGizmosVisible;
+  }
+  if(typeof boss!=='undefined'&&boss){for(const helper of boss.userData?._visionCameraHelpers||[])helper.visible=window.npcSensorGizmosVisible}
+  if(typeof rake!=='undefined'&&rake){const root=rake.group||rake;for(const helper of root.userData?._visionCameraHelpers||[])helper.visible=window.npcSensorGizmosVisible}
+ }
+});
 function npcVisionObstacleHits(root,records){
  const cameras=ensureNPCVisionCameras(root);root.updateMatrixWorld(true);
  const sample=new THREE.Vector3(),hits=[];
@@ -628,6 +653,7 @@ function npcVisionObstacleHits(root,records){
   let visible=false;
   for(const cam of cameras){
    cam.updateMatrixWorld(true);
+   const helper=(root.userData?._visionCameraHelpers||[]).find(h=>h.camera===cam);if(helper){helper.update();helper.visible=!!window.npcSensorGizmosVisible;}
    const test=(x,y,z)=>{sample.set(x,y,z).project(cam);return sample.z>=-1&&sample.z<=1&&Math.abs(sample.x)<=1.08&&Math.abs(sample.y)<=1.08};
    if(test(cx,cy,cz)){visible=true;break}
    for(let ix=0;ix<2&&!visible;ix++)for(let iy=0;iy<2&&!visible;iy++)for(let iz=0;iz<2&&!visible;iz++)if(test(ix?b.maxX:b.minX,iy?b.maxY:b.minY,iz?b.maxZ:b.minZ))visible=true;
