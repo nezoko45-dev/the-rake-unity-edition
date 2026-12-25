@@ -604,54 +604,49 @@ function ensureRakeSteeringSphere(actor,radius=.55){
  const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}const anchor=ud._sphereEdgeLock?.anchor;ud._steeringSphere.position.set(anchor?anchor.x-group.position.x:0,0,anchor?anchor.z-group.position.z:0);ud._steeringSphere.scale.set(.7,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 
-function ensureNPCVisionCameras(root){
+function ensureNPCBodySensors(root){
  const ud=root.userData||(root.userData={});
- if(!ud._visionCameras){
-  ud._visionCameras=[];ud._visionCameraHelpers=[];
-  const addSensor=(cam,color)=>{
-   root.add(cam);ud._visionCameras.push(cam);
-   const helper=new THREE.CameraHelper(cam);helper.name=cam.name+' gizmo';
-   helper.visible=!!window.npcSensorGizmosVisible;
-   if(helper.material?.color)helper.material.color.setHex(color);
-   if(helper.material){helper.material.transparent=true;helper.material.opacity=.82;helper.material.depthWrite=false}
-   helper.userData.noCollision=true;helper.userData.navigationOnly=true;
-   scene.add(helper);ud._visionCameraHelpers.push(helper);npcVisionCameraHelpers.add(helper);
-  };
-  for(let i=0;i<8;i++){
-   const a=i*Math.PI/4,cam=new THREE.PerspectiveCamera(105,1,.05,8);
-   cam.name='NPC obstacle perception camera '+i;cam.position.set(Math.sin(a)*.28,.95,Math.cos(a)*.28);
-   cam.rotation.set(0,Math.PI+a,0);addSensor(cam,i%2?0x35d9ff:0x72ffb5);
+ if(!ud._bodySensorSpheres){
+  ud._bodySensorSpheres=[];
+  const geometry=new THREE.SphereGeometry(.15,8,6);
+  const material=new THREE.MeshBasicMaterial({color:0x39e8ff,wireframe:true,transparent:true,opacity:.62,depthWrite:false});
+  const heights=[.35,.85,1.35];
+  for(const y of heights)for(let i=0;i<8;i++){
+   const a=i*Math.PI/4,mesh=new THREE.Mesh(geometry,material);
+   mesh.name='NPC 0.3m body environment sensor';
+   mesh.position.set(Math.sin(a)*.32,y,Math.cos(a)*.32);
+   mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.userData.sensorOnly=true;
+   mesh.raycast=()=>{};mesh.frustumCulled=false;mesh.visible=!!window.npcSensorGizmosVisible;
+   root.add(mesh);ud._bodySensorSpheres.push(mesh);npcBodySensorMeshes.add(mesh);
   }
-  const up=new THREE.PerspectiveCamera(105,1,.05,8);up.name='NPC upper perception camera';up.position.set(0,1.05,0);up.rotation.set(-Math.PI/2,0,0);addSensor(up,0xffd34e);
-  const down=new THREE.PerspectiveCamera(105,1,.05,8);down.name='NPC lower perception camera';down.position.set(0,.55,0);down.rotation.set(Math.PI/2,0,0);addSensor(down,0xff8a4e);
  }
- return ud._visionCameras;
+ return ud._bodySensorSpheres;
 }
-const npcVisionCameraHelpers=new Set();
+const npcBodySensorMeshes=new Set();
 window.npcSensorGizmosVisible=window.npcSensorGizmosVisible||false;
 addEventListener('keydown',e=>{
  if(e.code==='KeyH'&&!e.repeat){
   window.npcSensorGizmosVisible=!window.npcSensorGizmosVisible;
-  for(const helper of npcVisionCameraHelpers)helper.visible=window.npcSensorGizmosVisible;
+  for(const sensor of npcBodySensorMeshes)sensor.visible=window.npcSensorGizmosVisible;
  }
 });
 function npcVisionObstacleHits(root,records){
- const cameras=ensureNPCVisionCameras(root);root.updateMatrixWorld(true);
+ const sensors=ensureNPCBodySensors(root);root.updateMatrixWorld(true);
  const sample=new THREE.Vector3(),hits=[];
  for(const b of records){
   const cx=(b.minX+b.maxX)*.5,cy=(b.minY+b.maxY)*.5,cz=(b.minZ+b.maxZ)*.5;
   const dx=cx-root.position.x,dz=cz-root.position.z,d=Math.hypot(dx,dz);
-  if(d>8||d<.08)continue;
-  let visible=false;
-  for(const cam of cameras){
-   cam.updateMatrixWorld(true);
-   const helper=(root.userData?._visionCameraHelpers||[]).find(h=>h.camera===cam);if(helper){helper.update();helper.visible=!!window.npcSensorGizmosVisible;}
-   const test=(x,y,z)=>{sample.set(x,y,z).project(cam);return sample.z>=-1&&sample.z<=1&&Math.abs(sample.x)<=1.08&&Math.abs(sample.y)<=1.08};
-   if(test(cx,cy,cz)){visible=true;break}
-   for(let ix=0;ix<2&&!visible;ix++)for(let iy=0;iy<2&&!visible;iy++)for(let iz=0;iz<2&&!visible;iz++)if(test(ix?b.maxX:b.minX,iy?b.maxY:b.minY,iz?b.maxZ:b.minZ))visible=true;
-   if(visible)break;
+  if(d>8)continue;
+  let detected=false;
+  for(const sensor of sensors){
+   sensor.getWorldPosition(sample);
+   const qx=THREE.MathUtils.clamp(sample.x,b.minX,b.maxX);
+   const qy=THREE.MathUtils.clamp(sample.y,b.minY,b.maxY);
+   const qz=THREE.MathUtils.clamp(sample.z,b.minZ,b.maxZ);
+   const sx=sample.x-qx,sy=sample.y-qy,sz=sample.z-qz;
+   if(sx*sx+sy*sy+sz*sz<=.15*.15){detected=true;break}
   }
-  if(visible)hits.push({x:cx,z:cz,d,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
+  if(detected)hits.push({x:cx,z:cz,d,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
  }
  return hits;
 }
