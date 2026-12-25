@@ -660,8 +660,7 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return {x:0,z:0};
  const goalX=dx/dist,goalZ=dz/dist;
- // Invisible oversized body box: any obstacle touching one of its four sides
- // pushes the steering direction away from that contact side.
+ // Camera sensors provide obstacle contacts and steering guidance.
  // Camera-shell perception: sensors are not rendered and have no collision bodies.
  const visionRecords=rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}});
  let pushX=0,pushZ=0,contacts=0;
@@ -672,7 +671,7 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  }
 const avoidLen=Math.hypot(pushX,pushZ);
  if(avoidLen>.001){
-  // Turn along the contacted box face instead of pushing straight backward into it.
+  // Follow the camera-detected obstacle edge with a tangent steering direction.
   const nx=pushX/avoidLen,nz=pushZ/avoidLen;
   let tx=-nz,tz=nx;
   if(tx*goalX+tz*goalZ<0){tx=-tx;tz=-tz}
@@ -681,13 +680,11 @@ const avoidLen=Math.hypot(pushX,pushZ);
   const vx=goalX*.22+tx*1.65+nx*.35;
   const vz=goalZ*.22+tz*1.65+nz*.35;
   const l=Math.hypot(vx,vz)||1;
-  ud._bodyBoxContact={x:nx,z:nz,contacts};
-  ud._bodyBoxSteering={x:vx/l,z:vz/l,contacts};
-  return {x:vx/l,z:vz/l,branch:true,boxContact:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
+  ud._cameraSensorSteering={x:vx/l,z:vz/l,hits:contacts};
+  return {x:vx/l,z:vz/l,branch:true,cameraContact:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
  }
- ud._bodyBoxContact=null;
- ud._bodyBoxSteering=null;
- return {x:goalX,z:goalZ,branch:false,boxContact:false,waypointDistance:dist};
+ ud._cameraSensorSteering=null;
+ return {x:goalX,z:goalZ,branch:false,cameraContact:false,waypointDistance:dist};
 }
 
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
