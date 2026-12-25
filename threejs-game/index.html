@@ -214,7 +214,7 @@ function rakeThreeBehaviorMove(actor,goal,dt,speed){
  const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};cap(repulsion,1.35);
  const step=Math.min(speed*fd,Math.max(0,dist-.55));if(step<=.0001)return false;
  const clearSegment=(x,z)=>{const length=Math.hypot(x-p.x,z-p.z),samples=Math.max(1,Math.ceil(length/.2));for(let i=1;i<=samples;i++){const t=i/samples;if(blocked(p.x+(x-p.x)*t,p.z+(z-p.z)*t,radius))return false}return true};
- const ud=actor.userData||(actor.userData={}),angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180],now=performance.now(),old=ud._steerMemory,same=old&&now-old.time<1400&&old.tx===Math.round(goal.x*2)&&old.tz===Math.round(goal.z*2),mx=same?old.x:steering.x,mz=same?old.z:steering.z;
+ const ud=actor.userData||(actor.userData={}),angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180],now=performance.now(),old=ud._steerMemory,same=old&&now-old.time<1400,mx=same?old.x:steering.x,mz=same?old.z:steering.z;
  let selected=null;
  for(let i=0;i<angles.length;i++){const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=steering.x*c-steering.z*sn,vz=steering.x*sn+steering.z*c;if(!clearSegment(p.x+vx*step,p.z+vz*step))continue;const score=vx*steering.x*1.15+(vx*repulsion.x+vz*repulsion.z)*.8+(vx*mx+vz*mz)*.48-i*.00001;if(!selected||score>selected.score)selected={x:vx,z:vz,score}}
  if(!selected)return false;
