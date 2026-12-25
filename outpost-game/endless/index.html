@@ -832,7 +832,7 @@ function npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits){
  if(cached&&now-cached.at<85&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.28&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.4&&Math.abs(Math.atan2(Math.sin(yaw-cached.yaw),Math.cos(yaw-cached.yaw)))<.14)return cached.result;
  let rig=ud._distributedBodySensors;
  if(!rig){
-  const geometry=new THREE.SphereGeometry(.1,6,4),material=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false});
+  const geometry=new THREE.SphereGeometry(.1,6,4),material=new THREE.MeshBasicMaterial({color:0x000000,transparent:false,opacity:1,depthWrite:true});
   const sensorPoints=[],sensorGroups=[],skinnedBones=new Set(),meshParts=[];
   root.updateMatrixWorld(true);
   root.traverse(object=>{if(object.isSkinnedMesh&&object.skeleton)for(const bone of object.skeleton.bones)if(bone&&!skinnedBones.has(bone)){skinnedBones.add(bone);meshParts.push({type:'bone',object:bone})}});
