@@ -54,7 +54,7 @@ function rakeRebuildJoinedFloorMask(){
  for(const source of sources){source.visible=false;source.userData.joinedIntoSingleMask=true}
  if(!positions.length){if(rakeJoinedFloorMask){scene.remove(rakeJoinedFloorMask);rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask=null}rakeFloorMaskMeshes.length=0;return}
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere();
- if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_SingleContinuousGroundPlane_WithObjectCutouts';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,geometryOnly:true});rakeJoinedFloorMask.frustumCulled=false;scene.add(rakeJoinedFloorMask)}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
+ if(!rakeJoinedFloorMask){rakeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));rakeJoinedFloorMask.name='Rake_SingleContinuousGroundPlane_WithObjectCutouts';Object.assign(rakeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,geometryOnly:true});rakeJoinedFloorMask.frustumCulled=false}else{rakeJoinedFloorMask.geometry.dispose();rakeJoinedFloorMask.geometry=geo}
  rakeJoinedFloorMask.updateMatrixWorld(true);rakeFloorMaskMeshes.length=0;rakeFloorMaskMeshes.push(rakeJoinedFloorMask);
 }
 let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return (o.r||.7)+(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.extraObstaclePadding+agentRadius}
@@ -118,7 +118,7 @@ function makeChunk(cx,cz){
  }
  const floorShape=new THREE.Shape();floorShape.moveTo(-CHUNK/2,CHUNK/2);floorShape.lineTo(CHUNK/2,CHUNK/2);floorShape.lineTo(CHUNK/2,-CHUNK/2);floorShape.lineTo(-CHUNK/2,-CHUNK/2);floorShape.closePath();
  for(const o of obs){const radius=rakeObstacleAvoidRadius(o,.68),hole=new THREE.Path();hole.absarc(o.x-cx*CHUNK,-(o.z-cz*CHUNK),radius,0,Math.PI*2,true);floorShape.holes.push(hole)}
- const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.set(cx*CHUNK,-.012,cz*CHUNK);floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.geometryOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);floorMask.visible=false;items.push(floorMask);
+ const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.set(cx*CHUNK,-.012,cz*CHUNK);floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.geometryOnly=true;floorMask.frustumCulled=false;floorMask.visible=false;items.push(floorMask);
  chunkMap.set(key,{items,obs,cx,cz,floorMask});obstacles.push(...obs);
  for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
 }
