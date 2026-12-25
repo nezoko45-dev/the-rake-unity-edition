@@ -712,81 +712,7 @@ function objectSoundDirection(root,hits,targetX,targetZ){
  const len=Math.hypot(sx,sz);
  return total>.018&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
 }
-function rakeBranchRaySteer(actor,targetX,targetZ,radius){
- const root=actor.group,p=actor.pos,ud=root.userData||(root.userData={});
- const navTarget=gameYukaWaypoint(root,targetX,targetZ);if(navTarget){targetX=navTarget.x;targetZ=navTarget.z;}
- const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return {x:0,z:0,branch:false};
- const gx=dx/dist,gz=dz/dist;
- // Nearby obstacle bounds guide tangent steering; the visual camera chooses the clearer side.
- const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}),radius);
- let best=null;
- for(const hit of hits){
-  const minX=hit.x-hit.halfX,maxX=hit.x+hit.halfX;
-  const minZ=hit.z-hit.halfZ,maxZ=hit.z+hit.halfZ;
-  const qx=THREE.MathUtils.clamp(p.x,minX,maxX);
-  const qz=THREE.MathUtils.clamp(p.z,minZ,maxZ);
-  let nx=p.x-qx,nz=p.z-qz,n=Math.hypot(nx,nz);
-  if(n<1e-5){
-   const faces=[
-    {d:p.x-minX,x:-1,z:0},{d:maxX-p.x,x:1,z:0},
-    {d:p.z-minZ,x:0,z:-1},{d:maxZ-p.z,x:0,z:1}
-   ].sort((a,b)=>a.d-b.d);
-   nx=faces[0].x;nz=faces[0].z;n=1;
-  }else{nx/=n;nz/=n}
-  const key=[hit.x,hit.z,hit.halfX,hit.halfZ].map(v=>Number(v).toFixed(3)).join(':');
-  const clearance=Math.hypot(p.x-qx,p.z-qz);
-  if(!best||clearance<best.clearance)best={hit,key,nx,nz,clearance};
- }
-
- if(!best){
-  ud._obstacleTangentLock=null;
-  ud._visualTangentSteering=null;
-  ud._npcVisionInspection=null;
-  ud._npcVisionInspectedKey=null;
-  npcUpdateVisionInspection(root);
-  return {x:gx,z:gz,branch:false,obstacleContact:false,waypointDistance:dist};
- }
-
- if(npcVisionInspectionHold(root,best.key))return {x:0,z:0,branch:true,obstacleContact:true,inspecting:true,waypointDistance:dist};
-
- const sound=objectSoundDirection(root,hits,targetX,targetZ);
- let lock=ud._obstacleTangentLock;
- if(lock&&sound){
-  const ls=(-best.nz)*sound.x+best.nx*sound.z,rs=best.nz*sound.x-best.nx*sound.z;
-  const pulseSide=ls>=rs?1:-1;
-  if(pulseSide!==lock.side&&Math.abs(ls-rs)>.12){
-   lock.side=pulseSide;const tx=pulseSide===1?-best.nz:best.nz,tz=pulseSide===1?best.nx:-best.nx;
-   const vx=tx+best.nx*.12,vz=tz+best.nz*.12,ll=Math.hypot(vx,vz)||1;
-   lock.dirX=vx/ll;lock.dirZ=vz/ll;lock.waypointX=p.x+lock.dirX*3;lock.waypointZ=p.z+lock.dirZ*3;
-  }
- }
- if(!lock){
-  const leftX=-best.nz,leftZ=best.nx,rightX=best.nz,rightZ=-best.nx;
-  const leftScore=sound?leftX*sound.x+leftZ*sound.z:leftX*gx+leftZ*gz,rightScore=sound?rightX*sound.x+rightZ*sound.z:rightX*gx+rightZ*gz;
-  const visualSide=npcVisualTangentSide(root);const side=visualSide||(leftScore>=rightScore?1:-1);
-  const tx=side===1?-best.nz:best.nz;
-  const tz=side===1?best.nx:-best.nx;
-  const vx=tx+best.nx*.12,vz=tz+best.nz*.12;
-  const len=Math.hypot(vx,vz)||1;
-  const sx=vx/len,sz=vz/len;
-  // Snapshot a fixed tangent waypoint once, at first obstacle approach.
-  // It is not regenerated while the obstacle remains nearby.
-  lock=ud._obstacleTangentLock={
-   key:best.key,side,dirX:sx,dirZ:sz,
-   anchorX:p.x,anchorZ:p.z,
-   waypointX:p.x+sx*3,waypointZ:p.z+sz*3
-  };
- }
- const wx=lock.waypointX-p.x,wz=lock.waypointZ-p.z;
- const wd=Math.hypot(wx,wz);
- // Follow the same captured waypoint; after passing it, preserve the
- // captured tangent heading until the obstacle has cleared.
- const sx=wd>.15?wx/wd:lock.dirX;
- const sz=wd>.15?wz/wd:lock.dirZ;
- ud._visualTangentSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ,soundGuided:!!sound};
- return {x:sx,z:sz,branch:true,obstacleContact:true,tangent:true,soundGuided:!!sound,waypointDistance:Math.max(.25,Math.min(.8,dist))};
-}
+function rakeBranchRaySteer(actor,targetX,targetZ,radius){const root=actor.group,p=actor.pos;const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}),radius);return adaptiveBlockedChase(root,targetX,targetZ,radius,hits);}
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group,radius);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
  let best=null;const boundaryStates=ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map());let boundaryCrossed=false;
@@ -872,6 +798,3 @@ document.getElementById('rakeNav').textContent='NAV · OBJECT-FIELD · '+navLabe
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
 function adaptiveBlockedChase(root,targetX,targetZ,radius,hits){const p=root.position,ud=root.userData||(root.userData={}),dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return {x:0,z:0,branch:false,waypointDistance:dist};const gx=dx/dist,gz=dz/dist,blocks=(x,z)=>{for(const h of hits){const qx=THREE.MathUtils.clamp(x,h.x-h.halfX-radius,h.x+h.halfX+radius),qz=THREE.MathUtils.clamp(z,h.z-h.halfZ-radius,h.z+h.halfZ+radius);if(Math.hypot(x-qx,z-qz)<.035)return true;}return false;},segmentBlocked=(len)=>{for(let k=1;k<=12;k++){const t=k/12;if(blocks(p.x+gx*len*t,p.z+gz*len*t))return true;}return false;},probe=Math.min(2.35,Math.max(1.25,dist*.55));if(!segmentBlocked(Math.min(probe,dist))){ud._adaptiveBlockedSince=0;ud._adaptiveHeading=null;return {x:gx,z:gz,branch:false,waypointDistance:dist};}const now=performance.now(),seed=ud._adaptiveSeed??(ud._adaptiveSeed=Math.random()*Math.PI*2),elapsed=ud._adaptiveBlockedSince||(ud._adaptiveBlockedSince=now),phase=(now-elapsed)*.00105+seed,preferred=Math.sin(phase)*.92+Math.sin(phase*.47+1.2)*.38,prior=ud._adaptiveHeading||{x:gx,z:gz};let best=null,bestScore=-Infinity;for(let i=0;i<64;i++){const a=i*Math.PI*2/64+preferred,cx=Math.cos(a),cz=Math.sin(a);let clear=0,valid=true;for(let k=1;k<=10;k++){const t=k/10;if(blocks(p.x+cx*probe*t,p.z+cz*probe*t)){valid=false;break;}clear++;}if(!valid)continue;const score=(cx*gx+cz*gz)*.42+(cx*prior.x+cz*prior.z)*.12+Math.cos(a-(Math.atan2(gz,gx)+preferred))*.40+clear*.006;if(score>bestScore){bestScore=score;best={x:cx,z:cz};}}if(!best){ud._adaptiveHeading=null;return {x:0,z:0,branch:true,obstacleContact:true,waypointDistance:0};}const blend=.173,hx=prior.x+(best.x-prior.x)*blend,hz=prior.z+(best.z-prior.z)*blend,ll=Math.hypot(hx,hz)||1;ud._adaptiveHeading={x:hx/ll,z:hz/ll};return {x:hx/ll,z:hz/ll,branch:true,obstacleContact:true,waypointDistance:probe};}
-function rakeBranchRaySteer(actor,targetX,targetZ,radius){const root=actor.group,p=actor.pos;const hits=npcVisionObstacleHits(root,rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}}),radius);return adaptiveBlockedChase(root,targetX,targetZ,radius,hits);}
-if(typeof rakeBlueMask!=='undefined'&&rakeBlueMask)rakeBlueMask.visible=false;
-</script></body></html>
