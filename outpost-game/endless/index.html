@@ -643,6 +643,7 @@ function updateNPCVisionFrustumGizmos(root){
 const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
 const npcFloorMaskObjectsNow=()=>{return [...chunkMap.values()].flatMap(c=>(c.items||[]).filter(m=>m?.geometry?.type==='PlaneGeometry'&&m.position.y<.1));};
+const npcFloorMaskPointAllowed=(x,z)=>groundPointWalkable(x,z)&&obstacleClear(x,z,rakeNavMesh.agentRadius);
 function npcUpdateFloorMaskSensor(root){
  const ud=root.userData||(root.userData={});
  let cam=ud._npcFloorMaskCamera;
@@ -654,13 +655,26 @@ function npcUpdateFloorMaskSensor(root){
   cam.visible=false;root.add(cam);ud._npcFloorMaskCamera=cam;
  }
  const masks=npcFloorMaskObjectsNow();if(!masks.length)return;
+ // Maintain a blue visual overlay for each active walkable-floor polygon.
+ const live=new Set(masks);
+ if(!window.__npcFloorMaskVisuals)window.__npcFloorMaskVisuals=new Map();
+ for(const [source,overlay] of window.__npcFloorMaskVisuals){if(!live.has(source)){scene.remove(overlay);overlay.geometry.dispose();overlay.material.dispose();window.__npcFloorMaskVisuals.delete(source)}}
+ for(const source of masks){
+  let overlay=window.__npcFloorMaskVisuals.get(source);
+  if(!overlay){
+   overlay=new THREE.Mesh(source.geometry.clone(),new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.20,depthWrite:false}));
+   overlay.name='NPC continuous blue floor-mask visual';overlay.userData.noCollision=true;overlay.userData.navigationOnly=true;overlay.userData.sensorOnly=true;overlay.raycast=()=>{};
+   scene.add(overlay);window.__npcFloorMaskVisuals.set(source,overlay);
+  }
+  overlay.position.copy(source.position);overlay.quaternion.copy(source.quaternion);overlay.scale.copy(source.scale);overlay.updateMatrixWorld(true);
+ }
  root.updateMatrixWorld(true);
  cam.getWorldPosition(npcFloorMaskOrigin);
  cam.getWorldDirection(npcFloorMaskDown);
  npcFloorMaskRaycaster.set(npcFloorMaskOrigin,npcFloorMaskDown);
  npcFloorMaskRaycaster.far=4;
  const hit=npcFloorMaskRaycaster.intersectObjects(masks,false)[0];
- if(hit){
+ if(hit&&npcFloorMaskPointAllowed(root.position.x,root.position.z)){
   ud._npcFloorMaskMissing=false;
   ud._npcFloorMaskLastHit={x:hit.point.x,y:hit.point.y,z:hit.point.z};
   return;
@@ -676,7 +690,7 @@ function npcUpdateFloorMaskSensor(root){
    npcFloorMaskOrigin.set(root.position.x+Math.cos(angle)*radius,sampleY,root.position.z+Math.sin(angle)*radius);
    npcFloorMaskRaycaster.set(npcFloorMaskOrigin,npcFloorMaskDown);
    const candidate=npcFloorMaskRaycaster.intersectObjects(masks,false)[0];
-   if(candidate&&radius<bestD){bestD=radius;best=candidate.point.clone()}
+   if(candidate&&npcFloorMaskPointAllowed(root.position.x+Math.cos(angle)*radius,root.position.z+Math.sin(angle)*radius)&&radius<bestD){bestD=radius;best=candidate.point.clone()}
   }
   if(best)break;
  }
