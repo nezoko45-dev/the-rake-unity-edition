@@ -591,79 +591,21 @@ function ensureRakeSteeringSphere(actor){
 }
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
- let best=null;for(const o of rakeNearbyObstacles(p.x-1.1,p.z-1.1,p.x+1.1,p.z+1.1,0)){const d=Math.hypot(o.x-p.x,o.z-p.z),clearance=d-rakeObstacleAvoidRadius(o,radius);if(clearance>.8||(o.x-p.x)*gx+(o.z-p.z)*gz<-.18*Math.max(.001,d))continue;if(!best||clearance<best.clearance)best={o,d,clearance}}
+ let best=null;for(const o of rakeNearbyObstacles(p.x-.9,p.z-.9,p.x+.9,p.z+.9,0)){const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz),clearance=d-rakeObstacleAvoidRadius(o,radius);if(clearance>.8||ox*gx+oz*gz<-.18*Math.max(.001,d))continue;if(!best||clearance<best.clearance)best={o,d,ox,oz,clearance}}
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}
- const key=best.o.id||best.o,old=ud._sphereEdgeLock;
- if(!old||old.key!==key){const nx=best.d>.001?(p.x-best.o.x)/best.d:-gx,nz=best.d>.001?(p.z-best.o.z)/best.d:-gz;let tx=-nz,tz=nx;if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}const ex=tx*.88+gx*.12,ez=tz*.88+gz*.12,en=Math.hypot(ex,ez)||1;ud._sphereEdgeLock={key,x:ex/en,z:ez/en,edgeX:p.x+ex/en*.8,edgeZ:p.z+ez/en*.8}}
- return {x:ud._sphereEdgeLock.x,z:ud._sphereEdgeLock.z};
-}
-function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
+ const key=best.o.id||best.o;let nx=best.d>.001?-best.ox/best.d:-gx,nz=best.d>.001?-best.oz/best.d:-gz,lock=ud._sphereEdgeLock;
+ if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock=ud._sphereEdgeLock={key,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1}}
+ return lock.side===1?{x:-nz,z:nx}:{x:nz,z:-nx};
+}function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(fd<=0||distance<.82){ud.rakeNavigationMode='OBJECT_FIELD_ARRIVED';return false}
- let gx=dx/distance,gz=dz/distance;const sphereSteering=rakeSphereEdgeDirection(actor,gx,gz,radius);gx=sphereSteering.x;gz=sphereSteering.z;
- // Object-Field Steering (OFS): every registered obstacle contributes a
- // continuous repulsion field based on its real footprint/radius. A tangent
- // component guides the Rake around an object's side instead of stopping at it.
- const nearby=rakeNearbyObstacles(p.x-10,p.z-10,p.x+10,p.z+10,1);
- let fx=gx*2.8,fz=gz*2.8,nearest=Infinity,pressure=0;
- const sideBias=ud._objectFieldSide||1;
- for(const o of nearby){
-  const ox=p.x-o.x,oz=p.z-o.z,d=Math.hypot(ox,oz)||.001;
-  const avoid=rakeObstacleAvoidRadius(o,radius),clearance=d-avoid;
-  if(clearance>7.5)continue;
-  nearest=Math.min(nearest,clearance);
-  const weight=THREE.MathUtils.clamp((7.5-clearance)/7.5,0,1);
-  const strength=weight*weight*4.8;
-  const nx=ox/d,nz=oz/d,tx=-nz,tz=nx;
-  const leftAlign=tx*gx+tz*gz,rightAlign=-leftAlign;
-  const chosenSide=leftAlign>=rightAlign?1:-1;
-  const tangentSide=clearance<2.1?(ud._objectFieldSide||chosenSide):chosenSide;
-  fx+=nx*strength+tx*tangentSide*weight*2.15;
-  fz+=nz*strength+tz*tangentSide*weight*2.15;
-  pressure=Math.max(pressure,weight);
-  if(clearance<1.4)ud._objectFieldSide=tangentSide;
- }
- // Keep momentum stable while allowing the field to bend the route smoothly.
- const mag=Math.hypot(fx,fz)||1;
- fx/=mag;fz/=mag;
- const heading=Number.isFinite(actor.heading)?actor.heading:(group.rotation?.y||0);
- const hx=Math.sin(heading),hz=Math.cos(heading);
- const inertia=THREE.MathUtils.clamp(.12+(hx*fx+hz*fz)*.12,.08,.24);
- let vx=fx*(1-inertia)+hx*inertia,vz=fz*(1-inertia)+hz*inertia;
- let vn=Math.hypot(vx,vz)||1;vx/=vn;vz/=vn;
- const step=Math.min(speed*fd,Math.max(0,distance-.82));
+ if(fd<=0||distance<.82){ud.rakeNavigationMode='SPHERE_BOUNDARY_ARRIVED';return false}
+ const direction=rakeSphereEdgeDirection(actor,dx/distance,dz/distance,radius),step=Math.min(speed*fd,Math.max(0,distance-.82));
  if(step<=.0001)return false;
- // Test the field direction and small deterministic side-bias alternatives
- // against the same object registry. These are movement candidates, not rays.
- const candidates=[
-  [vx,vz],
-  [vx*.82+(-vz)*.42,vz*.82+vx*.42],
-  [vx*.82-(-vz)*.42,vz*.82-vx*.42],
-  [gx*.72+(-gz)*.62,gz*.72+gx*.62],
-  [gx*.72-(-gz)*.62,gz*.72-gx*.62]
- ];
- let chosen=null;
- for(let i=0;i<candidates.length;i++){
-  let [cx,cz]=candidates[i],cn=Math.hypot(cx,cz)||1;cx/=cn;cz/=cn;
-  const nx=p.x+cx*step,nz=p.z+cz*step;
-  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,radius,group.position.y||0))continue;
-  const progress=(nx-p.x)*gx+(nz-p.z)*gz;
-  const headingFit=cx*hx+cz*hz;
-  const score=progress*1.7+headingFit*.18-(i>0?i*.025:0);
-  if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
- }
- const wantedX=(chosen?chosen.x:gx)*step,wantedZ=(chosen?chosen.z:gz)*step;
- const beforeX=p.x,beforeZ=p.z,physicsMove=rakeMoveWithSurfaceSlide(actor,wantedX,wantedZ,radius);
- const mx=p.x-beforeX,mz=p.z-beforeZ,actual=Math.hypot(mx,mz);
- if(!physicsMove.moved||actual<.0001){ud.rakeNavigationMode='PHYSICS_COLLIDER_BLOCKED';return false}
- const actualX=mx/actual,actualZ=mz/actual;
- actor.heading=Math.atan2(actualX,actualZ);group.rotation.y=actor.heading;
- actor.steerX=actualX;actor.steerZ=actualZ;
- ud.objectFieldPressure=pressure;ud.objectFieldNearestClearance=nearest;
- ud.rakeNavigationMode=actual<step-.0001?'PHYSICS_SURFACE_SLIDE':'OBJECT_FIELD_STEERING';
- updatePerlinGizmo(group,actualX,actualZ);
- return true;
+ const beforeX=p.x,beforeZ=p.z,move=rakeMoveWithSurfaceSlide(actor,direction.x*step,direction.z*step,radius),mx=p.x-beforeX,mz=p.z-beforeZ,actual=Math.hypot(mx,mz);
+ if(!move.moved||actual<.0001){ud.rakeNavigationMode='SPHERE_BOUNDARY_BLOCKED';return false}
+ const vx=mx/actual,vz=mz/actual;actor.heading=Math.atan2(vx,vz);group.rotation.y=actor.heading;actor.steerX=vx;actor.steerZ=vz;
+ ud._objectFieldSide=null;ud.rakeNavigationMode='SPHERE_BOUNDARY_GUIDANCE';updatePerlinGizmo(group,vx,vz);return true;
 }
 function updateRake(dt){
  if(!rake)return;
