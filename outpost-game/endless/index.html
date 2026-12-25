@@ -602,8 +602,8 @@ function rakeSphereEdgeDirection(actor,gx,gz,radius){
  if(fd<=0||distance<.82){ud.rakeNavigationMode='SPHERE_BOUNDARY_ARRIVED';return false}
  const direction=rakeSphereEdgeDirection(actor,dx/distance,dz/distance,radius),step=Math.min(speed*fd,Math.max(0,distance-.82));
  if(step<=.0001)return false;
- const beforeX=p.x,beforeZ=p.z,move=rakeMoveWithSurfaceSlide(actor,direction.x*step,direction.z*step,radius),mx=p.x-beforeX,mz=p.z-beforeZ,actual=Math.hypot(mx,mz);
- if(!move.moved||actual<.0001){ud.rakeNavigationMode='SPHERE_BOUNDARY_BLOCKED';return false}
+ const mx=direction.x*step,mz=direction.z*step,actual=Math.hypot(mx,mz);
+ p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;
  const vx=mx/actual,vz=mz/actual;actor.heading=Math.atan2(vx,vz);group.rotation.y=actor.heading;actor.steerX=vx;actor.steerZ=vz;
  ud._objectFieldSide=null;ud.rakeNavigationMode='SPHERE_BOUNDARY_GUIDANCE';updatePerlinGizmo(group,vx,vz);return true;
 }
