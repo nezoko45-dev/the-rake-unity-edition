@@ -602,21 +602,18 @@ function ensureRakeSteeringSphere(actor,radius=.55){
 
 function ensureNPCBodySensors(root){
  const ud=root.userData||(root.userData={});
- if(!ud._bodySensorSpheres){
-  ud._bodySensorSpheres=[];
-  const geometry=new THREE.SphereGeometry(.15,8,6);
+ if(!ud._bodySensorDome){
+  const geometry=new THREE.SphereGeometry(1,32,24);
   const material=new THREE.MeshBasicMaterial({color:0x39e8ff,wireframe:true,transparent:true,opacity:.62,depthWrite:false});
-  const heights=[.35,.85,1.35];
-  for(const y of heights)for(let i=0;i<8;i++){
-   const a=i*Math.PI/4,mesh=new THREE.Mesh(geometry,material);
-   mesh.name='NPC 0.3m body environment sensor';
-   mesh.position.set(Math.sin(a)*.32,y,Math.cos(a)*.32);
-   mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.userData.sensorOnly=true;
-   mesh.raycast=()=>{};mesh.frustumCulled=false;mesh.visible=!!window.npcSensorGizmosVisible;
-   root.add(mesh);ud._bodySensorSpheres.push(mesh);npcBodySensorMeshes.add(mesh);
-  }
+  const dome=new THREE.Mesh(geometry,material);
+  dome.name='NPC continuous curved environment sensor dome';
+  dome.position.set(0,.85,0);
+  dome.scale.set(.48,.75,.48);
+  dome.userData.noCollision=true;dome.userData.navigationOnly=true;dome.userData.sensorOnly=true;
+  dome.raycast=()=>{};dome.frustumCulled=false;dome.visible=!!window.npcSensorGizmosVisible;
+  root.add(dome);ud._bodySensorDome=dome;npcBodySensorMeshes.add(dome);
  }
- return ud._bodySensorSpheres;
+ return ud._bodySensorDome;
 }
 const npcBodySensorMeshes=new Set();
 window.npcSensorGizmosVisible=window.npcSensorGizmosVisible||false;
@@ -627,22 +624,26 @@ addEventListener('keydown',e=>{
  }
 });
 function npcVisionObstacleHits(root,records){
- const sensors=ensureNPCBodySensors(root);root.updateMatrixWorld(true);
- const sample=new THREE.Vector3(),hits=[];
+ const dome=ensureNPCBodySensors(root);root.updateMatrixWorld(true);
+ const center=dome.getWorldPosition(new THREE.Vector3());
+ const scale=dome.getWorldScale(new THREE.Vector3());
+ const rx=Math.abs(scale.x),ry=Math.abs(scale.y),rz=Math.abs(scale.z);
+ const hits=[];
  for(const b of records){
   const cx=(b.minX+b.maxX)*.5,cy=(b.minY+b.maxY)*.5,cz=(b.minZ+b.maxZ)*.5;
   const dx=cx-root.position.x,dz=cz-root.position.z,d=Math.hypot(dx,dz);
   if(d>8)continue;
-  let detected=false;
-  for(const sensor of sensors){
-   sensor.getWorldPosition(sample);
-   const qx=THREE.MathUtils.clamp(sample.x,b.minX,b.maxX);
-   const qy=THREE.MathUtils.clamp(sample.y,b.minY,b.maxY);
-   const qz=THREE.MathUtils.clamp(sample.z,b.minZ,b.maxZ);
-   const sx=sample.x-qx,sy=sample.y-qy,sz=sample.z-qz;
-   if(sx*sx+sy*sy+sz*sz<=.15*.15){detected=true;break}
+  // Closest point on the obstacle AABB to the dome's center. If it lies
+  // inside the ellipsoid volume, the obstacle overlaps the continuous dome.
+  const qx=THREE.MathUtils.clamp(center.x,b.minX,b.maxX);
+  const qy=THREE.MathUtils.clamp(center.y,b.minY,b.maxY);
+  const qz=THREE.MathUtils.clamp(center.z,b.minZ,b.maxZ);
+  const nx=(qx-center.x)/Math.max(rx,.0001);
+  const ny=(qy-center.y)/Math.max(ry,.0001);
+  const nz=(qz-center.z)/Math.max(rz,.0001);
+  if(nx*nx+ny*ny+nz*nz<=1){
+   hits.push({x:cx,z:cz,d,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
   }
-  if(detected)hits.push({x:cx,z:cz,d,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
  }
  return hits;
 }
