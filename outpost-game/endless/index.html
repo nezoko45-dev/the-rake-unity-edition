@@ -10,9 +10,14 @@
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script type="module">
 import * as THREE from 'three';
+import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+const gameYukaNav={mesh:null,mask:null,version:0};
+function buildGameYukaNav(mask){if(!mask?.geometry?.attributes?.position)return null;mask.updateMatrixWorld(true);const g=mask.geometry,a=g.attributes.position,idx=g.index?.array,polys=[],count=idx?idx.length/3:a.count/3;for(let i=0;i<count;i++){const ids=idx?[idx[i*3],idx[i*3+1],idx[i*3+2]]:[i*3,i*3+1,i*3+2];const pts=ids.map(k=>{const v=new THREE.Vector3().fromBufferAttribute(a,k);mask.localToWorld(v);return v});const area=(pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x);if(Math.abs(area)<1e-7)continue;if(area<0)[pts[1],pts[2]]=[pts[2],pts[1]];const poly=new YUKA.Polygon();poly.fromContour(pts.map(v=>new YUKA.Vector3(v.x,v.y,v.z)));polys.push(poly)}if(!polys.length)return null;const nav=new YUKA.NavMesh();nav.fromPolygons(polys);gameYukaNav.mesh=nav;gameYukaNav.mask=mask;gameYukaNav.version++;return nav}
+function gameYukaWaypoint(root,targetX,targetZ){const nav=gameYukaNav.mesh,p=root?.position;if(!nav||!p||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return null;const ud=root.userData||(root.userData={}),now=performance.now();let c=ud._yukaMaskPath;if(!c||now-c.at>420||Math.hypot(c.tx-targetX,c.tz-targetZ)>1.15||c.version!==gameYukaNav.version){let path=[];try{path=nav.findPath(new YUKA.Vector3(p.x,p.y,p.z),new YUKA.Vector3(targetX,p.y,targetZ))||[]}catch(e){}c=ud._yukaMaskPath={at:now,tx:targetX,tz:targetZ,version:gameYukaNav.version,path,index:1}}if(!c.path||c.path.length<2)return null;while(c.index<c.path.length-1&&Math.hypot(c.path[c.index].x-p.x,c.path[c.index].z-p.z)<.85)c.index++;const q=c.path[Math.min(c.index,c.path.length-1)];return {x:q.x,z:q.z}}
+
 
 
 function cameraWallTraceYaw(px,pz,targetYaw,boxes,padding=.35){
@@ -41,7 +46,18 @@ const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.2);scene.add(hemi);cons
 const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
 const bark=mat(0x33251b),leaf=mat(0x172d20),leaf2=mat(0x243d29),rock=mat(0x343b3b),groundMat=mat(0x18251b),survivorMat=mat(0x43504c),gearMat=mat(0x303c38),skinMat=mat(0xb68d70);
-const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.025,extraObstaclePadding:0,bounds:null};const RAKE_ROUTE_CONFIG={};fetch('../../rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'});/* no navigation mesh rebuild needed */}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return rakeObstacleAvoidRadius(o,agentRadius)+.025}
+const rakeCutoutMap={version:3,generatedFromWorld:true,obstacles:[]};const obstacles=rakeCutoutMap.obstacles,obstacleMeshes=[];const rakeNavMesh={type:'ground',surface:'continuous',walkable:true,agentRadius:.68,obstaclePadding:.025,extraObstaclePadding:0,bounds:null};const RAKE_ROUTE_CONFIG={};fetch('../../rake-cutouts.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(data=>{if(data&&data.version===3&&data.navmesh&&data.navmesh.type==='ground'){const n=data.navmesh;rakeNavMesh.walkable=n.walkable!==false;rakeNavMesh.surface=n.surface||'continuous';if(Number.isFinite(n.agentRadius)&&n.agentRadius>=0)rakeNavMesh.agentRadius=n.agentRadius;if(Number.isFinite(n.obstaclePadding)&&n.obstaclePadding>=0)rakeNavMesh.obstaclePadding=n.obstaclePadding;rakeNavMesh.bounds=n.bounds||null;if(n.routePlanning)Object.assign(RAKE_ROUTE_CONFIG,n.routePlanning);for(const o of n.cutouts||[])if(Number.isFinite(o.x)&&Number.isFinite(o.z)&&Number.isFinite(o.r))obstacles.push({...o,source:'json'});/* no navigation mesh rebuild needed */}}).catch(e=>console.warn('Rake ground JSON unavailable; using generated ground cutouts',e));const CHUNK=32,CHUNK_RADIUS=2,chunkMap=new Map();let seed=931;let rakeBlueMask=null,rakeBlueMaskSignature='';
+function rebuildRakeBlueMask(){
+ const chunks=[...chunkMap.values()];if(!chunks.length)return null;
+ const signature=chunks.map(c=>c.cx+','+c.cz).sort().join('|')+'#'+obstacles.length;if(signature===rakeBlueMaskSignature&&gameYukaNav.mesh)return gameYukaNav.mesh;rakeBlueMaskSignature=signature;
+ const x0=Math.min(...chunks.map(c=>c.cx))*CHUNK,x1=(Math.max(...chunks.map(c=>c.cx))+1)*CHUNK,z0=Math.min(...chunks.map(c=>c.cz))*CHUNK,z1=(Math.max(...chunks.map(c=>c.cz)+1))*CHUNK;
+ const shape=new THREE.Shape();shape.moveTo(x0,-z0);shape.lineTo(x1,-z0);shape.lineTo(x1,-z1);shape.lineTo(x0,-z1);shape.closePath();
+ const holes=[];
+ for(const o of obstacles){const r=rakeObstacleAvoidRadius(o,.5);if(o.x-r<x0||o.x+r>x1||o.z-r<z0||o.z+r>z1)continue;let overlaps=false;for(const q of holes)if(Math.hypot(q.x-o.x,q.z-o.z)<q.r+r+.04){overlaps=true;break}if(overlaps)continue;holes.push({x:o.x,z:o.z,r});const h=new THREE.Path();for(let i=0;i<12;i++){const a=i*Math.PI*2/12,x=o.x+Math.cos(a)*r,z=o.z+Math.sin(a)*r;if(!i)h.moveTo(x,-z);else h.lineTo(x,-z)}h.closePath();shape.holes.push(h)}
+ const geo=new THREE.ShapeGeometry(shape);
+ if(!rakeBlueMask){rakeBlueMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.17,depthWrite:false}));rakeBlueMask.name='Rake Endless Forest single continuous blue walkable mask';rakeBlueMask.rotation.x=-Math.PI/2;rakeBlueMask.position.y=.012;rakeBlueMask.userData={navigationOnly:true,noCollision:true,walkableFloor:true};scene.add(rakeBlueMask)}else{rakeBlueMask.geometry.dispose();rakeBlueMask.geometry=geo}
+ return buildGameYukaNav(rakeBlueMask);
+}function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}function rakeCutoutRadius(o,agentRadius=0){return rakeObstacleAvoidRadius(o,agentRadius)+.025}
 function rakeObstacleAvoidRadius(o,agentRadius=0){const padding=(Number.isFinite(o.clearance)?o.clearance:rakeNavMesh.obstaclePadding)+rakeNavMesh.extraObstaclePadding;const hasFootprint=Number.isFinite(o.halfX)&&Number.isFinite(o.halfZ);const baseRadius=hasFootprint?Math.max(o.r||0,Math.hypot(o.halfX,o.halfZ)):(o.r||.7);return baseRadius+padding+agentRadius}function groundPointWalkable(x,z){if(!rakeNavMesh.walkable)return false;const b=rakeNavMesh.bounds;if(!b)return true;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ}function navClearDistance(x,z,dx,dz,maxDistance){const stride=.24;for(let d=stride;d<=maxDistance+.001;d+=stride){const px=x+dx*d,pz=z+dz*d;if(!groundPointWalkable(px,pz)||!obstacleClear(px,pz,rakeNavMesh.agentRadius))return d-stride}return maxDistance}const TREE_LEAF_COUNT=112;
 const treeBeamGeometry=new THREE.CylinderGeometry(.045,.105,1,5);
 const treeBeamMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.94});
@@ -103,7 +119,7 @@ function makeChunk(cx,cz){
  const chunk={items,obs,cx,cz};chunkMap.set(key,chunk);obstacles.push(...obs);
  for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
 }
-function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);const mi=obstacleMeshes.indexOf(o);if(mi>=0)obstacleMeshes.splice(mi,1)}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}}
+function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);const mi=obstacleMeshes.indexOf(o);if(mi>=0)obstacleMeshes.splice(mi,1)}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}rebuildRakeBlueMask();}
 
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
  // Use the full 360-degree field of obstacle-clearance gaps. This avoids
@@ -597,7 +613,7 @@ function ensureRakeSteeringSphere(actor,radius=.55){
 
 const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
-const npcFloorMaskObjectsNow=()=>{return [...chunkMap.values()].flatMap(c=>(c.items||[]).filter(m=>m?.geometry?.type==='PlaneGeometry'&&m.position.y<.1));};
+const npcFloorMaskObjectsNow=()=>{return rakeBlueMask?.geometry?[rakeBlueMask]:[];};
 const npcFloorMaskPointAllowed=(x,z)=>groundPointWalkable(x,z)&&obstacleClear(x,z,rakeNavMesh.agentRadius);
 function npcUpdateFloorMaskSensor(root){
  const ud=root.userData||(root.userData={});
@@ -741,6 +757,7 @@ function objectSoundDirection(root,hits,targetX,targetZ){
 }
 function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const root=actor.group,p=actor.pos,ud=root.userData||(root.userData={});
+ const navTarget=gameYukaWaypoint(root,targetX,targetZ);if(navTarget){targetX=navTarget.x;targetZ=navTarget.z;}
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return {x:0,z:0,branch:false};
  const gx=dx/dist,gz=dz/dist;
