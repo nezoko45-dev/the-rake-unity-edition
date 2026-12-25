@@ -288,7 +288,8 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(underfoot){
   let candidateMemory=ud.rakeCandidateMemory;
   const candidateReached=candidateMemory&&Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z)<.38;
-  if(!candidateMemory||candidateReached){
+  const candidateBlocked=candidateMemory&&(!rakeMaskTargetRayClear(p.x,p.z,candidateMemory.x,candidateMemory.z,firetowerGroundHeight(p.x,p.z))||!rakeCandidateSegmentClear(p.x,p.z,candidateMemory.x,candidateMemory.z,agentRadius,group.position.y||0)||firetowerBeamBlocks(candidateMemory.x,candidateMemory.z,firetowerGroundHeight(candidateMemory.x,candidateMemory.z),agentRadius,1.9));
+  if(!candidateMemory||candidateReached||candidateBlocked){
    const next=rakeCandidateWaypoint(actor,navGoal,agentRadius);
    if(next)candidateMemory=ud.rakeCandidateMemory={x:next.x,z:next.z,tx:navGoal.x,tz:navGoal.z,time:performance.now()};
    else candidateMemory=ud.rakeCandidateMemory=null;
