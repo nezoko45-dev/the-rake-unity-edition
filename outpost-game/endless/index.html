@@ -586,18 +586,6 @@ function rakeMoveWithSurfaceSlide(actor,dx,dz,radius=.55){
  return {moved,dx:x-p.x+(moved?0:0),dz:z-p.z+(moved?0:0),x,z};
 }
 let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){steeringSphereGizmosVisible=!steeringSphereGizmosVisible;for(const mesh of steeringSphereGizmoMeshes)mesh.visible=steeringSphereGizmosVisible}});
-function fitNPCSteeringVolume(actor,mesh,radius){
- actor.updateWorldMatrix(true,true);
- const bounds=new THREE.Box3();
- for(const child of actor.children){if(child!==mesh&&child.visible!==false)bounds.expandByObject(child,true)}
- const size=new THREE.Vector3(),center=new THREE.Vector3();
- if(bounds.isEmpty()){size.set((radius||.45)*2,1.8,(radius||.45)*2);center.set(0,.9,0)}
- else{bounds.getSize(size);bounds.getCenter(center);actor.worldToLocal(center)}
- const scale=actor.scale||new THREE.Vector3(1,1,1),sx=Math.max(.001,Math.abs(scale.x)),sy=Math.max(.001,Math.abs(scale.y)),sz=Math.max(.001,Math.abs(scale.z));
- const r=Number.isFinite(radius)&&radius>0?radius:Math.max(size.x/sx,size.z/sz)*.5;
- const h=Math.max(.2,size.y/sy);
- mesh.position.copy(center);mesh.scale.set(r/sx,h/(2*sy),r/sz);
-}
 function ensureRakeSteeringSphere(actor,radius=.55){
  const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}ud._steeringSphere.position.set(0,0,0);ud._steeringSphere.scale.set(1,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
