@@ -304,7 +304,7 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
     }
     // Collision-checked axis slide: test each component independently.
     const slideX=p.x+Math.sin(candidateYaw)*candidateStep,slideZ=p.z+Math.cos(candidateYaw)*candidateStep;
-    const xYaw=Math.sign(slideX-p.x)*Math.PI/2,zYaw=Math.sign(slideZ-p.z)*0;
+    const xYaw=Math.sign(slideX-p.x)*Math.PI/2,zYaw=slideZ>=p.z?0:Math.PI;
     const canX=Math.abs(slideX-p.x)>.00001&&rakeAxisClear(slideX,p.z,xYaw);
     const canZ=Math.abs(slideZ-p.z)>.00001&&rakeAxisClear(p.x,slideZ,zYaw);
     if(canX||canZ){
