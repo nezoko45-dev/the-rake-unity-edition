@@ -968,7 +968,7 @@ function npcLockedCandidateTarget(root,targetX,targetZ,radius,source,shape='circ
  const lock=ud._npcCandidateLock;
  if(lock){
   const remaining=Math.hypot(lock.x-p.x,lock.z-p.z);
-  if(remaining>.34)return {x:lock.x,z:lock.z,locked:true};
+  if(remaining>.34){const d=ud._npcCandidateDiagnostics||(ud._npcCandidateDiagnostics={candidates:[]});d.locked=true;d.selected={x:lock.x,z:lock.z};npcCandidateGizmoRoots.add(root);npcCandidateGizmoUpdate(root,d);return {x:lock.x,z:lock.z,locked:true};}
   delete ud._npcCandidateLock;
  }
  const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
