@@ -676,6 +676,8 @@ function npcUpdateFloorMaskSensor(root){
  const hit=npcFloorMaskRaycaster.intersectObjects(masks,false)[0];
  if(hit&&npcFloorMaskPointAllowed(root.position.x,root.position.z)){
   ud._npcFloorMaskMissing=false;
+  if(!Number.isFinite(ud._npcFloorMaskHeightOffset))ud._npcFloorMaskHeightOffset=root.position.y-hit.point.y;
+  root.position.y=hit.point.y+ud._npcFloorMaskHeightOffset;
   ud._npcFloorMaskLastHit={x:hit.point.x,y:hit.point.y,z:hit.point.z};
   return;
  }
