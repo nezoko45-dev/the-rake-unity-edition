@@ -422,19 +422,21 @@ function togglePerlinGizmos(){
 }
 
 document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
+function rakeVelocityDisplacement(group,dirX,dirZ,speed,dt,maxDistance){
+ const ud=group.userData||(group.userData={}),v=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0}),len=Math.hypot(dirX,dirZ)||1,tx=dirX/len*speed,tz=dirZ/len*speed,dot=v.x*tx+v.z*tz,blend=Math.min(1,(dot<0?32:18)*dt);
+ v.x+=(tx-v.x)*blend;v.z+=(tz-v.z)*blend;let mx=v.x*dt,mz=v.z*dt,travel=Math.hypot(mx,mz);if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
+}
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(fd<=0||distance<.65)return false;
- // Same 0.3m body sensor spheres as the Rake. No movement collision checks:
- // sensors detect nearby object bounds and steer the survivor around them.
- const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius);
- const step=Math.min(speed*fd,Math.max(0,distance-.65),d.waypointDistance||Infinity);
- if(step<=.0001)return false;
- p.x+=d.x*step;p.z+=d.z*step;group.position.x=p.x;group.position.z=p.z;
- const yaw=Math.atan2(d.x,d.z);group.rotation.y=yaw;actor.heading=yaw;
- actor.steerX=d.x;actor.steerZ=d.z;ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'BODY_SENSOR_DIRECT';
- ud.collisionResolved=false;updatePerlinGizmo(group,d.x,d.z);
+ if(fd<=0||distance<.65){if(distance<.65)ud._npcMoveVelocity={x:0,z:0};return false}
+ const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),limit=Math.min(Math.max(0,distance-.05),d.waypointDistance||Infinity);
+ if(limit<=.0001)return false;
+ const move=rakeVelocityDisplacement(group,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
+ p.x+=move.x;p.z+=move.z;group.position.x=p.x;group.position.z=p.z;
+ const yaw=Math.atan2(move.x,move.z);group.rotation.y=yaw;actor.heading=yaw;
+ actor.steerX=move.x/(travel||1);actor.steerZ=move.z/(travel||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';
+ ud.collisionResolved=false;updatePerlinGizmo(group,actor.steerX,actor.steerZ);
  group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;
  return true;
 }
@@ -742,8 +744,7 @@ function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const key=best.o.id||best.o;let nx=best.d>.001?-best.ox/best.d:-gx,nz=best.d>.001?-best.oz/best.d:-gz,lock=ud._sphereEdgeLock;
  if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock=ud._sphereEdgeLock={key,o:best.o,anchor:{x:p.x,z:p.z},nx:best.d>.001?-best.ox/best.d:-gx,nz:best.d>.001?-best.oz/best.d:-gz,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1}}
  const bounce=Math.max(0,Math.min(1,(5-Math.max(0,best.clearance))/5));return lock.side===1?{x:-nz,z:nx,normalX:best.d>.001?-best.ox/best.d:-gx,normalZ:best.d>.001?-best.oz/best.d:-gz,bounce}:{x:nz,z:-nx,normalX:best.d>.001?-best.ox/best.d:-gx,normalZ:best.d>.001?-best.oz/best.d:-gz,bounce};
-}function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(fd<=0||dist<.82)return false;const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),baseStep=Math.min(speed*fd,Math.max(0,dist-.82)),step=Math.min(baseStep,d.waypointDistance||Infinity);if(step<=.0001)return false;// NPC bodies are non-collidable; keep obstacle perception for steering only.
- p.x+=d.x*step;p.z+=d.z*step;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(d.x,d.z);group.rotation.y=actor.heading;actor.steerX=d.x;actor.steerZ=d.z;ud.rakeNavigationMode=d.branch?'TARGET_RAY_BRANCH':'DIRECT_TARGET_RAY';ud.collisionResolved=true;updatePerlinGizmo(group,d.x,d.z);return true;}
+}function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(fd<=0||dist<.82){if(dist<.82)ud._npcMoveVelocity={x:0,z:0};return false}const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity);if(limit<=.0001)return false;const move=rakeVelocityDisplacement(group,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;p.x+=move.x;p.z+=move.z;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(move.x,move.z);group.rotation.y=actor.heading;actor.steerX=move.x/(travel||1);actor.steerZ=move.z/(travel||1);ud.rakeNavigationMode=d.branch?'TARGET_RAY_BRANCH':'VELOCITY_STEERING';ud.collisionResolved=false;updatePerlinGizmo(group,actor.steerX,actor.steerZ);return true;}
 function updateRake(dt){
  if(!rake)return;
  rakeAttack=Math.max(0,rakeAttack-dt);
