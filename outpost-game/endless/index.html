@@ -427,18 +427,11 @@ function rakeVelocityDisplacement(group,dirX,dirZ,speed,dt,maxDistance){
  v.x+=(tx-v.x)*blend;v.z+=(tz-v.z)*blend;let mx=v.x*dt,mz=v.z*dt,travel=Math.hypot(mx,mz);if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
 }
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(fd<=0||distance<.65){if(distance<.65)ud._npcMoveVelocity={x:0,z:0};return false}
- const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),limit=Math.min(Math.max(0,distance-.05),d.waypointDistance||Infinity);
- if(limit<=.0001)return false;
- const move=rakeVelocityDisplacement(group,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
- p.x+=move.x;p.z+=move.z;group.position.x=p.x;group.position.z=p.z;
- const yaw=Math.atan2(move.x,move.z);group.rotation.y=yaw;actor.heading=yaw;
- actor.steerX=move.x/(travel||1);actor.steerZ=move.z/(travel||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';
- ud.collisionResolved=false;updateTangentGizmo(group,actor.steerX,actor.steerZ);
- group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;
- return true;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.65){if(distance<.65)ud._npcMoveVelocity={x:0,z:0};return false}
+ const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),limit=Math.min(Math.max(0,distance-.05),d.waypointDistance||Infinity);if(limit<=.0001){ud._obstacleTangentLock=null;ud._npcMoveVelocity={x:0,z:0};return false}
+ const move=rakeVelocityDisplacement(group,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;const bx=p.x,bz=p.z;let moved=rakeSlideMove(p,move.x,move.z,radius),ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
+ if(!moved||actual<.003){ud._npcMoveVelocity={x:0,z:0};ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;let best=null,scoreBest=-Infinity,step=Math.max(.12,Math.min(speed*fd,.32));for(let i=0;i<48;i++){const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a),temp={x:p.x,z:p.z};if(!rakeSlideMove(temp,vx*step,vz*step,radius))continue;const tx=temp.x-p.x,tz=temp.z-p.z,len=Math.hypot(tx,tz);if(len<.02)continue;const score=(tx*dx+tz*dz)/(len*distance)+Math.min(len,step)*.2;if(score>scoreBest){scoreBest=score;best={x:temp.x,z:temp.z}}}if(best){p.x=best.x;p.z=best.z;moved=true;ax=p.x-bx;az=p.z-bz;actual=Math.hypot(ax,az)}}
+ if(!moved||actual<.002){ud.rakeNavigationMode='STUCK_RECOVERY';return false}group.position.x=p.x;group.position.z=p.z;const yaw=Math.atan2(ax,az);group.rotation.y=yaw;actor.heading=yaw;actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';ud.collisionResolved=actual+1e-4<travel;updateTangentGizmo(group,actor.steerX,actor.steerZ);group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
 }
 function damage(victim,amount){
  if(!victim||!victim.alive)return;
