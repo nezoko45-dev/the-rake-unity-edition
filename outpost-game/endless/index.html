@@ -670,22 +670,24 @@ function npcVisionPerlin1D(x){
 function npcUpdateVisionInspection(root){
  const ud=root.userData||{},cams=ud._npcVisionCameras||[],state=ud._npcVisionInspection;
  if(!cams.length)return;
- const bases=[-.48,0,.48],intervals=[2400,3300,4200],phases=[0,Math.PI*2/3,Math.PI*4/3];
+ const bases=[-.48,0,.48],rates=[.00042,.00031,.00023],seeds=[11.7,37.3,73.9];
  if(!state){
   cams.forEach((cam,i)=>{const base=bases[i];cam.userData.npcVisionYawOffset=base;cam.rotation.y=Math.PI+base;});
   return;
  }
  const elapsed=Math.max(0,performance.now()-state.startedAt);
  for(let i=0;i<cams.length;i++){
-  const progress=(elapsed%intervals[i])/intervals[i];
-  const sweep=progress*Math.PI*2+phases[i];
-  const noise=npcVisionPerlin1D(elapsed*.0014+i*19.73)*.12;
-  const offset=bases[i]+sweep+noise;
+  const t=elapsed*rates[i]+seeds[i];
+  // Smooth Perlin wander replaces the constant one-way sweep. Its changing
+  // slope naturally slows, pauses, and reverses while exploring the full view.
+  const broad=npcVisionPerlin1D(t)*4*Math.PI;
+  const detail=npcVisionPerlin1D(t*2.35+seeds[i]*3.1)*.9;
+  const offset=bases[i]+broad+detail;
   cams[i].userData.npcVisionYawOffset=offset;
   cams[i].rotation.y=Math.PI+offset;
  }
- state.cameraIntervals=intervals;
- state.cameraSweepProgress=cams.map((cam,i)=>((elapsed%intervals[i])/intervals[i]));
+ state.cameraNoiseRates=rates;
+ state.cameraWanderAngles=cams.map(cam=>cam.userData.npcVisionYawOffset||0);
 }
 function npcVisionInspectionHold(root,objectKey){
  const ud=root.userData||(root.userData={}),now=performance.now();
