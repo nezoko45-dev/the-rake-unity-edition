@@ -662,9 +662,10 @@ function ensureNPCVisionCamera(root){
 }
 
 function npcVisionPerlin1D(x){
- const i=Math.floor(x),t=x-i,u=t*t*(3-2*t);
- const hash=n=>{let h=Math.imul(n^0x9e3779b9,0x85ebca6b);h=Math.imul(h^(h>>>13),0xc2b2ae35);return ((h^(h>>>16))>>>0)/2147483648-1};
- return hash(i)*(1-u)+hash(i+1)*u;
+ const i=Math.floor(x),t=x-i,fade=t*t*t*(t*(t*6-15)+10);
+ const hash=n=>{let h=Math.imul(n^0x9e3779b9,0x85ebca6b);h=Math.imul(h^(h>>>13),0xc2b2ae35);return ((h^(h>>>16))&1)?1:-1};
+ const a=hash(i)*t,b=hash(i+1)*(t-1);
+ return a+(b-a)*fade;
 }
 function npcUpdateVisionInspection(root){
  const ud=root.userData||{},cams=ud._npcVisionCameras||[],state=ud._npcVisionInspection;
@@ -816,6 +817,9 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  if(!best){
   ud._obstacleTangentLock=null;
   ud._visualTangentSteering=null;
+  ud._npcVisionInspection=null;
+  ud._npcVisionInspectedKey=null;
+  npcUpdateVisionInspection(root);
   return {x:gx,z:gz,branch:false,obstacleContact:false,waypointDistance:dist};
  }
 
