@@ -209,34 +209,24 @@ function rakeThreeBehaviorMove(actor,goal,dt,speed){
  if(!actor?.pos||!actor.group||!goal)return false;
  const p=actor.pos,dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz),fd=Math.max(0,Math.min(dt||0,.05));
  if(dist<.001||fd<=0||speed<=0)return false;
- const steering={x:dx/dist,z:dz/dist},repulsion={x:0,z:0},tangent={x:0,z:0},radius=actor.isRake?.72:.48,range=5.8;
- for(const o of obstacles){
-  const ox=p.x-o.x,oz=p.z-o.z,raw=Math.hypot(ox,oz)||.001,clearance=raw-(o.r||.7)-radius;
-  if(clearance>=range)continue;
-  const nx=ox/raw,nz=oz/raw,influence=(range-clearance)/range,normal=1.25*influence*influence;
-  repulsion.x+=nx*normal;repulsion.z+=nz*normal;
-  let tx=-nz,tz=nx;if(tx*steering.x+tz*steering.z<0){tx=-tx;tz=-tz}
-  const side=.72*influence*influence;
-  tangent.x+=tx*side;tangent.z+=tz*side;
- }
- const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};
- cap(repulsion,1.35);cap(tangent,.9);
- const desired={x:steering.x+repulsion.x*.9+tangent.x*.75,z:steering.z+repulsion.z*.9+tangent.z*.75},dl=Math.hypot(desired.x,desired.z)||1;
- desired.x/=dl;desired.z/=dl;
+ const steering={x:dx/dist,z:dz/dist},repulsion={x:0,z:0},radius=actor.isRake?.72:.48,range=5.8;
+ for(const o of obstacles){const ox=p.x-o.x,oz=p.z-o.z,raw=Math.hypot(ox,oz)||.001,clearance=raw-(o.r||.7)-radius;if(clearance>=range)continue;const influence=(range-clearance)/range,normal=1.25*influence*influence;repulsion.x+=ox/raw*normal;repulsion.z+=oz/raw*normal}
+ const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};cap(repulsion,1.35);
  const step=Math.min(speed*fd,Math.max(0,dist-.55));if(step<=.0001)return false;
  const clearSegment=(x,z)=>{const length=Math.hypot(x-p.x,z-p.z),samples=Math.max(1,Math.ceil(length/.2));for(let i=1;i<=samples;i++){const t=i/samples;if(blocked(p.x+(x-p.x)*t,p.z+(z-p.z)*t,radius))return false}return true};
- const oldYaw=Number.isFinite(actor.group.rotation.y)?actor.group.rotation.y:Math.atan2(dx,dz),hx=Math.sin(oldYaw),hz=Math.cos(oldYaw);
- const angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
- let best=null;
- for(let i=0;i<angles.length;i++){
-  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=desired.x*c-desired.z*sn,vz=desired.x*sn+desired.z*c,nx=p.x+vx*step,nz=p.z+vz*step;
-  if(!clearSegment(nx,nz))continue;
-  const score=(vx*steering.x+vz*steering.z)*1.05+(vx*repulsion.x+vz*repulsion.z)*.72+(vx*tangent.x+vz*tangent.z)*.62+(vx*hx+vz*hz)*.04-i*.00001;
-  if(!best||score>best.score)best={x:vx,z:vz,score};
- }
+ const ud=actor.userData||(actor.userData={}),angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180],now=performance.now(),old=ud._steerMemory,same=old&&now-old.time<1400&&old.tx===Math.round(goal.x*2)&&old.tz===Math.round(goal.z*2),mx=same?old.x:steering.x,mz=same?old.z:steering.z;
+ let selected=null;
+ for(let i=0;i<angles.length;i++){const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=steering.x*c-steering.z*sn,vz=steering.x*sn+steering.z*c;if(!clearSegment(p.x+vx*step,p.z+vz*step))continue;const score=vx*steering.x*1.15+(vx*repulsion.x+vz*repulsion.z)*.8+(vx*mx+vz*mz)*.48-i*.00001;if(!selected||score>selected.score)selected={x:vx,z:vz,score}}
+ if(!selected)return false;
+ const sl=Math.hypot(selected.x,selected.z)||1,remember={x:selected.x/sl,z:selected.z/sl};ud._steerMemory={x:remember.x,z:remember.z,time:now,tx:Math.round(goal.x*2),tz:Math.round(goal.z*2)};
+ let tangent={x:0,z:0};
+ for(const o of obstacles){const ox=p.x-o.x,oz=p.z-o.z,raw=Math.hypot(ox,oz)||.001,clearance=raw-(o.r||.7)-radius;if(clearance>=range)continue;const influence=(range-clearance)/range,nx=ox/raw,nz=oz/raw;let tx=-nz,tz=nx;if(tx*remember.x+tz*remember.z<0){tx=-tx;tz=-tz}const w=.72*influence*influence;tangent.x+=tx*w;tangent.z+=tz*w}
+ cap(tangent,.9);
+ const desired={x:remember.x+tangent.x*.85,z:remember.z+tangent.z*.85},dl=Math.hypot(desired.x,desired.z)||1;desired.x/=dl;desired.z/=dl;let best=null;
+ for(let i=0;i<angles.length;i++){const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=desired.x*c-desired.z*sn,vz=desired.x*sn+desired.z*c;if(!clearSegment(p.x+vx*step,p.z+vz*step))continue;const score=(vx*remember.x+vz*remember.z)*1.25+(vx*tangent.x+vz*tangent.z)*.9+(vx*repulsion.x+vz*repulsion.z)*.35-i*.00001;if(!best||score>best.score)best={x:vx,z:vz,score}}
  if(!best)return false;
- p.x+=best.x*step;p.z+=best.z*step;actor.group.position.x=p.x;actor.group.position.z=p.z;
- actor.group.rotation.y=Math.atan2(best.x,best.z);actor.navigationMode='REPULSION_STEERING_TANGENT';return true;
+ p.x+=best.x*step;p.z+=best.z*step;actor.group.position.x=p.x;actor.group.position.z=p.z;actor.group.rotation.y=Math.atan2(best.x,best.z);
+ ud._steerMemory.x=best.x;ud._steerMemory.z=best.z;actor.navigationMode='REPULSION_STEERING_MEMORY_TANGENT';return true;
 }
 function movePath(actor,speed,dt){return rakeThreeBehaviorMove(actor,actor?.pathGoal,dt,speed)}
 function setPath(actor,target){
