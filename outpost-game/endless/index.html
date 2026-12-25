@@ -666,7 +666,28 @@ function npcUpdateFloorMaskSensor(root){
  }else ud._npcFloorMaskRecovery=null;
 }
 
+function ensureNPCVisionCamera(root){
+ const ud=root.userData||(root.userData={});
+ // Keep only the downward-facing floor-mask camera.
+ npcUpdateFloorMaskSensor(root);
+ return ud._npcFloorMaskCamera||null;
+}
+function npcVisionInspectionHold(){return false;}
+function npcVisualTangentSide(){return 0;}
 
+function npcVisionObstacleHits(root,records,radius=.5){
+ ensureNPCVisionCamera(root);
+ const hits=[];
+ for(const b of records){
+  const qx=THREE.MathUtils.clamp(root.position.x,b.minX,b.maxX);
+  const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
+  const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
+  // Use the actor's actual movement clearance; no dome volume or contact audio.
+  if(clearance<=Math.max(.7,radius+ .45)){
+   hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
+  }
+ }
+ return hits;
 }
 function rakeSlideMove(position,dx,dz,radius){
  let x=position.x,z=position.z,rx=dx,rz=dz,moved=false;
@@ -826,13 +847,4 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
 const navLabel=navMode==='TANGENT_SENSOR_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
 document.getElementById('rakeNav').textContent='NAV · OBJECT-FIELD · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-</script></body></htmlfunction ensureNPCVisionCamera(root){
- const ud=root.userData||(root.userData={});
- // The underside camera is the only remaining NPC camera.
- npcUpdateFloorMaskSensor(root);
- return ud._npcFloorMaskCamera||null;
-}
-function npcVisionInspectionHold(){return false;}
-function npcVisualTangentSide(){return 0;}
-
->
+</script></body></html>
