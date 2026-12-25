@@ -649,7 +649,7 @@ function ensureNPCVisionCamera(root){
    const cam=new THREE.PerspectiveCamera(92,NPC_VISION_WIDTH/NPC_VISION_HEIGHT,.08,24);
    cam.name=['NPC left visual eye','NPC center visual eye','NPC right visual eye'][index];
    cam.position.set(0,1.45,0);
-   cam.rotation.set(0,yaw,0);
+   cam.rotation.set(0,Math.PI+yaw,0);
    cam.userData.noCollision=true;cam.userData.navigationOnly=true;cam.userData.sensorOnly=true;
    cam.userData.npcVisionEye=index;
    cam.visible=false;root.add(cam);
