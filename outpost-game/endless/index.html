@@ -677,24 +677,34 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
   ud._cameraSensorSteering=null;
   return {x:gx,z:gz,branch:false,sensorContact:false,waypointDistance:dist};
  }
+
  let lock=ud._sensorTangentLock;
- if(!lock||lock.key!==best.key){
+ if(!lock){
   const leftX=-best.nz,leftZ=best.nx,rightX=best.nz,rightZ=-best.nx;
   const leftScore=leftX*gx+leftZ*gz,rightScore=rightX*gx+rightZ*gz;
-  lock=ud._sensorTangentLock={key:best.key,side:leftScore>=rightScore?1:-1};
+  const side=leftScore>=rightScore?1:-1;
+  const tx=side===1?-best.nz:best.nz;
+  const tz=side===1?best.nx:-best.nx;
+  const vx=tx+best.nx*.12,vz=tz+best.nz*.12;
+  const len=Math.hypot(vx,vz)||1;
+  const sx=vx/len,sz=vz/len;
+  // Snapshot a fixed tangent waypoint once, at first dome contact.
+  // It is not regenerated while any sensor overlap remains.
+  lock=ud._sensorTangentLock={
+   key:best.key,side,dirX:sx,dirZ:sz,
+   anchorX:p.x,anchorZ:p.z,
+   waypointX:p.x+sx*3,waypointZ:p.z+sz*3
+  };
  }
- // Recompute the local tangent from the currently overlapping object's boundary.
- const tx=lock.side===1?-best.nz:best.nz;
- const tz=lock.side===1?best.nx:-best.nx;
- // A tiny outward component keeps the NPC from scraping the boundary;
- // the tangent remains the dominant movement direction until sensors clear.
- const vx=tx+best.nx*.12,vz=tz+best.nz*.12;
- const len=Math.hypot(vx,vz)||1;
- const sx=vx/len,sz=vz/len;
- ud._cameraSensorSteering={x:sx,z:sz,hits:hits.length,object:best.key};
+ const wx=lock.waypointX-p.x,wz=lock.waypointZ-p.z;
+ const wd=Math.hypot(wx,wz);
+ // Follow the same captured waypoint; after passing it, preserve the
+ // captured tangent heading until the dome has completely cleared.
+ const sx=wd>.15?wx/wd:lock.dirX;
+ const sz=wd>.15?wz/wd:lock.dirZ;
+ ud._cameraSensorSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ};
  return {x:sx,z:sz,branch:true,sensorContact:true,tangent:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
 }
-
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group,radius);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
  let best=null;const boundaryStates=ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map());let boundaryCrossed=false;
