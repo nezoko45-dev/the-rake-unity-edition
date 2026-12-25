@@ -616,60 +616,51 @@ function ensureRakeSteeringSphere(actor,radius=.55){
 const npcFloorMaskRaycaster=new THREE.Raycaster();
 const npcFloorMaskDown=new THREE.Vector3(0,-1,0),npcFloorMaskOrigin=new THREE.Vector3();
 const npcFloorMaskObjectsNow=()=>{return rakeBlueMask?.geometry?[rakeBlueMask]:[];};
-function npcMaskBoundarySteer(root,targetX,targetZ,radius,desired){
+function npcMaskEnergyFieldSteer(root,targetX,targetZ,radius,desired){
  const masks=npcFloorMaskObjectsNow(),p=root?.position,ud=root?.userData||(root&&(root.userData={}));
  if(!masks.length||!p||!ud||!desired)return desired;
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz)||1,dl=Math.hypot(desired.x,desired.z)||1;
  const gx=dx/dist,gz=dz/dist,bx=desired.x/dl,bz=desired.z/dl,now=performance.now();
- const cached=ud._maskGapSteer;
- if(cached&&now-cached.at<75&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.65&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.3)return cached.result;
+ const cached=ud._maskEnergyField;
+ if(cached&&now-cached.at<85&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.7&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.34)return cached.result;
  const hitAt=(x,z)=>{
   npcFloorMaskOrigin.set(x,Math.max(6,(p.y||0)+5),z);
   npcFloorMaskRaycaster.set(npcFloorMaskOrigin,npcFloorMaskDown);
   npcFloorMaskRaycaster.near=0;npcFloorMaskRaycaster.far=30;
   return npcFloorMaskRaycaster.intersectObjects(masks,false).length>0;
  };
- const reach=Math.min(1.45,Math.max(.85,(radius||.5)*2.6)),count=32,step=Math.PI*2/count,base=Math.atan2(bz,bx);
- const samples=[];
- let missing=0;
+ const body=Math.max(.28,radius||.5),reach=Math.min(1.55,Math.max(.95,body*2.8)),count=16,step=Math.PI*2/count,base=Math.atan2(bz,bx);
+ let best=null,bestEnergy=Infinity,valid=0;
+ const previous=ud._maskEnergyHeading||{x:bx,z:bz};
  for(let i=0;i<count;i++){
-  const a=base+i*step,cx=Math.cos(a),cz=Math.sin(a),walkable=hitAt(p.x+cx*reach,p.z+cz*reach);
-  samples.push({a,x:cx,z:cz,walkable});
-  if(!walkable)missing++;
+  const a=base+i*step,cx=Math.cos(a),cz=Math.sin(a);
+  const midX=p.x+cx*reach*.48,midZ=p.z+cz*reach*.48,endX=p.x+cx*reach,endZ=p.z+cz*reach;
+  // The blue mesh defines the walkable field: a ray missing it samples a high-energy cutout.
+  if(!hitAt(midX,midZ)||!hitAt(endX,endZ))continue;
+  valid++;
+  // Lateral samples estimate the width of the low-energy corridor at its far end.
+  const sideX=-cz,sideZ=cx,side=body*1.18;
+  const left=hitAt(endX+sideX*side,endZ+sideZ*side);
+  const right=hitAt(endX-sideX*side,endZ-sideZ*side);
+  const endpointDistance=Math.hypot(targetX-endX,targetZ-endZ);
+  const targetEnergy=endpointDistance;
+  const corridorEnergy=(left?0:body*1.35)+(right?0:body*1.35);
+  const headingEnergy=(1-(cx*bx+cz*bz))*body*.24;
+  const continuityEnergy=(1-(cx*previous.x+cz*previous.z))*body*.12;
+  const energy=targetEnergy+corridorEnergy+headingEnergy+continuityEnergy;
+  if(energy<bestEnergy){bestEnergy=energy;best={x:cx,z:cz,energy,width:(left?1:0)+(right?1:0)}}
  }
- // No cutouts around this NPC: keep the normal Perlin heading unchanged.
- if(!missing){ud._maskGapSteer=null;return desired}
- // Each consecutive run of walkable rays is a candidate corridor between cutouts.
- const firstBlocked=samples.findIndex(s=>!s.walkable);
- let best=null,bestScore=-Infinity;
- const minWidth=(radius||.5)*2+0.16,seed=(root.id||1)*.000173;
- let run=[];
- const scoreRun=()=>{
-  if(!run.length)return;
-  const center=run.reduce((v,s)=>({x:v.x+s.x,z:v.z+s.z}),{x:0,z:0});
-  const len=Math.hypot(center.x,center.z)||1,cx=center.x/len,cz=center.z/len;
-  const width=(run.length+1)*step*reach;
-  if(width<minWidth)return;
-  const goal=cx*gx+cz*gz,align=cx*bx+cz*bz;
-  const score=Math.min(2,width/(minWidth||1))*.55+goal*.36+align*.09+Math.cos(Math.atan2(cz,cx)+seed)*.0005;
-  if(score>bestScore){bestScore=score;best={x:cx,z:cz,width}}
-  run=[];
- };
- for(let n=1;n<=count;n++){
-  const s=samples[(firstBlocked+n)%count];
-  if(s.walkable)run.push(s);else scoreRun();
- }
- scoreRun();
  let result;
  if(best){
-  result={x:best.x,z:best.z,branch:true,obstacleContact:true,waypointDistance:Math.min(dist,reach)};
-  ud._maskGapHeading={x:best.x,z:best.z};
+  const changed=best.x*bx+best.z*bz<.995;
+  result={x:best.x,z:best.z,branch:changed,obstacleContact:changed,waypointDistance:Math.min(dist,reach)};
+  ud._maskEnergyHeading={x:best.x,z:best.z};
  }else{
-  // No opening wide enough for this NPC: wait instead of forcing entry into a cutout.
+  // Every sampled route enters a cutout: do not push the NPC off the walkable field.
   result={x:0,z:0,branch:true,obstacleContact:true,waypointDistance:0};
-  ud._maskGapHeading=null;
+  ud._maskEnergyHeading=null;
  }
- ud._maskGapSteer={at:now,tx:targetX,tz:targetZ,px:p.x,pz:p.z,result};
+ ud._maskEnergyField={at:now,tx:targetX,tz:targetZ,px:p.x,pz:p.z,result,valid};
  return result;
 }
 const npcFloorMaskPointAllowed=(x,z)=>groundPointWalkable(x,z)&&obstacleClear(x,z,rakeNavMesh.agentRadius);
@@ -877,5 +868,5 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  if(len<.0001){vx=gx;vz=gz;len=1}
  vx/=len;vz/=len;
  ud._perlinFlow={x:vx,z:vz,pressure,blocked:forwardBlocked};
- const maskSteer=npcMaskBoundarySteer(root,targetX,targetZ,radius,{x:vx,z:vz});return {x:maskSteer.x,z:maskSteer.z,branch:forwardBlocked||pressure>.08||!!maskSteer.branch,obstacleContact:forwardBlocked||!!maskSteer.obstacleContact,waypointDistance:maskSteer.waypointDistance||(forwardBlocked?Math.min(dist,2.4):dist)};
+ const maskSteer=npcMaskEnergyFieldSteer(root,targetX,targetZ,radius,{x:vx,z:vz});return {x:maskSteer.x,z:maskSteer.z,branch:forwardBlocked||pressure>.08||!!maskSteer.branch,obstacleContact:forwardBlocked||!!maskSteer.obstacleContact,waypointDistance:maskSteer.waypointDistance||(forwardBlocked?Math.min(dist,2.4):dist)};
 }
