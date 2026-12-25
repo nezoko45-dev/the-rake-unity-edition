@@ -670,20 +670,22 @@ function npcVisionPerlin1D(x){
 function npcUpdateVisionInspection(root){
  const ud=root.userData||{},cams=ud._npcVisionCameras||[],state=ud._npcVisionInspection;
  if(!cams.length)return;
+ const bases=[-.48,0,.48],intervals=[2400,3300,4200],phases=[0,Math.PI*2/3,Math.PI*4/3];
  if(!state){
-  cams.forEach((cam,i)=>{const base=[-.48,0,.48][i];cam.userData.npcVisionYawOffset=base;cam.rotation.y=Math.PI+base;});
+  cams.forEach((cam,i)=>{const base=bases[i];cam.userData.npcVisionYawOffset=base;cam.rotation.y=Math.PI+base;});
   return;
  }
- const elapsed=performance.now()-state.startedAt;
- const active=Math.min(2,Math.floor(elapsed/700));
- state.activeCamera=active;
+ const elapsed=Math.max(0,performance.now()-state.startedAt);
  for(let i=0;i<cams.length;i++){
-  const base=[-.48,0,.48][i];
-  const scan=i===active;
-  const noise=scan?npcVisionPerlin1D(elapsed*.0022+i*17.31)*.92:0;
-  cams[i].userData.npcVisionYawOffset=base+noise;
-  cams[i].rotation.y=Math.PI+base+noise;
+  const progress=(elapsed%intervals[i])/intervals[i];
+  const sweep=progress*Math.PI*2+phases[i];
+  const noise=npcVisionPerlin1D(elapsed*.0014+i*19.73)*.12;
+  const offset=bases[i]+sweep+noise;
+  cams[i].userData.npcVisionYawOffset=offset;
+  cams[i].rotation.y=Math.PI+offset;
  }
+ state.cameraIntervals=intervals;
+ state.cameraSweepProgress=cams.map((cam,i)=>((elapsed%intervals[i])/intervals[i]));
 }
 function npcVisionInspectionHold(root,objectKey){
  const ud=root.userData||(root.userData={}),now=performance.now();
@@ -694,7 +696,8 @@ function npcVisionInspectionHold(root,objectKey){
   npcUpdateVisionInspection(root);
   return true;
  }
- if(now-state.startedAt<2100)return true;
+ npcUpdateVisionInspection(root);
+ if(now-state.startedAt<4300)return true;
  ud._npcVisionInspectedKey=objectKey;
  ud._npcVisionInspection=null;
  npcUpdateVisionInspection(root);
@@ -705,7 +708,8 @@ function npcVisualTangentSide(root){
  if(!detections.length)return 0;
  let left=0,right=0;
  for(const d of detections){
-  const bearing=(d.centerX/NPC_VISION_WIDTH-.5)*1.60-(d.cameraYaw||0);
+  let bearing=(d.centerX/NPC_VISION_WIDTH-.5)*1.60-(d.cameraYaw||0);
+  bearing=Math.atan2(Math.sin(bearing),Math.cos(bearing));
   if(Math.abs(bearing)>1.35)continue;
   const viewWeight=d.cameraIndex===1?1.15:1.0;
   const weight=Math.max(.1,d.score)*(1-Math.min(.85,Math.abs(bearing)/1.6))*viewWeight;
