@@ -446,7 +446,8 @@ function rakeVelocityDisplacement(group,dirX,dirZ,speed,dt,maxDistance){
 function rakeCrowdSeparation(actor,minGap=1.45){const p=actor.pos;let x=0,z=0;for(const q of allies){if(q===actor||!q.alive)continue;const dx=p.x-q.pos.x,dz=p.z-q.pos.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<minGap){const k=(minGap-d)/d;x+=dx*k;z+=dz*k}}const n=Math.hypot(x,z);return n>1?{x:x/n,z:z/n}:{x,z}}
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ const route=gameYukaWaypoint(group,goal.x,goal.z),moveGoal=route||goal;
+ const dx=moveGoal.x-p.x,dz=moveGoal.z-p.z,distance=Math.hypot(dx,dz);
  if(fd<=0||distance<.65){ud._npcMoveVelocity={x:0,z:0};return false}
  const travel=Math.min(speed*fd,Math.max(0,distance-.05));
  if(travel<=.0001)return false;
@@ -941,7 +942,14 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
  return {...base,x,z};
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){return npcContinuousTrailSteer(root,targetX,targetZ,perlinSteer(root,targetX,targetZ,radius,hits));}
+function directTargetSteer(root,targetX,targetZ,radius,hits){
+ const route=gameYukaWaypoint(root,targetX,targetZ),steerTarget=route||{x:targetX,z:targetZ};
+ const local=perlinSteer(root,steerTarget.x,steerTarget.z,radius,hits);
+ const result=npcContinuousTrailSteer(root,steerTarget.x,steerTarget.z,local);
+ const ud=root?.userData||(root&&(root.userData={}));
+ if(ud)ud._yukaPathDiagnostics={active:!!route,waypoint:route?{x:route.x,z:route.z}:null,version:gameYukaNav.version};
+ return {...result,yukaPathActive:!!route};
+}
 
 
 function npcHardSnapPositionToTrail(root,maxOffset=.55){
