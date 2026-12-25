@@ -587,11 +587,11 @@ function rakeMoveWithSurfaceSlide(actor,dx,dz,radius=.55){
 }
 let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){steeringSphereGizmosVisible=!steeringSphereGizmosVisible;for(const mesh of steeringSphereGizmoMeshes)mesh.visible=steeringSphereGizmosVisible}});
 function ensureRakeSteeringSphere(actor){
- const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(.90,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 0.90-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}ud._steeringSphere.visible=steeringSphereGizmosVisible;
+ const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
- let best=null;for(const o of rakeNearbyObstacles(p.x-.9,p.z-.9,p.x+.9,p.z+.9,0)){const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz),clearance=d-rakeObstacleAvoidRadius(o,radius);if(clearance>.90||ox*gx+oz*gz<-.18*Math.max(.001,d))continue;if(!best||clearance<best.clearance)best={o,d,ox,oz,clearance}}
+ let best=null;for(const o of rakeNearbyObstacles(p.x-5,p.z-5,p.x+5,p.z+5,0)){const ox=o.x-p.x,oz=o.z-p.z,d=Math.hypot(ox,oz),clearance=d-rakeObstacleAvoidRadius(o,radius);if(clearance>5||ox*gx+oz*gz<-.18*Math.max(.001,d))continue;if(!best||clearance<best.clearance)best={o,d,ox,oz,clearance}}
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}
  const key=best.o.id||best.o;let nx=best.d>.001?-best.ox/best.d:-gx,nz=best.d>.001?-best.oz/best.d:-gz,lock=ud._sphereEdgeLock;
  if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock=ud._sphereEdgeLock={key,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1}}
