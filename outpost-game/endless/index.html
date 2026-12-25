@@ -551,6 +551,40 @@ function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
  }
  p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(mx,mz);group.rotation.y=actor.heading;actor.steerX=mx/(step||1);actor.steerZ=mz/(step||1);ud.rakeNavigationMode=waypoint?'TARGET_VECTOR_WAYPOINT':'TARGET_VECTOR_FLOW';return true;
 }
+function rakeMoveWithSurfaceSlide(actor,dx,dz,radius=.55){
+ const p=actor.pos,group=actor.group,skin=.012;
+ let x=p.x,z=p.z,rx=dx,rz=dz,moved=false;
+ // Continuous kinematic body against registered forest-object footprints.
+ // Player/survivor targets are deliberately absent from this static collider set.
+ for(let pass=0;pass<5;pass++){
+  const len=Math.hypot(rx,rz);if(len<.0001)break;
+  const nearby=rakeNearbyObstacles(x+rx*.5-len-radius-3,z+rz*.5-len-radius-3,x+rx*.5+len+radius+3,z+rz*.5+len+radius+3,0);
+  let earliest=1,hitX=0,hitZ=0;
+  for(const o of nearby){
+   const rr=rakeObstacleAvoidRadius(o,radius);
+   let ox=x-o.x,oz=z-o.z,d=Math.hypot(ox,oz);
+   if(d<rr){
+    const nx=d>.0001?ox/d:-(rx/(len||1)),nz=d>.0001?oz/d:-(rz/(len||1));
+    x+=nx*(rr-d+skin);z+=nz*(rr-d+skin);moved=true;
+    ox=x-o.x;oz=z-o.z;d=Math.hypot(ox,oz);
+   }
+   const c=ox*ox+oz*oz-rr*rr,aa=rx*rx+rz*rz,bb=2*(ox*rx+oz*rz),disc=bb*bb-4*aa*c;
+   if(aa<1e-10||disc<0)continue;
+   const t=(-bb-Math.sqrt(disc))/(2*aa);
+   if(t<0||t>earliest||t>1)continue;
+   const cx=ox+rx*t,cz=oz+rz*t,n=Math.hypot(cx,cz)||1,nx=cx/n,nz=cz/n;
+   if(rx*nx+rz*nz>=0)continue;
+   earliest=t;hitX=nx;hitZ=nz;
+  }
+  if(earliest>=1){x+=rx;z+=rz;moved=true;break}
+  const advance=Math.max(0,earliest-Math.min(skin/len,.08));
+  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
+  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*hitX+leftZ*hitZ;
+  if(into<0){rx=leftX-into*hitX;rz=leftZ-into*hitZ}else break;
+ }
+ if(moved){p.x=x;p.z=z;group.position.x=x;group.position.z=z}
+ return {moved,dx:x-p.x+(moved?0:0),dz:z-p.z+(moved?0:0),x,z};
+}
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
@@ -607,17 +641,16 @@ function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
   const score=progress*1.7+headingFit*.18-(i>0?i*.025:0);
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
- if(!chosen){
-  ud.rakeNavigationMode='OBJECT_FIELD_BLOCKED';
-  return false;
- }
- const mx=chosen.x*step,mz=chosen.z*step;
- p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;
- actor.heading=Math.atan2(chosen.x,chosen.z);group.rotation.y=actor.heading;
- actor.steerX=chosen.x;actor.steerZ=chosen.z;
+ const wantedX=(chosen?chosen.x:gx)*step,wantedZ=(chosen?chosen.z:gz)*step;
+ const beforeX=p.x,beforeZ=p.z,physicsMove=rakeMoveWithSurfaceSlide(actor,wantedX,wantedZ,radius);
+ const mx=p.x-beforeX,mz=p.z-beforeZ,actual=Math.hypot(mx,mz);
+ if(!physicsMove.moved||actual<.0001){ud.rakeNavigationMode='PHYSICS_COLLIDER_BLOCKED';return false}
+ const actualX=mx/actual,actualZ=mz/actual;
+ actor.heading=Math.atan2(actualX,actualZ);group.rotation.y=actor.heading;
+ actor.steerX=actualX;actor.steerZ=actualZ;
  ud.objectFieldPressure=pressure;ud.objectFieldNearestClearance=nearest;
- ud.rakeNavigationMode='OBJECT_FIELD_STEERING';
- updatePerlinGizmo(group,chosen.x,chosen.z);
+ ud.rakeNavigationMode=actual<step-.0001?'PHYSICS_SURFACE_SLIDE':'OBJECT_FIELD_STEERING';
+ updatePerlinGizmo(group,actualX,actualZ);
  return true;
 }
 function updateRake(dt){
