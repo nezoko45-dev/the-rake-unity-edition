@@ -615,7 +615,7 @@ function ensureNPCVisionCameras(root){
    if(helper.material?.color)helper.material.color.setHex(color);
    if(helper.material){helper.material.transparent=true;helper.material.opacity=.82;helper.material.depthWrite=false}
    helper.userData.noCollision=true;helper.userData.navigationOnly=true;
-   scene.add(helper);ud._visionCameraHelpers.push(helper);
+   scene.add(helper);ud._visionCameraHelpers.push(helper);npcVisionCameraHelpers.add(helper);
   };
   for(let i=0;i<8;i++){
    const a=i*Math.PI/4,cam=new THREE.PerspectiveCamera(105,1,.05,8);
@@ -627,20 +627,12 @@ function ensureNPCVisionCameras(root){
  }
  return ud._visionCameras;
 }
+const npcVisionCameraHelpers=new Set();
 window.npcSensorGizmosVisible=window.npcSensorGizmosVisible||false;
 addEventListener('keydown',e=>{
  if(e.code==='KeyH'&&!e.repeat){
   window.npcSensorGizmosVisible=!window.npcSensorGizmosVisible;
-  for(const actor of (typeof actors!=='undefined'?actors:[])){
-   const root=actor.root||actor,helpers=root.userData?._visionCameraHelpers||[];
-   for(const helper of helpers)helper.visible=window.npcSensorGizmosVisible;
-  }
-  for(const actor of (typeof survivors!=='undefined'?survivors:[])){
-   const root=actor.group||actor,helpers=root.userData?._visionCameraHelpers||[];
-   for(const helper of helpers)helper.visible=window.npcSensorGizmosVisible;
-  }
-  if(typeof boss!=='undefined'&&boss){for(const helper of boss.userData?._visionCameraHelpers||[])helper.visible=window.npcSensorGizmosVisible}
-  if(typeof rake!=='undefined'&&rake){const root=rake.group||rake;for(const helper of root.userData?._visionCameraHelpers||[])helper.visible=window.npcSensorGizmosVisible}
+  for(const helper of npcVisionCameraHelpers)helper.visible=window.npcSensorGizmosVisible;
  }
 });
 function npcVisionObstacleHits(root,records){
