@@ -699,7 +699,7 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  }
  if(best){
   const soundEvent=(window.__npcContactSoundEvents||[]).filter(e=>e.key===best.hit.soundKey).slice(-1)[0];
-  if(soundEvent){const ax=p.x-soundEvent.x,az=p.z-soundEvent.z,al=Math.hypot(ax,az)||1;ud._npcSoundBearing={x:ax/al,z:az/al,sourceX:soundEvent.x,sourceZ:soundEvent.z,time:soundEvent.time};}
+  if(soundEvent){const ax=p.x-soundEvent.x,az=p.z-soundEvent.z,al=Math.hypot(ax,az)||1,bx=best.nx*.65+(ax/al)*.35,bz=best.nz*.65+(az/al)*.35,bl=Math.hypot(bx,bz)||1;best.nx=bx/bl;best.nz=bz/bl;ud._npcSoundBearing={x:ax/al,z:az/al,sourceX:soundEvent.x,sourceZ:soundEvent.z,time:soundEvent.time};}
  }
  if(!best){
   ud._sensorTangentLock=null;
