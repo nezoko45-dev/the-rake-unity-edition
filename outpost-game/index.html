@@ -285,6 +285,25 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  if(rawOnMask){lock.maskHitFrames=(lock.maskHitFrames||0)+1;lock.maskMissFrames=0;if(lock.maskHitFrames>=2)lock.maskOn=true}
  else{lock.maskMissFrames=(lock.maskMissFrames||0)+1;lock.maskHitFrames=0;if(lock.maskMissFrames>=4)lock.maskOn=false}
  const underfoot=lock.maskOn;
+ if(underfoot){
+  let candidateMemory=ud.rakeCandidateMemory;
+  const candidateReached=candidateMemory&&Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z)<.38;
+  if(!candidateMemory||candidateReached){
+   const next=rakeCandidateWaypoint(actor,navGoal,agentRadius);
+   if(next)candidateMemory=ud.rakeCandidateMemory={x:next.x,z:next.z,tx:navGoal.x,tz:navGoal.z,time:performance.now()};
+   else candidateMemory=ud.rakeCandidateMemory=null;
+  }
+  if(candidateMemory){
+   const wx=candidateMemory.x-p.x,wz=candidateMemory.z-p.z,waypointDistance=Math.hypot(wx,wz),candidateStep=Math.min(speed*frameDt,distance,waypointDistance);
+   ud.rakeSelectedCandidate={x:candidateMemory.x,z:candidateMemory.z,y:firetowerGroundHeight(candidateMemory.x,candidateMemory.z)};updateRakeCandidateGizmo(actor);
+   if(candidateStep>.001){const candidateYaw=Math.atan2(wx,wz),nx=p.x+Math.sin(candidateYaw)*candidateStep,nz=p.z+Math.cos(candidateYaw)*candidateStep,ny=firetowerGroundHeight(nx,nz);
+    if(rakeMaskTargetRayClear(p.x,p.z,nx,nz,firetowerGroundHeight(p.x,p.z))&&rakeFloorMaskSegmentClear(actor,candidateYaw,candidateStep)&&rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)&&!firetowerBeamBlocks(nx,nz,ny,agentRadius,1.9)){
+     p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=candidateYaw;group.rotation.y=candidateYaw;actor.steerX=Math.sin(candidateYaw);actor.steerZ=Math.cos(candidateYaw);ud.rakeNavigationMode='OBJECT_CANDIDATE_LOCKED_UNTIL_REACHED';return true;
+    }
+   }
+   ud.rakeNavigationMode='OBJECT_CANDIDATE_LOCKED_BLOCKED';return false;
+  }
+ }
  // If already off the mask, recover toward the nearest surviving walkable patch.
  // Keep one recovery heading until geometric mask membership is restored.
  if(!underfoot){
@@ -298,19 +317,19 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   const candidateReached=candidateMemory&&Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z)<.38;
   const candidateBlocked=candidateMemory&&(!rakeMaskTargetRayClear(p.x,p.z,candidateMemory.x,candidateMemory.z,firetowerGroundHeight(p.x,p.z))||!rakeCandidateSegmentClear(p.x,p.z,candidateMemory.x,candidateMemory.z,agentRadius,group.position.y||0));
   const candidateTargetShift=candidateMemory?Math.hypot(navGoal.x-candidateMemory.tx,navGoal.z-candidateMemory.tz):Infinity;
-  if(!candidateMemory||candidateReached||candidateBlocked||candidateTargetShift>2.25||now-candidateMemory.time>1100){
+  if(!candidateMemory||candidateReached){
    const next=rakeCandidateWaypoint(actor,navGoal,agentRadius);
    if(!next){ud.rakeCandidateMemory=null;const headings=[0,18,-18,36,-36,58,-58,82,-82,110,-110,145,-145,180],base=targetYaw;let best=null,bestScore=-Infinity;for(const degrees of headings){const yaw=base+degrees*Math.PI/180,nx=p.x+Math.sin(yaw)*step,nz=p.z+Math.cos(yaw)*step,ny=firetowerGroundHeight(nx,nz);if(!rakeMaskTargetRayClear(p.x,p.z,nx,nz,firetowerGroundHeight(p.x,p.z))||!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||firetowerBeamBlocks(nx,nz,ny,agentRadius,1.9))continue;const score=Math.cos(degrees*Math.PI/180);if(score>bestScore){bestScore=score;best={yaw,nx,nz}}}if(!best){ud.rakeNavigationMode='target-fallback-blocked';return false}p.x=best.nx;p.z=best.nz;group.position.x=best.nx;group.position.z=best.nz;actor.heading=best.yaw;group.rotation.y=best.yaw;actor.steerX=Math.sin(best.yaw);actor.steerZ=Math.cos(best.yaw);ud.rakeNavigationMode='target-fallback-no-candidate';return true;}
    candidateMemory=ud.rakeCandidateMemory={x:next.x,z:next.z,tx:navGoal.x,tz:navGoal.z,time:now};
   }
   ud.rakeSelectedCandidate={x:candidateMemory.x,z:candidateMemory.z,y:firetowerGroundHeight(candidateMemory.x,candidateMemory.z)};
   updateRakeCandidateGizmo(actor);
-  const candidateYaw=Math.atan2(candidateMemory.x-p.x,candidateMemory.z-p.z),candidateStep=step;
+  const candidateYaw=Math.atan2(candidateMemory.x-p.x,candidateMemory.z-p.z),candidateStep=Math.min(step,Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z));
   const candidateX=p.x+Math.sin(candidateYaw)*candidateStep,candidateZ=p.z+Math.cos(candidateYaw)*candidateStep,candidateY=firetowerGroundHeight(candidateX,candidateZ);
   if(candidateStep>.001&&rakeMaskTargetRayClear(p.x,p.z,candidateX,candidateZ,firetowerGroundHeight(p.x,p.z))&&rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&!firetowerBeamBlocks(candidateX,candidateZ,candidateY,agentRadius,1.9)){
    p.x=candidateX;p.z=candidateZ;group.position.x=candidateX;group.position.z=candidateZ;actor.heading=candidateYaw;group.rotation.y=candidateYaw;actor.steerX=Math.sin(candidateYaw);actor.steerZ=Math.cos(candidateYaw);ud.rakeNavigationMode='OBJECT_CANDIDATE_MEMORY';return true;
   }
-  ud.rakeCandidateMemory=null;ud.rakeNavigationMode='candidate-replan';
+  ud.rakeNavigationMode='candidate-locked-blocked';
   return false;
   /* legacy tangent branch retained below but is no longer reached */
 ud.rakeNavigationMode='off-mask-recovery-blocked';return false;
