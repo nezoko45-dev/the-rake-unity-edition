@@ -4,7 +4,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:210px;line-height:1.6}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.6}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509e8;z-index:5;text-align:center}#panel{max-width:520px;padding:30px}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
-<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · FOLLOW-THE-GAP · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: Follow-the-Gap steering · G steering gizmo<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
+<body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · OBJECT-FIELD STEERING · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: Object-Field Steering · G steering gizmo<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: ENDLESS FOREST</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER ENDLESS FOREST</button></div></div>
 <script type="module">
 import * as THREE from 'three';
@@ -554,68 +554,70 @@ function scoreRake360Midpoint(actor,goal,dt,speed=7,agentRadius=.55){
 function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(fd<=0||distance<.82)return false;
- // Follow-the-Gap: scan a wide forward field, convert obstacles into blocked
- // lidar sectors, then steer through the best continuous opening.
- const goalYaw=Math.atan2(dx,dz),scan=ud._followGapScan,now=elapsed;
- let ranges,scanYaw;
- if(scan&&now-scan.time<.12&&Math.hypot(scan.x-p.x,scan.z-p.z)<.9){
-  ranges=scan.ranges;scanYaw=scan.yaw;
- }else{
-  const rayCount=151,halfFov=THREE.MathUtils.degToRad(150),maxRange=11,rayStep=.35;
-  ranges=new Float32Array(rayCount);scanYaw=goalYaw;
-  for(let i=0;i<rayCount;i++){
-   const rel=-halfFov+(i/(rayCount-1))*halfFov*2,yaw=scanYaw+rel,vx=Math.sin(yaw),vz=Math.cos(yaw);
-   let clear=maxRange;
-   for(let d=.4;d<=maxRange;d+=rayStep){
-    const x=p.x+vx*d,z=p.z+vz*d;
-    if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),radius,1.9)){
-     clear=Math.max(0,d-rayStep);break;
-    }
-   }
-   ranges[i]=clear;
-  }
-  ud._followGapScan={time:now,x:p.x,z:p.z,yaw:scanYaw,ranges};
+ if(fd<=0||distance<.82){ud.rakeNavigationMode='OBJECT_FIELD_ARRIVED';return false}
+ const gx=dx/distance,gz=dz/distance;
+ // Object-Field Steering (OFS): every registered obstacle contributes a
+ // continuous repulsion field based on its real footprint/radius. A tangent
+ // component guides the Rake around an object's side instead of stopping at it.
+ const nearby=rakeNearbyObstacles(p.x-10,p.z-10,p.x+10,p.z+10,1);
+ let fx=gx*2.8,fz=gz*2.8,nearest=Infinity,pressure=0;
+ const sideBias=ud._objectFieldSide||1;
+ for(const o of nearby){
+  const ox=p.x-o.x,oz=p.z-o.z,d=Math.hypot(ox,oz)||.001;
+  const avoid=rakeObstacleAvoidRadius(o,radius),clearance=d-avoid;
+  if(clearance>7.5)continue;
+  nearest=Math.min(nearest,clearance);
+  const weight=THREE.MathUtils.clamp((7.5-clearance)/7.5,0,1);
+  const strength=weight*weight*4.8;
+  const nx=ox/d,nz=oz/d,tx=-nz,tz=nx;
+  const leftAlign=tx*gx+tz*gz,rightAlign=-leftAlign;
+  const chosenSide=leftAlign>=rightAlign?1:-1;
+  const tangentSide=clearance<2.1?(ud._objectFieldSide||chosenSide):chosenSide;
+  fx+=nx*strength+tx*tangentSide*weight*2.15;
+  fz+=nz*strength+tz*tangentSide*weight*2.15;
+  pressure=Math.max(pressure,weight);
+  if(clearance<1.4)ud._objectFieldSide=tangentSide;
  }
- const minOpenRange=2.25,free=ranges.map(v=>v>=minOpenRange),gaps=[];
- let begin=-1;
- for(let i=0;i<=free.length;i++){
-  if(i<free.length&&free[i]){if(begin<0)begin=i}
-  else if(begin>=0){if(i-begin>=3)gaps.push({start:begin,end:i-1,width:i-begin});begin=-1}
+ // Keep momentum stable while allowing the field to bend the route smoothly.
+ const mag=Math.hypot(fx,fz)||1;
+ fx/=mag;fz/=mag;
+ const heading=Number.isFinite(actor.heading)?actor.heading:(group.rotation?.y||0);
+ const hx=Math.sin(heading),hz=Math.cos(heading);
+ const inertia=THREE.MathUtils.clamp(.12+(hx*fx+hz*fz)*.12,.08,.24);
+ let vx=fx*(1-inertia)+hx*inertia,vz=fz*(1-inertia)+hz*inertia;
+ let vn=Math.hypot(vx,vz)||1;vx/=vn;vz/=vn;
+ const step=Math.min(speed*fd,Math.max(0,distance-.82));
+ if(step<=.0001)return false;
+ // Test the field direction and small deterministic side-bias alternatives
+ // against the same object registry. These are movement candidates, not rays.
+ const candidates=[
+  [vx,vz],
+  [vx*.82+(-vz)*.42,vz*.82+vx*.42],
+  [vx*.82-(-vz)*.42,vz*.82-vx*.42],
+  [gx*.72+(-gz)*.62,gz*.72+gx*.62],
+  [gx*.72-(-gz)*.62,gz*.72-gx*.62]
+ ];
+ let chosen=null;
+ for(let i=0;i<candidates.length;i++){
+  let [cx,cz]=candidates[i],cn=Math.hypot(cx,cz)||1;cx/=cn;cz/=cn;
+  const nx=p.x+cx*step,nz=p.z+cz*step;
+  if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,radius,group.position.y||0))continue;
+  const progress=(nx-p.x)*gx+(nz-p.z)*gz;
+  const headingFit=cx*hx+cz*hz;
+  const score=progress*1.7+headingFit*.18-(i>0?i*.025:0);
+  if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
- let best=null,bestScore=-Infinity;
- const halfFov=THREE.MathUtils.degToRad(150);
- for(const gap of gaps){
-  const center=(gap.start+gap.end)*.5;
-  // Evaluate several headings inside each opening; prefer goal progress while
-  // rewarding broad gaps and long clear distance.
-  const candidates=[gap.start,Math.round(center),gap.end,Math.round((gap.start+center)*.5),Math.round((center+gap.end)*.5)];
-  for(const index of candidates){
-   const rel=-halfFov+(index/(ranges.length-1))*halfFov*2,yaw=scanYaw+rel,alignment=Math.cos(yaw-goalYaw),clearance=ranges[index];
-   const score=alignment*3.2+Math.min(clearance,9)*.19+Math.min(gap.width,30)*.035-Math.abs(rel)*.12;
-   if(score>bestScore){bestScore=score;best={yaw,range:clearance,gapWidth:gap.width,index}}
-  }
+ if(!chosen){
+  ud.rakeNavigationMode='OBJECT_FIELD_BLOCKED';
+  return false;
  }
- if(!best){
-  // If every opening is narrow, choose the safest scanned direction that still
-  // makes forward progress toward the target.
-  for(let i=0;i<ranges.length;i++){
-   const rel=-halfFov+(i/(ranges.length-1))*halfFov*2,yaw=scanYaw+rel,alignment=Math.cos(yaw-goalYaw);
-   const score=alignment*2.8+ranges[i]*.24;
-   if(ranges[i]>.8&&score>bestScore){bestScore=score;best={yaw,range:ranges[i],gapWidth:0,index:i}}
-  }
- }
- if(!best){ud.rakeNavigationMode='FOLLOW_GAP_NO_OPENING';return false}
- const step=Math.min(speed*fd,Math.max(0,distance-.82),Math.max(0,best.range-.42));
- if(step<=.0001){ud.rakeNavigationMode='FOLLOW_GAP_BLOCKED';return false}
- const mx=Math.sin(best.yaw)*step,mz=Math.cos(best.yaw)*step;
- if(!rakeCandidateSegmentClear(p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){
-  ud._followGapScan=null;ud.rakeNavigationMode='FOLLOW_GAP_RESCAN';return false;
- }
+ const mx=chosen.x*step,mz=chosen.z*step;
  p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;
- actor.heading=best.yaw;group.rotation.y=best.yaw;actor.steerX=Math.sin(best.yaw);actor.steerZ=Math.cos(best.yaw);
- ud.followGapRange=best.range;ud.followGapWidth=best.gapWidth;ud.rakeNavigationMode='FOLLOW_THE_GAP';
- updatePerlinGizmo(group,actor.steerX,actor.steerZ);
+ actor.heading=Math.atan2(chosen.x,chosen.z);group.rotation.y=actor.heading;
+ actor.steerX=chosen.x;actor.steerZ=chosen.z;
+ ud.objectFieldPressure=pressure;ud.objectFieldNearestClearance=nearest;
+ ud.rakeNavigationMode='OBJECT_FIELD_STEERING';
+ updatePerlinGizmo(group,chosen.x,chosen.z);
  return true;
 }
 function updateRake(dt){
@@ -682,6 +684,6 @@ function updatePlayer(dt){
 updateChunks();
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks();updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyFiretowerGravity(a,dt);if(rake)applyFiretowerGravity({group:rake},dt);if(rakeMixer)rakeMixer.update(dt);updateRakeLegWalk(dt);player.pos=controls.getObject().position;document.getElementById('stats').textContent='HP '+player.hp+' · Survivors '+allies.filter(a=>a.alive).length;document.getElementById('survivors').textContent='SURVIVORS · '+allies.filter(a=>a.alive).length+' alive';const navData=rake?.userData||{},navMode=navData.rakeNavigationMode||'';
 const navLabel=navMode==='PERLIN_CHAOS_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
-document.getElementById('rakeNav').textContent='NAV · INDEPENDENT RAYS · '+navLabel;}renderer.render(scene,camera)}tick();
+document.getElementById('rakeNav').textContent='NAV · OBJECT-FIELD · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
