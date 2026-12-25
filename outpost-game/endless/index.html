@@ -126,13 +126,11 @@ function survivorRaySegmentClear(ax,az,bx,bz,radius,baseY){
  return true;
 }
 function rakeActorSegmentClear(actor,ax,az,bx,bz,radius,baseY){
- return actor.group===rake?rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY):survivorRaySegmentClear(ax,az,bx,bz,radius,baseY);
+ // NPC movement is sensor-steered, never collision-blocked.
+ return true;
 }
 function rakeCandidateSegmentClear(ax,az,bx,bz,radius,baseY){
- // The blue floor mask/navmesh has been removed. Do not reject movement
- // because of its stale walkable flag or bounds; validate real solids only.
- const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.35));
- for(let i=1;i<=steps;i++){const t=i/steps,x=ax+(bx-ax)*t,z=az+(bz-az)*t;if(!obstacleClear(x,z,radius)||firetowerBeamBlocks(x,z,firetowerGroundHeight(x,z),radius,1.9))return false}
+ // NPC route selection does not perform physical collision checks.
  return true;
 }
 const rakeSampleGeometry=new THREE.SphereGeometry(.13,6,5);const rakeSampleMaterial=new THREE.MeshBasicMaterial({color:0x39f4d0,depthTest:false});let rakeSampleGizmosVisible=false;
@@ -426,21 +424,19 @@ function togglePerlinGizmos(){
 document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);if(fd<=0||distance<.65)return false;
- const seed=ud.perlinSeed||(ud.perlinSeed=2166136261),forward=Math.atan2(dx,dz),look=Math.min(6.5,Math.max(3,distance));
- const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
-  const signed=degrees===0?0:degrees*side,yaw=forward+signed*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
-  if(!rakeActorSegmentClear(actor,p.x,p.z,ex,ez,radius,group.position.y||0))continue;
-  const noise=rakePerlinNoise(ex*.17+elapsed*.025,ez*.17-elapsed*.025,seed|0),alignment=(vx*dx+vz*dz)/distance,score=alignment*2.2+noise*1.05-Math.abs(signed)*.0007;
-  if(score>bestScore)bestScore=score,best={vx,vz,noise,degrees:signed};
- }return best};
- let side=ud._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._perlinSide=side}
- if(!best){ud.rakeNavigationMode='PERLIN_NO_CLEAR_DIRECTION';return false}
- const step=Math.min(speed*fd,Math.max(0,distance-.65)),mx=best.vx*step,mz=best.vz*step;
- if(step<=.0001||!rakeActorSegmentClear(actor,p.x,p.z,p.x+mx,p.z+mz,radius,group.position.y||0)){ud.rakeNavigationMode='PERLIN_STEP_BLOCKED';return false}
- p.x+=mx;p.z+=mz;group.position.x=p.x;group.position.z=p.z;group.rotation.y=Math.atan2(best.vx,best.vz);
- ud.rakeNoiseValue=best.noise;ud.rakeNoiseTurn=best.degrees;updatePerlinGizmo(group,best.vx,best.vz);ud.rakeNavigationMode='PERLIN_NOISE_STEERING';
- group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ if(fd<=0||distance<.65)return false;
+ // Same 0.3m body sensor spheres as the Rake. No movement collision checks:
+ // sensors detect nearby object bounds and steer the survivor around them.
+ const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius);
+ const step=Math.min(speed*fd,Math.max(0,distance-.65),d.waypointDistance||Infinity);
+ if(step<=.0001)return false;
+ p.x+=d.x*step;p.z+=d.z*step;group.position.x=p.x;group.position.z=p.z;
+ const yaw=Math.atan2(d.x,d.z);group.rotation.y=yaw;actor.heading=yaw;
+ actor.steerX=d.x;actor.steerZ=d.z;ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'BODY_SENSOR_DIRECT';
+ ud.collisionResolved=false;updatePerlinGizmo(group,d.x,d.z);
+ group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;
+ return true;
 }
 function damage(victim,amount){
  if(!victim||!victim.alive)return;
