@@ -823,4 +823,85 @@ const navLabel=navMode==='TANGENT_SENSOR_STEERING'?'CURL-NOISE STEERING':navMode
 document.getElementById('rakeNav').textContent='NAV · OBJECT-FIELD · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
-function directTargetSteer(root,targetX,targetZ,radius,hits){const p=root?.position,dx=targetX-(p?.x||0),dz=targetZ-(p?.z||0),dist=Math.hypot(dx,dz);if(dist<.001)return {x:0,z:0,branch:false,obstacleContact:false,waypointDistance:dist};return {x:dx/dist,z:dz/dist,branch:false,obstacleContact:false,waypointDistance:dist};}
+function npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits){
+ const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
+ if(!p||!ud)return {x:0,z:0,branch:false,obstacleContact:false,waypointDistance:0};
+ const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return {x:0,z:0,branch:false,obstacleContact:false,waypointDistance:dist};
+ const now=performance.now(),yaw=root.rotation?.y||0,cached=ud._bodyFrustumSteer;
+ if(cached&&now-cached.at<85&&Math.hypot(cached.px-p.x,cached.pz-p.z)<.28&&Math.hypot(cached.tx-targetX,cached.tz-targetZ)<.4&&Math.abs(Math.atan2(Math.sin(yaw-cached.yaw),Math.cos(yaw-cached.yaw)))<.14)return cached.result;
+ let rig=ud._distributedBodySensors;
+ if(!rig){
+  const sensorGroup=new THREE.Group();sensorGroup.name='Invisible 0.2m distributed NPC body sensors';sensorGroup.visible=false;
+  const geometry=new THREE.SphereGeometry(.1,6,4),material=new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false});
+  let bodyHeight=2.05;
+  try{root.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(root);const measured=bounds.max.y-bounds.min.y;if(Number.isFinite(measured)&&measured>.5)bodyHeight=THREE.MathUtils.clamp(measured,1.5,3.8)}catch(e){}
+  const offsets=[];
+  for(let row=0;row<5;row++){
+   const y=bodyHeight*(.08+row*.21);
+   for(const [x,z] of [[0,-.16],[.16,0],[0,.16],[-.16,0]]){
+    const offset=new THREE.Vector3(x,y,z);offsets.push(offset);
+    const sphere=new THREE.Mesh(geometry,material);sphere.position.copy(offset);sphere.frustumCulled=false;sphere.userData.sensorRadius=.1;sensorGroup.add(sphere);
+   }
+  }
+  root.add(sensorGroup);
+  const cameras=[],frustums=[];
+  for(let i=0;i<offsets.length;i++)for(let d=0;d<4;d++){
+   const camera=new THREE.PerspectiveCamera(105,1.15,.05,5.8);camera.name='Invisible NPC sensor frustum';camera.updateProjectionMatrix();cameras.push(camera);frustums.push(new THREE.Frustum());
+  }
+  rig=ud._distributedBodySensors={sensorGroup,offsets,cameras,frustums,projectionView:new THREE.Matrix4(),worldSensor:new THREE.Vector3(),bodyHeight};
+ }
+ root.updateMatrixWorld(true);
+ const detected=[],source=Array.isArray(hits)?hits:[];
+ const boxes=[];
+ for(const h of source){
+  if(!h)continue;
+  const cx=Number.isFinite(h.x)?h.x:(h.minX+h.maxX)*.5,cz=Number.isFinite(h.z)?h.z:(h.minZ+h.maxZ)*.5;
+  const hx=Number.isFinite(h.halfX)?h.halfX:Math.max(.05,((h.maxX??cx)-(h.minX??cx))*.5);
+  const hz=Number.isFinite(h.halfZ)?h.halfZ:Math.max(.05,((h.maxZ??cz)-(h.minZ??cz))*.5);
+  if(!Number.isFinite(cx)||!Number.isFinite(cz))continue;
+  const box=new THREE.Box3(new THREE.Vector3(Number.isFinite(h.minX)?h.minX:cx-hx,Number.isFinite(h.minY)?h.minY:0,Number.isFinite(h.minZ)?h.minZ:cz-hz),new THREE.Vector3(Number.isFinite(h.maxX)?h.maxX:cx+hx,Number.isFinite(h.maxY)?h.maxY:4.5,Number.isFinite(h.maxZ)?h.maxZ:cz+hz));
+  boxes.push({box,x:cx,z:cz,halfX:hx,halfZ:hz});
+ }
+ const dirs=[0,Math.PI*.5,Math.PI,Math.PI*1.5],rigCount=rig.offsets.length;
+ for(let i=0;i<rigCount;i++){
+  const world=rig.worldSensor.copy(rig.offsets[i]);root.localToWorld(world);
+  for(let d=0;d<4;d++){
+   const index=i*4+d,cam=rig.cameras[index];cam.position.copy(world);cam.rotation.set(0,yaw+dirs[d],0,'YXZ');cam.updateMatrixWorld(true);
+   rig.projectionView.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);rig.frustums[index].setFromProjectionMatrix(rig.projectionView);
+  }
+ }
+ for(const item of boxes){
+  for(const frustum of rig.frustums)if(frustum.intersectsBox(item.box)){detected.push(item);break;}
+ }
+ let result;
+ if(!detected.length){
+  const inv=1/dist;result={x:dx*inv,z:dz*inv,branch:false,obstacleContact:false,waypointDistance:dist,detectedObstacles:0,sensorCount:rig.offsets.length,frustumCount:rig.frustums.length};
+ }else{
+  const gx=dx/dist,gz=dz/dist,prior=ud._distributedHeading||{x:gx,z:gz},probe=Math.min(2.4,Math.max(1.2,dist)),pad=Math.max(.1,radius||.4)+.12;
+  let best=null,bestScore=-Infinity;
+  for(let i=0;i<32;i++){
+   const a=i*Math.PI*2/32,cx=Math.cos(a),cz=Math.sin(a);let clear=true,minGap=2;
+   for(let step=1;step<=6&&clear;step++){
+    const t=probe*step/6,x=p.x+cx*t,z=p.z+cz*t;
+    for(const item of detected){
+     const minX=item.x-item.halfX-pad,maxX=item.x+item.halfX+pad,minZ=item.z-item.halfZ-pad,maxZ=item.z+item.halfZ+pad;
+     if(x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ){clear=false;break;}
+     const qx=THREE.MathUtils.clamp(x,item.x-item.halfX,item.x+item.halfX),qz=THREE.MathUtils.clamp(z,item.z-item.halfZ,item.z+item.halfZ);
+     minGap=Math.min(minGap,Math.hypot(x-qx,z-qz)-pad);
+    }
+   }
+   if(!clear)continue;
+   const goalAlign=cx*gx+cz*gz,continuity=cx*prior.x+cz*prior.z,progress=(dist-Math.hypot(targetX-(p.x+cx*probe),targetZ-(p.z+cz*probe)))/probe;
+   const score=goalAlign*1.55+progress*.95+continuity*.18+THREE.MathUtils.clamp(minGap,0,1.5)*.22;
+   if(score>bestScore){bestScore=score;best={x:cx,z:cz};}
+  }
+  if(best){const len=Math.hypot(best.x,best.z)||1;result={x:best.x/len,z:best.z/len,branch:true,obstacleContact:false,waypointDistance:dist,detectedObstacles:detected.length,sensorCount:rig.offsets.length,frustumCount:rig.frustums.length};ud._distributedHeading={x:result.x,z:result.z};}
+  else result={x:gx,z:gz,branch:true,obstacleContact:true,waypointDistance:Math.min(dist,.7),detectedObstacles:detected.length,sensorCount:rig.offsets.length,frustumCount:rig.frustums.length};
+ }
+ ud._bodySensorDiagnostics={sensorCount:rig.offsets.length,frustumCount:rig.frustums.length,detectedObstacles:detected.length,mode:detected.length?'FRUSTUM_ALTERNATE_DIRECTION':'DIRECT'};
+ ud._bodyFrustumSteer={at:now,px:p.x,pz:p.z,tx:targetX,tz:targetZ,yaw,result};
+ return result;
+}
+function directTargetSteer(root,targetX,targetZ,radius,hits){return npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits);}
+
