@@ -602,24 +602,10 @@ function ensureRakeSteeringSphere(actor,radius=.55){
  const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}const anchor=ud._sphereEdgeLock?.anchor;ud._steeringSphere.position.set(anchor?anchor.x-group.position.x:0,0,anchor?anchor.z-group.position.z:0);ud._steeringSphere.scale.set(.7,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 
-const NPC_VISION_WIDTH=160,NPC_VISION_HEIGHT=96;
-const npcVisionCanvas=document.createElement('canvas');
-npcVisionCanvas.width=NPC_VISION_WIDTH;npcVisionCanvas.height=NPC_VISION_HEIGHT;
-const npcVisionContext=npcVisionCanvas.getContext('2d',{willReadFrequently:true});
-let npcVisionModelPromise=null;
-
-let npcVisionFrustumsVisible=false;
-const npcVisionFrustumHelpers=new Set();
-addEventListener('keydown',e=>{
- if(e.code==='KeyH'&&!e.repeat){
-  npcVisionFrustumsVisible=!npcVisionFrustumsVisible;
-  for(const helper of npcVisionFrustumHelpers)helper.visible=npcVisionFrustumsVisible;
- }
-});
 function updateNPCVisionFrustumGizmos(root){
  root.updateMatrixWorld(true);
  const ud=root.userData||(root.userData={});
- const cameras=ud._npcVisionCameras||[];
+ const cameras=[];
  if(!ud._npcVisionFrustumHelpers){
   ud._npcVisionFrustumHelpers=cameras.map(cam=>{
    const helper=new THREE.CameraHelper(cam);
@@ -704,141 +690,7 @@ function npcUpdateFloorMaskSensor(root){
  }else ud._npcFloorMaskRecovery=null;
 }
 
-function ensureNPCVisionCamera(root){
- const ud=root.userData||(root.userData={});
- if(!ud._npcVisionCameras||ud._npcVisionCameras.length!==3){
-  // Three forward-facing eyes: left, center, and right.
-  const angles=[-.48,0,.48];
-  ud._npcVisionCameras=angles.map((yaw,index)=>{
-   const cam=new THREE.PerspectiveCamera(92,NPC_VISION_WIDTH/NPC_VISION_HEIGHT,.08,24);
-   cam.name=['NPC left visual eye','NPC center visual eye','NPC right visual eye'][index];
-   cam.position.set(0,1.45,0);
-   cam.rotation.set(0,Math.PI+yaw,0);
-   cam.userData.noCollision=true;cam.userData.navigationOnly=true;cam.userData.sensorOnly=true;
-   cam.userData.npcVisionEye=index;
-   cam.visible=false;root.add(cam);
-   return cam;
-  });
- }
- npcUpdateVisionInspection(root);
- npcUpdateFloorMaskSensor(root);
- updateNPCVisionFrustumGizmos(root);
- return ud._npcVisionCameras;
-}
 
-function npcVisionPerlin1D(x){
- const i=Math.floor(x),t=x-i,fade=t*t*t*(t*(t*6-15)+10);
- const hash=n=>{let h=Math.imul(n^0x9e3779b9,0x85ebca6b);h=Math.imul(h^(h>>>13),0xc2b2ae35);return ((h^(h>>>16))&1)?1:-1};
- const a=hash(i)*t,b=hash(i+1)*(t-1);
- return a+(b-a)*fade;
-}
-function npcUpdateVisionInspection(root){
- const ud=root.userData||{},cams=ud._npcVisionCameras||[],state=ud._npcVisionInspection;
- if(!cams.length)return;
- const bases=[-.48,0,.48],rates=[.00042,.00031,.00023],seeds=[11.7,37.3,73.9];
- if(!state){
-  cams.forEach((cam,i)=>{const base=bases[i];cam.userData.npcVisionYawOffset=base;cam.rotation.y=Math.PI+base;});
-  return;
- }
- const elapsed=Math.max(0,performance.now()-state.startedAt);
- for(let i=0;i<cams.length;i++){
-  const t=elapsed*rates[i]+seeds[i];
-  // Smooth Perlin wander replaces the constant one-way sweep. Its changing
-  // slope naturally slows, pauses, and reverses while exploring the full view.
-  const broad=npcVisionPerlin1D(t)*4*Math.PI;
-  const detail=npcVisionPerlin1D(t*2.35+seeds[i]*3.1)*.9;
-  const offset=bases[i]+broad+detail;
-  cams[i].userData.npcVisionYawOffset=offset;
-  cams[i].rotation.y=Math.PI+offset;
- }
- state.cameraNoiseRates=rates;
- state.cameraWanderAngles=cams.map(cam=>cam.userData.npcVisionYawOffset||0);
-}
-function npcVisionInspectionHold(root,objectKey){
- const ud=root.userData||(root.userData={}),now=performance.now();
- let state=ud._npcVisionInspection;
- if(!state||state.key!==objectKey){
-  if(ud._npcVisionInspectedKey===objectKey)return false;
-  state=ud._npcVisionInspection={key:objectKey,startedAt:now,activeCamera:0};
-  npcUpdateVisionInspection(root);
-  return true;
- }
- npcUpdateVisionInspection(root);
- if(now-state.startedAt<4300)return true;
- ud._npcVisionInspectedKey=objectKey;
- ud._npcVisionInspection=null;
- npcUpdateVisionInspection(root);
- return false;
-}
-function npcVisualTangentSide(root){
- const ud=root.userData||{},detections=ud._npcVisionDetections||[];
- if(!detections.length)return 0;
- let left=0,right=0;
- for(const d of detections){
-  let bearing=(d.centerX/NPC_VISION_WIDTH-.5)*1.60-(d.cameraYaw||0);
-  bearing=Math.atan2(Math.sin(bearing),Math.cos(bearing));
-  if(Math.abs(bearing)>1.35)continue;
-  const viewWeight=d.cameraIndex===1?1.15:1.0;
-  const weight=Math.max(.1,d.score)*(1-Math.min(.85,Math.abs(bearing)/1.6))*viewWeight;
-  if(bearing<-.07)left+=weight;else if(bearing>.07)right+=weight;
- }
- if(Math.abs(left-right)<.12)return 0;
- // Prefer the side with fewer detected obstacles across all three eyes.
- return left>right?-1:1;
-}
-function npcScheduleVisionScan(root){
- const ud=root.userData||(root.userData={}),now=performance.now();
- const cameras=ensureNPCVisionCamera(root);
- if(ud._npcVisionBusy||now-(ud._npcVisionLastCapture||0)<1050||window.__npcVisionCaptureBusy)return;
- if(!window.tf||!window.cocoSsd)return;
- ud._npcVisionBusy=true;ud._npcVisionLastCapture=now;window.__npcVisionCaptureBusy=true;
- (async()=>{
-  try{
-   if(!npcVisionModelPromise)npcVisionModelPromise=window.cocoSsd.load({base:'lite_mobilenet_v2'});
-   const model=await npcVisionModelPromise;
-   root.updateMatrixWorld(true);
-   const oldTarget=renderer.getRenderTarget(),oldAuto=renderer.autoClear;
-   const target=ud._npcVisionTarget||(ud._npcVisionTarget=new THREE.WebGLRenderTarget(NPC_VISION_WIDTH,NPC_VISION_HEIGHT,{depthBuffer:true,stencilBuffer:false}));
-   const allDetections=[];
-   try{
-    renderer.autoClear=true;
-    renderer.setRenderTarget(target);
-    for(let cameraIndex=0;cameraIndex<3;cameraIndex++){
-     const cam=cameras[cameraIndex];
-     renderer.setRenderTarget(target);renderer.clear();renderer.render(scene,cam);
-     const pixels=new Uint8Array(NPC_VISION_WIDTH*NPC_VISION_HEIGHT*4);
-     renderer.readRenderTargetPixels(target,0,0,NPC_VISION_WIDTH,NPC_VISION_HEIGHT,pixels);
-     const flipped=new Uint8ClampedArray(pixels.length);
-     for(let y=0;y<NPC_VISION_HEIGHT;y++)flipped.set(pixels.subarray(y*NPC_VISION_WIDTH*4,(y+1)*NPC_VISION_WIDTH*4),(NPC_VISION_HEIGHT-1-y)*NPC_VISION_WIDTH*4);
-     npcVisionContext.putImageData(new ImageData(flipped,NPC_VISION_WIDTH,NPC_VISION_HEIGHT),0,0);
-     const found=await model.detect(npcVisionCanvas,12,.42);
-     // People are excluded so players and survivor targets are never obstacle detections.
-     for(const d of found){
-      if(d.class==='person'||d.score<.42)continue;
-      allDetections.push({class:d.class,score:d.score,centerX:d.bbox[0]+d.bbox[2]*.5,centerY:d.bbox[1]+d.bbox[3]*.5,width:d.bbox[2],height:d.bbox[3],cameraIndex,cameraYaw:(cam.userData.npcVisionYawOffset||0)});
-     }
-    }
-   }finally{renderer.setRenderTarget(oldTarget);renderer.autoClear=oldAuto;}
-   ud._npcVisionDetections=allDetections;
-   ud._npcVisionLastResult=now;
-  }catch(err){ud._npcVisionError=String(err&&err.message||err);}
-  finally{ud._npcVisionBusy=false;window.__npcVisionCaptureBusy=false;}
- })();
-}
-
-function npcVisionObstacleHits(root,records,radius=.5){
- npcScheduleVisionScan(root);
- const hits=[];
- for(const b of records){
-  const qx=THREE.MathUtils.clamp(root.position.x,b.minX,b.maxX);
-  const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
-  const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
-  // Use the actor's actual movement clearance; no dome volume or contact audio.
-  if(clearance<=Math.max(.7,radius+ .45)){
-   hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
-  }
- }
- return hits;
 }
 function rakeSlideMove(position,dx,dz,radius){
  let x=position.x,z=position.z,rx=dx,rz=dz,moved=false;
@@ -998,4 +850,13 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
 const navLabel=navMode==='TANGENT_SENSOR_STEERING'?'CURL-NOISE STEERING':navMode==='simple-attacking'?'ATTACKING':navMode||'IDLE';
 document.getElementById('rakeNav').textContent='NAV · OBJECT-FIELD · '+navLabel;}renderer.render(scene,camera)}tick();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-</script></body></html>
+</script></body></htmlfunction ensureNPCVisionCamera(root){
+ const ud=root.userData||(root.userData={});
+ // The underside camera is the only remaining NPC camera.
+ npcUpdateFloorMaskSensor(root);
+ return ud._npcFloorMaskCamera||null;
+}
+function npcVisionInspectionHold(){return false;}
+function npcVisualTangentSide(){return 0;}
+
+>
