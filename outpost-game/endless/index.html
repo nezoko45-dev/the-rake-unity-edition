@@ -446,8 +446,8 @@ function rakeVelocityDisplacement(group,dirX,dirZ,speed,dt,maxDistance){
 function rakeCrowdSeparation(actor,minGap=1.45){const p=actor.pos;let x=0,z=0;for(const q of allies){if(q===actor||!q.alive)continue;const dx=p.x-q.pos.x,dz=p.z-q.pos.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<minGap){const k=(minGap-d)/d;x+=dx*k;z+=dz*k}}const n=Math.hypot(x,z);return n>1?{x:x/n,z:z/n}:{x,z}}
 function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPEED,radius=.65,targetRef=goal){
  const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
- const route=gameYukaWaypoint(group,goal.x,goal.z),moveGoal=route||goal;
- const dx=moveGoal.x-p.x,dz=moveGoal.z-p.z,distance=Math.hypot(dx,dz);
+ const candidate=npcLockedCandidateTarget(group,goal.x,goal.z,radius,obstacles,'circle');
+ const dx=candidate.x-p.x,dz=candidate.z-p.z,distance=Math.hypot(dx,dz);
  if(fd<=0||distance<.65){ud._npcMoveVelocity={x:0,z:0};return false}
  const travel=Math.min(speed*fd,Math.max(0,distance-.05));
  if(travel<=.0001)return false;
@@ -457,7 +457,7 @@ function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPE
  group.position.x=p.x;group.position.z=p.z;
  const yaw=Math.atan2(ax,az);group.rotation.y=yaw;actor.heading=yaw;
  actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);
- ud.rakeNavigationMode='DIRECT_CHASE';ud.collisionResolved=actual+1e-4<travel;
+ ud.rakeNavigationMode=candidate.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE';ud.collisionResolved=actual+1e-4<travel;
  updateTangentGizmo(group,actor.steerX,actor.steerZ);
  group.userData.survivorBeamPositionY=group.position.y;
  group.userData.survivorNavigationMode='DIRECT_CHASE';
@@ -760,14 +760,19 @@ function rakeSphereEdgeDirection(actor,gx,gz,radius){
  if(!lock||lock.key!==key){const leftX=-nz,leftZ=nx,rightX=nz,rightZ=-nx;lock=ud._sphereEdgeLock={key,o:best.o,anchor:{x:p.x,z:p.z},nx:best.d>.001?-best.ox/best.d:-gx,nz:best.d>.001?-best.oz/best.d:-gz,side:leftX*gx+leftZ*gz>=rightX*gx+rightZ*gz?1:-1}}
  const bounce=Math.max(0,Math.min(1,(5-Math.max(0,best.clearance))/5));return lock.side===1?{x:-nz,z:nx,normalX:best.d>.001?-best.ox/best.d:-gx,normalZ:best.d>.001?-best.oz/best.d:-gz,bounce}:{x:nz,z:-nx,normalX:best.d>.001?-best.ox/best.d:-gx,normalZ:best.d>.001?-best.oz/best.d:-gz,bounce};
 }function moveRakeSimple(actor,goal,dt,speed=7,radius=.55,targetRef=null){
- const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05)),dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
- if(fd<=0||dist<.82){if(dist<.82)ud._npcMoveVelocity={x:0,z:0};return false}
- const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity),move=rakeVelocityDisplacement(group,d.x,d.z,speed,fd,Math.max(.12,limit)),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
- const bx=p.x,bz=p.z;let moved=rakeSlideMove(p,move.x,move.z,radius),ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
- if(!moved||actual<.003){ud._npcMoveVelocity={x:0,z:0};ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;let best=null,scoreBest=-Infinity,step=Math.max(.12,Math.min(speed*fd,.32));for(let i=0;i<48;i++){const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a),temp={x:p.x,z:p.z};if(!rakeSlideMove(temp,vx*step,vz*step,radius))continue;const tx=temp.x-p.x,tz=temp.z-p.z,len=Math.hypot(tx,tz);if(len<.02)continue;const score=(tx*dx+tz*dz)/(len*dist)+Math.min(len,step)*.2;if(score>scoreBest){scoreBest=score;best={x:temp.x,z:temp.z}}}if(best){p.x=best.x;p.z=best.z;moved=true;ax=p.x-bx;az=p.z-bz;actual=Math.hypot(ax,az)}}
- if(!moved||actual<.002){ud.rakeNavigationMode='STUCK_RECOVERY';return false}
- npcHardSnapPositionToTrail(group,.55);group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(ax,az);group.rotation.y=actor.heading;actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';ud.collisionResolved=actual+1e-4<travel;updateTangentGizmo(group,actor.steerX,actor.steerZ);return true;
+ const p=actor.pos,group=actor.group,ud=group.userData||(group.userData={}),fd=Math.max(0,Math.min(dt,.05));
+ if(fd<=0)return false;
+ const candidate=npcLockedCandidateTarget(group,goal.x,goal.z,radius,obstacles,'circle');
+ const dx=candidate.x-p.x,dz=candidate.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
+ const travel=Math.min(speed*fd,dist-.04);if(travel<=.0001)return false;
+ const bx=p.x,bz=p.z,moved=rakeSlideMove(p,dx/dist*travel,dz/dist*travel,radius),ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
+ if(!moved||actual<.002){ud.rakeNavigationMode='CANDIDATE_BLOCKED';return false}
+ group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(ax,az);group.rotation.y=actor.heading;
+ actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);
+ ud.rakeNavigationMode=candidate.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE';ud.collisionResolved=actual+1e-4<travel;
+ updateTangentGizmo(group,actor.steerX,actor.steerZ);return true;
 }
+
 function updateRake(dt){
  if(!rake)return;
  rakeAttack=Math.max(0,rakeAttack-dt);
@@ -942,15 +947,70 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
  return {...base,x,z};
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){
- const route=gameYukaWaypoint(root,targetX,targetZ),steerTarget=route||{x:targetX,z:targetZ};
- const local=perlinSteer(root,steerTarget.x,steerTarget.z,radius,hits);
- const result=npcContinuousTrailSteer(root,steerTarget.x,steerTarget.z,local);
- const ud=root?.userData||(root&&(root.userData={}));
- if(ud)ud._yukaPathDiagnostics={active:!!route,waypoint:route?{x:route.x,z:route.z}:null,version:gameYukaNav.version};
- return {...result,yukaPathActive:!!route};
-}
 
+function npcLockedCandidateTarget(root,targetX,targetZ,radius,source,shape='circle'){
+ const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
+ if(!p||!ud)return {x:targetX,z:targetZ,locked:false};
+ const lock=ud._npcCandidateLock;
+ if(lock){
+  const remaining=Math.hypot(lock.x-p.x,lock.z-p.z);
+  if(remaining>.34)return {x:lock.x,z:lock.z,locked:true};
+  delete ud._npcCandidateLock;
+ }
+ const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
+ const distanceToObstacle=o=>{
+  if(shape==='box'){const qx=THREE.MathUtils.clamp(p.x,o.minX,o.maxX),qz=THREE.MathUtils.clamp(p.z,o.minZ,o.maxZ);return Math.hypot(p.x-qx,p.z-qz)}
+  return Math.max(0,Math.hypot(p.x-o.x,p.z-o.z)-(o.r||.7));
+ };
+ const nearby=items.filter(o=>distanceToObstacle(o)<=8);
+ ud._npcCandidateDiagnostics={detected:nearby.length,candidateCount:0,locked:false,range:8};
+ if(!nearby.length)return {x:targetX,z:targetZ,locked:false};
+ const collides=(x,z,o)=>{
+  if(shape==='box')return x>o.minX-radius&&x<o.maxX+radius&&z>o.minZ-radius&&z<o.maxZ+radius;
+  return Math.hypot(x-o.x,z-o.z)<radius+(o.r||.7);
+ };
+ const clearPoint=(x,z)=>!items.some(o=>collides(x,z,o));
+ const clearSegment=(x1,z1,x2,z2)=>{
+  const len=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(len/.22));
+  for(const o of items){
+   let startInside=collides(x1,z1,o),lastDepth=0;
+   if(startInside){
+    if(shape==='box')lastDepth=Math.min(x1-(o.minX-radius),o.maxX+radius-x1,z1-(o.minZ-radius),o.maxZ+radius-z1);
+    else lastDepth=radius+(o.r||.7)-Math.hypot(x1-o.x,z1-o.z);
+   }
+   for(let i=1;i<=steps;i++){
+    const t=i/steps,x=x1+(x2-x1)*t,z=z1+(z2-z1)*t;
+    if(!collides(x,z,o)){startInside=false;continue}
+    if(startInside&&t*len<.7){
+     let depth=shape==='box'?Math.min(x-(o.minX-radius),o.maxX+radius-x,z-(o.minZ-radius),o.maxZ+radius-z):radius+(o.r||.7)-Math.hypot(x-o.x,z-o.z);
+     if(depth<lastDepth-.002){lastDepth=depth;continue}
+    }
+    return false;
+   }
+  }
+  return true;
+ };
+ const dx=targetX-p.x,dz=targetZ-p.z,dl=Math.hypot(dx,dz)||1,ring=Math.max(1.65,radius*3.4),candidates=[];
+ for(let i=0;i<12;i++){const a=i*Math.PI/6;candidates.push({x:p.x+Math.cos(a)*ring,z:p.z+Math.sin(a)*ring,index:i})}
+ candidates.push({x:p.x+dx/dl*(ring+1.0),z:p.z+dz/dl*(ring+1.0),index:12});
+ let best=null,bestScore=Infinity;
+ for(const c of candidates){
+  if(!clearPoint(c.x,c.z)||!clearSegment(p.x,p.z,c.x,c.z))continue;
+  const toTarget=Math.hypot(targetX-c.x,targetZ-c.z),approach=Math.hypot(c.x-p.x,c.z-p.z);
+  const score=toTarget+approach*.0005;
+  if(score<bestScore){bestScore=score;best=c}
+ }
+ ud._npcCandidateDiagnostics.candidateCount=candidates.length;
+ if(!best)return {x:targetX,z:targetZ,locked:false};
+ ud._npcCandidateLock={x:best.x,z:best.z,createdAt:performance.now(),targetX,targetZ};
+ ud._npcCandidateDiagnostics.locked=true;
+ ud._npcCandidateDiagnostics.selected={x:best.x,z:best.z};
+ return {x:best.x,z:best.z,locked:true};
+}
+function directTargetSteer(root,targetX,targetZ,radius,hits){
+ const p=root?.position,dx=targetX-(p?.x||0),dz=targetZ-(p?.z||0),dist=Math.hypot(dx,dz)||1;
+ return {x:dx/dist,z:dz/dist,branch:false,obstacleContact:false,waypointDistance:Math.hypot(dx,dz),yukaPathActive:false};
+}
 
 function npcHardSnapPositionToTrail(root,maxOffset=.55){
  const p=root?.position,points=root?.userData?._continuousGroundTrail?.points;
