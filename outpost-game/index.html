@@ -249,6 +249,9 @@ function opticalFlowDesiredYaw(actor,target,dt){
  ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw:yaw};updateOpticalFlowGizmo(actor,target,yaw,risk,Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect));return yaw;
 }
 
+const RAKE_CANDIDATE_RANGE=23;let rakeCandidateGizmosVisible=false;const rakeCandidateGizmoMap=new Map();
+function rakeCandidateWaypoint(actor,goal,radius){const p=actor.pos,group=actor.group,near=rakeNearbyObstacles(p.x,p.z,p.x,p.z,RAKE_CANDIDATE_RANGE),points=[];let best=null,bestScore=Infinity;for(const o of near){const pad=rakeObstacleAvoidRadius(o,radius)+.2;for(let i=0;i<8;i++){const a=i*Math.PI/4,q={x:o.x+Math.cos(a)*pad,z:o.z+Math.sin(a)*pad},y=firetowerGroundHeight(q.x,q.z),mask=!!rakeMaskPointAt(q.x,q.z,y,.24),clear=mask&&rakeCandidateSegmentClear(p.x,p.z,q.x,q.z,radius,group.position.y||0)&&!firetowerBeamBlocks(q.x,q.z,y,radius,1.9),exit=mask&&rakeMaskTargetRayClear(q.x,q.z,goal.x,goal.z,y)&&!rakeTargetBlocker({pos:{x:q.x,z:q.z}},goal,radius),approach=Math.hypot(q.x-p.x,q.z-p.z),to=Math.hypot(goal.x-q.x,goal.z-q.z),item={x:q.x,z:q.z,y,clear,exit,score:approach+to+(exit?0:Math.min(8,to*.18))};points.push(item);if(clear&&item.score<bestScore){bestScore=item.score;best=item}}}const direct=rakeMaskTargetRayClear(p.x,p.z,goal.x,goal.z,firetowerGroundHeight(p.x,p.z))&&!rakeTargetBlocker(actor,goal,radius);if(direct){const d=Math.hypot(goal.x-p.x,goal.z-p.z),step=Math.min(1.05,d);best={x:p.x+(goal.x-p.x)/d*step,z:p.z+(goal.z-p.z)/d*step,y:firetowerGroundHeight(p.x,p.z)}}group.userData.rakeCandidatePositions=points;group.userData.rakeSelectedCandidate=best||null;return best}
+function updateRakeCandidateGizmo(actor){const group=actor?.group,ud=group?.userData;if(!group||!ud)return;let g=rakeCandidateGizmoMap.get(group);if(!g){g=new THREE.Group();scene.add(g);rakeCandidateGizmoMap.set(group,g);g.userData.dots=new THREE.Group();g.add(g.userData.dots);g.userData.selected=new THREE.Mesh(new THREE.SphereGeometry(.24,10,8),new THREE.MeshBasicMaterial({color:0x39ff91,depthTest:false}));g.add(g.userData.selected)}const dots=g.userData.dots;while(dots.children.length){const m=dots.children[0];dots.remove(m);m.geometry?.dispose();m.material?.dispose()}for(const q of ud.rakeCandidatePositions||[]){const m=new THREE.Mesh(new THREE.SphereGeometry(.11,6,5),new THREE.MeshBasicMaterial({color:q.clear?(q.exit?0x39e879:0xffc04a):0xff4545,depthTest:false}));m.position.set(q.x,q.y+.2,q.z);dots.add(m)}const pick=ud.rakeSelectedCandidate;g.userData.selected.visible=!!pick;if(pick)g.userData.selected.position.set(pick.x,pick.y+.3,pick.z);g.visible=rakeCandidateGizmosVisible}
 function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
  const frameDt=Math.min(Math.max(dt,0),.05);
  if(!frameDt||!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -270,7 +273,28 @@ function scoreRakeDirection(actor,goal,dt,speed=7,agentRadius=.55){
   if(lock.recoveryHeading===null){const nearest=rakeFindNearestRemainingMaskPoint(actor,6,goal);if(!nearest){ud.rakeNavigationMode='off-mask-no-remaining-floor';return false}lock.recoveryHeading=Math.atan2(nearest.x-p.x,nearest.z-p.z)}
   const recoveryYaw=lock.recoveryHeading,nx=p.x+Math.sin(recoveryYaw)*step,nz=p.z+Math.cos(recoveryYaw)*step;
   if(!rakeCandidateSegmentClear(p.x,p.z,nx,nz,agentRadius,group.position.y||0)||firetowerBeamBlocks(nx,nz,firetowerGroundHeight(nx,nz),agentRadius,1.9)){
-   lock.recoveryHeading=null;ud.rakeNavigationMode='off-mask-recovery-blocked';return false;
+   lock.recoveryHeading=null;
+  // Commit a remembered candidate around nearby objects instead of rebuilding a tangent heading every frame.
+  let candidateMemory=ud.rakeCandidateMemory;const now=performance.now();
+  const candidateReached=candidateMemory&&Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z)<.38;
+  const candidateBlocked=candidateMemory&&(!rakeMaskTargetRayClear(p.x,p.z,candidateMemory.x,candidateMemory.z,firetowerGroundHeight(p.x,p.z))||!rakeCandidateSegmentClear(p.x,p.z,candidateMemory.x,candidateMemory.z,agentRadius,group.position.y||0));
+  const candidateTargetShift=candidateMemory?Math.hypot(navGoal.x-candidateMemory.tx,navGoal.z-candidateMemory.tz):Infinity;
+  if(!candidateMemory||candidateReached||candidateBlocked||candidateTargetShift>2.25||now-candidateMemory.time>1100){
+   const next=rakeCandidateWaypoint(actor,navGoal,agentRadius);
+   if(!next){ud.rakeNavigationMode='candidate-no-route';return false}
+   candidateMemory=ud.rakeCandidateMemory={x:next.x,z:next.z,tx:navGoal.x,tz:navGoal.z,time:now};
+  }
+  ud.rakeSelectedCandidate={x:candidateMemory.x,z:candidateMemory.z,y:firetowerGroundHeight(candidateMemory.x,candidateMemory.z)};
+  updateRakeCandidateGizmo(actor);
+  const candidateYaw=Math.atan2(candidateMemory.x-p.x,candidateMemory.z-p.z),candidateStep=Math.min(step,Math.hypot(candidateMemory.x-p.x,candidateMemory.z-p.z));
+  const candidateX=p.x+Math.sin(candidateYaw)*candidateStep,candidateZ=p.z+Math.cos(candidateYaw)*candidateStep,candidateY=firetowerGroundHeight(candidateX,candidateZ);
+  if(candidateStep>.001&&rakeMaskTargetRayClear(p.x,p.z,candidateX,candidateZ,firetowerGroundHeight(p.x,p.z))&&rakeCandidateSegmentClear(p.x,p.z,candidateX,candidateZ,agentRadius,group.position.y||0)&&!firetowerBeamBlocks(candidateX,candidateZ,candidateY,agentRadius,1.9)){
+   p.x=candidateX;p.z=candidateZ;group.position.x=candidateX;group.position.z=candidateZ;actor.heading=candidateYaw;group.rotation.y=candidateYaw;actor.steerX=Math.sin(candidateYaw);actor.steerZ=Math.cos(candidateYaw);ud.rakeNavigationMode='OBJECT_CANDIDATE_MEMORY';return true;
+  }
+  ud.rakeCandidateMemory=null;ud.rakeNavigationMode='candidate-replan';
+  return false;
+  /* legacy tangent branch retained below but is no longer reached */
+ud.rakeNavigationMode='off-mask-recovery-blocked';return false;
   }
   p.x=nx;p.z=nz;group.position.x=nx;group.position.z=nz;actor.heading=recoveryYaw;group.rotation.y=recoveryYaw;actor.steerX=Math.sin(recoveryYaw);actor.steerZ=Math.cos(recoveryYaw);
   ud.rakeNavigationMode='off-mask-return-to-remaining-mask';
@@ -445,7 +469,7 @@ const day=new Audio(new URL('../Assets/Welcome%20to%20Whispering%20Pines.mp3',im
 function syncMusic(){const chosen=huntActive?hunt:(nightPhase?night:day);for(const a of [day,night,hunt])if(a!==chosen)a.pause();if(chosen.paused)chosen.play().catch(()=>{})}
 function setHuntMusic(v){if(v===huntActive)return;huntActive=v;if(v)hunt.currentTime=0;else hunt.pause();syncMusic()}
 function notice(t){const n=document.getElementById('notice');n.textContent=t;n.style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>n.style.display='none',2400)}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){rakeFloorMasksVisible=!rakeFloorMasksVisible;for(const mask of rakeFloorMaskMeshes){mask.visible=true;mask.material.visible=true;mask.material.transparent=true;mask.material.opacity=rakeFloorMasksVisible ? 0.32 : 0;mask.material.depthWrite=false;}notice('RAKE FLOOR MASKS '+(rakeFloorMasksVisible?'ON':'OFF'))}if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeSampleGizmosVisible=!rakeSampleGizmosVisible;for(const a of allies)for(const s of a.group.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;if(rake)for(const s of rake.userData.rakeSamples||[])if(s.mesh)s.mesh.visible=rakeSampleGizmosVisible;notice('SAMPLE GIZMOS '+(rakeSampleGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){rakeFloorMasksVisible=!rakeFloorMasksVisible;for(const mask of rakeFloorMaskMeshes){mask.visible=true;mask.material.visible=true;mask.material.transparent=true;mask.material.opacity=rakeFloorMasksVisible ? 0.32 : 0;mask.material.depthWrite=false;}notice('RAKE FLOOR MASKS '+(rakeFloorMasksVisible?'ON':'OFF'))}if(e.code==='KeyF'){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyV'&&!e.repeat)setRakeCameraGizmos(!rakeCameraFrustumsVisible);if(e.code==='KeyG'&&!e.repeat){rakeCandidateGizmosVisible=!rakeCandidateGizmosVisible;for(const g of rakeCandidateGizmoMap.values())g.visible=rakeCandidateGizmosVisible;notice('CANDIDATE GIZMOS '+(rakeCandidateGizmosVisible?'ON':'OFF'))}});addEventListener('keyup',e=>keys[e.code]=false);
 document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';controls.lock();day.play().catch(()=>{})};renderer.domElement.addEventListener('click',()=>{if(!controls.isLocked&&started)controls.lock()});controls.addEventListener('lock',()=>{started=true;syncMusic()});
 function dist(a,b){return Math.hypot(a.x-b.x,a.z-b.z)}
 function obstacleClear(x,z,r=.8){for(const o of rakeNearbyObstacles(x,z,x,z,r+3)){const dx=x-o.x,dz=z-o.z,min=rakeCutoutRadius(o,r);if(dx*dx+dz*dz<min*min)return false}return true}
