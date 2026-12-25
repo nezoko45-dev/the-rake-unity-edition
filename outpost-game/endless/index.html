@@ -604,6 +604,39 @@ function ensureRakeSteeringSphere(actor,radius=.55){
  const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}const anchor=ud._sphereEdgeLock?.anchor;ud._steeringSphere.position.set(anchor?anchor.x-group.position.x:0,0,anchor?anchor.z-group.position.z:0);ud._steeringSphere.scale.set(.7,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 
+function ensureNPCVisionCameras(root){
+ const ud=root.userData||(root.userData={});
+ if(!ud._visionCameras){
+  ud._visionCameras=[];
+  for(let i=0;i<8;i++){
+   const a=i*Math.PI/4,cam=new THREE.PerspectiveCamera(105,1,.05,8);
+   cam.name='NPC obstacle perception camera '+i;cam.position.set(Math.sin(a)*.28,.95,Math.cos(a)*.28);
+   cam.rotation.set(0,Math.PI+a,0);root.add(cam);ud._visionCameras.push(cam);
+  }
+  const up=new THREE.PerspectiveCamera(105,1,.05,8);up.name='NPC upper perception camera';up.position.set(0,1.05,0);up.rotation.set(-Math.PI/2,0,0);root.add(up);ud._visionCameras.push(up);
+  const down=new THREE.PerspectiveCamera(105,1,.05,8);down.name='NPC lower perception camera';down.position.set(0,.55,0);down.rotation.set(Math.PI/2,0,0);root.add(down);ud._visionCameras.push(down);
+ }
+ return ud._visionCameras;
+}
+function npcVisionObstacleHits(root,records){
+ const cameras=ensureNPCVisionCameras(root);root.updateMatrixWorld(true);
+ const sample=new THREE.Vector3(),hits=[];
+ for(const b of records){
+  const cx=(b.minX+b.maxX)*.5,cy=(b.minY+b.maxY)*.5,cz=(b.minZ+b.maxZ)*.5;
+  const dx=cx-root.position.x,dz=cz-root.position.z,d=Math.hypot(dx,dz);
+  if(d>8||d<.08)continue;
+  let visible=false;
+  for(const cam of cameras){
+   cam.updateMatrixWorld(true);
+   const test=(x,y,z)=>{sample.set(x,y,z).project(cam);return sample.z>=-1&&sample.z<=1&&Math.abs(sample.x)<=1.08&&Math.abs(sample.y)<=1.08};
+   if(test(cx,cy,cz)){visible=true;break}
+   for(let ix=0;ix<2&&!visible;ix++)for(let iy=0;iy<2&&!visible;iy++)for(let iz=0;iz<2&&!visible;iz++)if(test(ix?b.maxX:b.minX,iy?b.maxY:b.minY,iz?b.maxZ:b.minZ))visible=true;
+   if(visible)break;
+  }
+  if(visible)hits.push({x:cx,z:cz,d});
+ }
+ return hits;
+}
 function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const p=actor.pos,ud=actor.group.userData||(actor.group.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
@@ -611,39 +644,15 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const goalX=dx/dist,goalZ=dz/dist;
  // Invisible oversized body box: any obstacle touching one of its four sides
  // pushes the steering direction away from that contact side.
- const halfX=Math.max(.9,radius+1.25),halfZ=Math.max(.9,radius+1.25);
- // Virtual overlap sensor only: no mesh, rigid body, or collision response is created.
+ // Camera-shell perception: sensors are not rendered and have no collision bodies.
+ const visionRecords=rakeNearbyObstacles(p.x-8,p.z-8,p.x+8,p.z+8,0).map(o=>{const r=rakeObstacleAvoidRadius(o,radius);return {minX:o.x-r,maxX:o.x+r,minY:0,maxY:3,minZ:o.z-r,maxZ:o.z+r}});
  let pushX=0,pushZ=0,contacts=0;
- const addBox=(minX,maxX,minZ,maxZ)=>{
-  if(maxX<p.x-halfX||minX>p.x+halfX||maxZ<p.z-halfZ||minZ>p.z+halfZ)return;
-  const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
-  let nx=p.x-qx,nz=p.z-qz,n=Math.hypot(nx,nz);
-  if(n<1e-5){
-   const sides=[{d:p.x-minX,x:-1,z:0},{d:maxX-p.x,x:1,z:0},{d:p.z-minZ,x:0,z:-1},{d:maxZ-p.z,x:0,z:1}].sort((a,b)=>a.d-b.d);
-   nx=sides[0].x;nz=sides[0].z;n=1;
-  }
-  const sideX=nx/n,sideZ=nz/n;
-  const overlapX=Math.min(p.x+halfX,maxX)-Math.max(p.x-halfX,minX);
-  const overlapZ=Math.min(p.z+halfZ,maxZ)-Math.max(p.z-halfZ,minZ);
-  const penetration=Math.max(.05,Math.min(overlapX,overlapZ));
-  const weight=1+Math.min(2,penetration/Math.max(.1,radius));
-  pushX+=sideX*weight;pushZ+=sideZ*weight;contacts++;
- };
- const addCircle=(x,z,r)=>{
-  const ox=p.x-x,oz=p.z-z;
-  const rr=Math.max(.05,r);
-  if(Math.abs(ox)>halfX+rr||Math.abs(oz)>halfZ+rr)return;
-  let nx=ox,nz=oz,n=Math.hypot(nx,nz);
-  if(n<1e-5){
-   const sides=[{d:halfX-Math.abs(ox),x:ox<0?1:-1,z:0},{d:halfZ-Math.abs(oz),x:0,z:oz<0?1:-1}].sort((a,b)=>a.d-b.d);
-   nx=sides[0].x;nz=sides[0].z;n=1;
-  }
-  const penetration=Math.max(.05,Math.min(halfX+rr-Math.abs(ox),halfZ+rr-Math.abs(oz)));
-  const weight=1+Math.min(2,penetration/Math.max(.1,radius));
-  pushX+=nx/n*weight;pushZ+=nz/n*weight;contacts++;
- };
-for(const o of rakeNearbyObstacles(p.x-halfX-3,p.z-halfZ-3,p.x+halfX+3,p.z+halfZ+3,0))addCircle(o.x,o.z,rakeObstacleAvoidRadius(o,radius));
- const avoidLen=Math.hypot(pushX,pushZ);
+ for(const hit of npcVisionObstacleHits(actor.group,visionRecords)){
+  const ox=p.x-hit.x,oz=p.z-hit.z,n=Math.hypot(ox,oz)||1;
+  const weight=Math.max(.15,(8-hit.d)/8);
+  pushX+=ox/n*weight;pushZ+=oz/n*weight;contacts++;
+ }
+const avoidLen=Math.hypot(pushX,pushZ);
  if(avoidLen>.001){
   // Turn along the contacted box face instead of pushing straight backward into it.
   const nx=pushX/avoidLen,nz=pushZ/avoidLen;
