@@ -912,5 +912,23 @@ function npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits){
  ud._bodyFrustumSteer={at:now,px:p.x,pz:p.z,tx:targetX,tz:targetZ,yaw,result};
  return result;
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){return npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits);}
+function npcPerlinNoise2D(x,y){
+ const fade=t=>t*t*t*(t*(t*6-15)+10),hash=(ix,iy)=>{let h=(Math.imul(ix,374761393)+Math.imul(iy,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);return (h^(h>>>16))>>>0;};
+ const grad=(ix,iy,dx,dy)=>{const a=(hash(ix,iy)&7)*Math.PI/4;return Math.cos(a)*dx+Math.sin(a)*dy;};
+ const x0=Math.floor(x),y0=Math.floor(y),xf=x-x0,yf=y-y0,u=fade(xf),v=fade(yf);
+ const a=grad(x0,y0,xf,yf),b=grad(x0+1,y0,xf-1,yf),c=grad(x0,y0+1,xf,yf-1),d=grad(x0+1,y0+1,xf-1,yf-1);
+ const ab=a+(b-a)*u,cd=c+(d-c)*u;return THREE.MathUtils.clamp((ab+(cd-ab)*v)*1.65,-1,1);
+}
+function perlinSteer(root,targetX,targetZ,radius,hits){
+ const base=npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits),p=root?.position;
+ if(!p||!Number.isFinite(base.x)||!Number.isFinite(base.z))return base;
+ const goalX=targetX-p.x,goalZ=targetZ-p.z,goalLen=Math.hypot(goalX,goalZ)||1;
+ const noise=npcPerlinNoise2D(p.x*.19+(root.id%97)*.137,p.z*.19+(root.id%53)*.173);
+ const bend=base.branch?.055:.16,tx=-base.z,tz=base.x;
+ let x=base.x+tx*noise*bend,z=base.z+tz*noise*bend,len=Math.hypot(x,z)||1;
+ x/=len;z/=len;
+ root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
+ return {...base,x,z};
+}
+function directTargetSteer(root,targetX,targetZ,radius,hits){return perlinSteer(root,targetX,targetZ,radius,hits);}
 
