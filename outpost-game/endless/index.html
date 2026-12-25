@@ -449,7 +449,7 @@ function moveSurvivorWithObstacleAvoidance(actor,goal,dt,speed=SURVIVOR_MOVE_SPE
  const d=rakeBranchRaySteer(actor,goal.x,goal.z,radius),crowd=rakeCrowdSeparation(actor,1.5),steerX=d.x+crowd.x*.8,steerZ=d.z+crowd.z*.8,limit=Math.min(Math.max(0,distance-.05),d.waypointDistance||Infinity);if(limit<=.0001){ud._obstacleTangentLock=null;ud._npcMoveVelocity={x:0,z:0};return false}
  const move=rakeVelocityDisplacement(group,steerX,steerZ,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;const bx=p.x,bz=p.z;let moved=rakeSlideMove(p,move.x,move.z,radius),ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
  if(!moved||actual<.003){ud._npcMoveVelocity={x:0,z:0};ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;let best=null,scoreBest=-Infinity,step=Math.max(.12,Math.min(speed*fd,.32));for(let i=0;i<48;i++){const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a),temp={x:p.x,z:p.z};if(!rakeSlideMove(temp,vx*step,vz*step,radius))continue;const tx=temp.x-p.x,tz=temp.z-p.z,len=Math.hypot(tx,tz);if(len<.02)continue;const score=(tx*dx+tz*dz)/(len*distance)+Math.min(len,step)*.2;if(score>scoreBest){scoreBest=score;best={x:temp.x,z:temp.z}}}if(best){p.x=best.x;p.z=best.z;moved=true;ax=p.x-bx;az=p.z-bz;actual=Math.hypot(ax,az)}}
- if(!moved||actual<.002){ud.rakeNavigationMode='STUCK_RECOVERY';return false}group.position.x=p.x;group.position.z=p.z;const yaw=Math.atan2(ax,az);group.rotation.y=yaw;actor.heading=yaw;actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';ud.collisionResolved=actual+1e-4<travel;updateTangentGizmo(group,actor.steerX,actor.steerZ);group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
+ if(!moved||actual<.002){ud.rakeNavigationMode='STUCK_RECOVERY';return false}npcHardSnapPositionToTrail(group,.55);group.position.x=p.x;group.position.z=p.z;const yaw=Math.atan2(ax,az);group.rotation.y=yaw;actor.heading=yaw;actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';ud.collisionResolved=actual+1e-4<travel;updateTangentGizmo(group,actor.steerX,actor.steerZ);group.userData.survivorBeamPositionY=group.position.y;group.userData.survivorNavigationMode=ud.rakeNavigationMode;return true;
 }
 function damage(victim,amount){
  if(!victim||!victim.alive)return;
@@ -754,7 +754,7 @@ function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const bx=p.x,bz=p.z;let moved=rakeSlideMove(p,move.x,move.z,radius),ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
  if(!moved||actual<.003){ud._npcMoveVelocity={x:0,z:0};ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;let best=null,scoreBest=-Infinity,step=Math.max(.12,Math.min(speed*fd,.32));for(let i=0;i<48;i++){const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a),temp={x:p.x,z:p.z};if(!rakeSlideMove(temp,vx*step,vz*step,radius))continue;const tx=temp.x-p.x,tz=temp.z-p.z,len=Math.hypot(tx,tz);if(len<.02)continue;const score=(tx*dx+tz*dz)/(len*dist)+Math.min(len,step)*.2;if(score>scoreBest){scoreBest=score;best={x:temp.x,z:temp.z}}}if(best){p.x=best.x;p.z=best.z;moved=true;ax=p.x-bx;az=p.z-bz;actual=Math.hypot(ax,az)}}
  if(!moved||actual<.002){ud.rakeNavigationMode='STUCK_RECOVERY';return false}
- group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(ax,az);group.rotation.y=actor.heading;actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';ud.collisionResolved=actual+1e-4<travel;updateTangentGizmo(group,actor.steerX,actor.steerZ);return true;
+ npcHardSnapPositionToTrail(group,.55);group.position.x=p.x;group.position.z=p.z;actor.heading=Math.atan2(ax,az);group.rotation.y=actor.heading;actor.steerX=ax/(actual||1);actor.steerZ=az/(actual||1);ud.rakeNavigationMode=d.branch?'BODY_SENSOR_TANGENT':'VELOCITY_DIRECT';ud.collisionResolved=actual+1e-4<travel;updateTangentGizmo(group,actor.steerX,actor.steerZ);return true;
 }
 function updateRake(dt){
  if(!rake)return;
@@ -932,6 +932,25 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
 }
 function directTargetSteer(root,targetX,targetZ,radius,hits){return npcContinuousTrailSteer(root,targetX,targetZ,perlinSteer(root,targetX,targetZ,radius,hits));}
 
+
+function npcHardSnapPositionToTrail(root,maxOffset=.55){
+ const p=root?.position,points=root?.userData?._continuousGroundTrail?.points;
+ if(!p||!points||points.length<2)return false;
+ let best=null,bestD=Infinity;
+ for(let i=0;i<points.length-1;i++){
+  const a=points[i],b=points[i+1],dx=b.x-a.x,dz=b.z-a.z,ll=dx*dx+dz*dz;
+  if(ll<1e-8)continue;
+  const t=THREE.MathUtils.clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/ll,0,1);
+  const x=a.x+dx*t,z=a.z+dz*t,d=Math.hypot(p.x-x,p.z-z);
+  if(d<bestD){bestD=d;best={x,z}}
+ }
+ if(!best||bestD>maxOffset)return false;
+ // Hard positional correction: the NPC's ground-plane center is placed
+ // directly on the closest point of its own trail after collision movement.
+ p.x=best.x;p.z=best.z;
+ root.userData._trailSnapOffset=bestD;
+ return true;
+}
 function npcContinuousTrailSteer(root,targetX,targetZ,base){
  const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
  if(!p||!ud||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return base;
