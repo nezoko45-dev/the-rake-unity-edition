@@ -6,6 +6,8 @@
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head>
 <body><div id="hud"><b>THE RAKE <span style="color:#d8a25e">/ ENDLESS FOREST</span></b><div id="phase">NIGHT · HUNT</div><div id="clock">NIGHT 07:30</div><div id="stats">HP 100 · Survivors 6</div><div id="survivors">SURVIVORS · 6 alive</div><div id="rakeAI">RAKE AI · ACQUIRING</div><div id="rakeNav">NAV · OBJECT-FIELD STEERING · IDLE</div><small>ENDLESS FOREST · Survive the night.</small></div><div id="help">WASD move · Mouse look · Shift sprint · F flashlight · AI navigation: Object-Field Steering · G steering gizmo<br>Click to capture mouse · Endless procedural forest</div><div id="cross"></div><div id="notice"></div>
 <div id="overlay"><div id="panel"><h1>THE RAKE: ENDLESS FOREST</h1><p>The forest is unchanged. Night has already fallen. The Rake is loose and hunting.</p><p>Stay alert. Survivors are out there too.</p><button id="start">ENTER ENDLESS FOREST</button></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -613,6 +615,7 @@ function ensureNPCBodySensors(root){
   dome.raycast=()=>{};dome.frustumCulled=false;dome.visible=!!window.npcSensorGizmosVisible;
   root.add(dome);ud._bodySensorDome=dome;npcBodySensorMeshes.add(dome);
  }
+ ensureNPCVisionCamera(root);
  return ud._bodySensorDome;
 }
 const npcBodySensorMeshes=new Set();
@@ -645,8 +648,77 @@ function npcEmitContactSound(root,key,x,y,z){
   }
  }catch(_){}
 }
+
+const NPC_VISION_WIDTH=160,NPC_VISION_HEIGHT=96;
+const npcVisionCanvas=document.createElement('canvas');
+npcVisionCanvas.width=NPC_VISION_WIDTH;npcVisionCanvas.height=NPC_VISION_HEIGHT;
+const npcVisionContext=npcVisionCanvas.getContext('2d',{willReadFrequently:true});
+let npcVisionModelPromise=null;
+function ensureNPCVisionCamera(root){
+ const ud=root.userData||(root.userData={});
+ if(!ud._npcVisionCamera){
+  const cam=new THREE.PerspectiveCamera(92,NPC_VISION_WIDTH/NPC_VISION_HEIGHT,.08,24);
+  cam.name='NPC TensorFlow visual-scanning camera';
+  cam.position.set(0,1.45,0);
+  cam.userData.noCollision=true;cam.userData.navigationOnly=true;cam.userData.sensorOnly=true;
+  cam.visible=false;root.add(cam);ud._npcVisionCamera=cam;
+  ud._npcVisionScanPhase=Math.random()*Math.PI*2;
+ }
+ const now=performance.now();
+ const phase=now*.00072+(ud._npcVisionScanPhase||0);
+ ud._npcVisionScanYaw=Math.sin(phase)*.88;
+ ud._npcVisionScanPitch=Math.sin(now*.00043+(ud._npcVisionScanPhase||0))*.13;
+ ud._npcVisionCamera.rotation.set(ud._npcVisionScanPitch,ud._npcVisionScanYaw,0);
+ return ud._npcVisionCamera;
+}
+function npcVisualTangentSide(root){
+ const ud=root.userData||{},detections=ud._npcVisionDetections||[];
+ if(!detections.length)return 0;
+ let left=0,right=0;
+ for(const d of detections){
+  const bearing=(d.centerX/NPC_VISION_WIDTH-.5)*1.60+(ud._npcVisionCapturedYaw||0);
+  if(Math.abs(bearing)>1.15)continue;
+  const weight=Math.max(.1,d.score)*(1-Math.min(.85,Math.abs(bearing)/1.5));
+  if(bearing<-.08)left+=weight;else if(bearing>.08)right+=weight;
+ }
+ if(Math.abs(left-right)<.12)return 0;
+ // Side 1 follows the left tangent; prefer the side with fewer visual obstacles.
+ return left>right?-1:1;
+}
+function npcScheduleVisionScan(root){
+ const ud=root.userData||(root.userData={}),now=performance.now();
+ const cam=ensureNPCVisionCamera(root);
+ if(ud._npcVisionBusy||now-(ud._npcVisionLastCapture||0)<1050||window.__npcVisionCaptureBusy)return;
+ if(!window.tf||!window.cocoSsd)return;
+ ud._npcVisionBusy=true;ud._npcVisionLastCapture=now;window.__npcVisionCaptureBusy=true;
+ (async()=>{
+  try{
+   if(!npcVisionModelPromise)npcVisionModelPromise=window.cocoSsd.load({base:'lite_mobilenet_v2'});
+   const model=await npcVisionModelPromise;
+   root.updateMatrixWorld(true);
+   const oldTarget=renderer.getRenderTarget(),oldAuto=renderer.autoClear;
+   try{
+    renderer.autoClear=true;renderer.setRenderTarget(ud._npcVisionTarget||(ud._npcVisionTarget=new THREE.WebGLRenderTarget(NPC_VISION_WIDTH,NPC_VISION_HEIGHT,{depthBuffer:true,stencilBuffer:false})));
+    renderer.clear();renderer.render(scene,cam);
+    const pixels=new Uint8Array(NPC_VISION_WIDTH*NPC_VISION_HEIGHT*4);
+    renderer.readRenderTargetPixels(ud._npcVisionTarget,0,0,NPC_VISION_WIDTH,NPC_VISION_HEIGHT,pixels);
+    const flipped=new Uint8ClampedArray(pixels.length);
+    for(let y=0;y<NPC_VISION_HEIGHT;y++)flipped.set(pixels.subarray(y*NPC_VISION_WIDTH*4,(y+1)*NPC_VISION_WIDTH*4),(NPC_VISION_HEIGHT-1-y)*NPC_VISION_WIDTH*4);
+    npcVisionContext.putImageData(new ImageData(flipped,NPC_VISION_WIDTH,NPC_VISION_HEIGHT),0,0);
+   }finally{renderer.setRenderTarget(oldTarget);renderer.autoClear=oldAuto;}
+   const found=await model.detect(npcVisionCanvas,12,.42);
+   ud._npcVisionCapturedYaw=ud._npcVisionScanYaw||0;
+   // People are deliberately excluded so player/survivor targets are not treated as obstacles.
+   ud._npcVisionDetections=found.filter(d=>d.class!=='person'&&d.score>=.42).map(d=>({class:d.class,score:d.score,centerX:d.bbox[0]+d.bbox[2]*.5,centerY:d.bbox[1]+d.bbox[3]*.5,width:d.bbox[2],height:d.bbox[3]}));
+   ud._npcVisionLastResult=now;
+  }catch(err){ud._npcVisionError=String(err&&err.message||err);}
+  finally{ud._npcVisionBusy=false;window.__npcVisionCaptureBusy=false;}
+ })();
+}
+
 function npcVisionObstacleHits(root,records){
  const dome=ensureNPCBodySensors(root);root.updateMatrixWorld(true);
+ npcScheduleVisionScan(root);
  const center=dome.getWorldPosition(new THREE.Vector3());
  const scale=dome.getWorldScale(new THREE.Vector3());
  const rx=Math.abs(scale.x),ry=Math.abs(scale.y),rz=Math.abs(scale.z);
@@ -730,7 +802,7 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  if(!lock){
   const leftX=-best.nz,leftZ=best.nx,rightX=best.nz,rightZ=-best.nx;
   const leftScore=leftX*gx+leftZ*gz,rightScore=rightX*gx+rightZ*gz;
-  const side=leftScore>=rightScore?1:-1;
+  const visualSide=npcVisualTangentSide(root);const side=visualSide||(leftScore>=rightScore?1:-1);
   const tx=side===1?-best.nz:best.nz;
   const tz=side===1?best.nx:-best.nx;
   const vx=tx+best.nx*.12,vz=tz+best.nz*.12;
