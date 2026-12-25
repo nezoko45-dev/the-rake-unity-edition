@@ -599,7 +599,7 @@ function fitNPCSteeringVolume(actor,mesh,radius){
  mesh.position.copy(center);mesh.scale.set(r/sx,h/(2*sy),r/sz);
 }
 function ensureRakeSteeringSphere(actor,radius=.55){
- const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC fitted radius-and-height steering volume';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;fitNPCSteeringVolume(actor,mesh,radius);actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}ud._steeringSphere.visible=steeringSphereGizmosVisible;
+ const ud=actor.userData||(actor.userData={});if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}ud._steeringSphere.position.set(0,0,0);ud._steeringSphere.scale.set(1,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;
 }
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group,radius);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
