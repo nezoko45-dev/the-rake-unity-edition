@@ -708,6 +708,27 @@ function rakeSlideMove(position,dx,dz,radius){
  }
  if(moved){position.x=x;position.z=z}return moved;
 }
+function navmeshObjectSoundDirection(root,hits,targetX,targetZ){
+ const p=root.position,tx=targetX-p.x,tz=targetZ-p.z,tl=Math.hypot(tx,tz)||1;
+ const now=performance.now()/1000,period=1.25,pulseWidth=.24;
+ let sx=0,sz=0,total=0;
+ for(const hit of hits){
+  const ox=hit.x-p.x,oz=hit.z-p.z,d2=ox*ox+oz*oz;
+  if(d2<.16||d2>18*18)continue;
+  const d=Math.sqrt(d2),alignment=(ox*tx+oz*tz)/(d*tl);
+  if(alignment<-.28)continue;
+  // The navmesh detects this obstacle and emits a recurring event at the object's center.
+  const seed=Math.abs(Math.sin(hit.x*12.9898+hit.z*78.233)*43758.5453);
+  const phase=(seed-Math.floor(seed))*period;
+  const pulse=(now+phase)%period;
+  if(pulse>pulseWidth)continue;
+  const envelope=1-pulse/pulseWidth;
+  const weight=(.3+Math.max(0,alignment))*envelope/(1+d2*.12);
+  sx+=ox/d*weight;sz+=oz/d*weight;total+=weight;
+ }
+ const len=Math.hypot(sx,sz);
+ return total>.018&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
+}
 function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  const root=actor.group,p=actor.pos,ud=root.userData||(root.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
@@ -745,10 +766,20 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
 
  if(npcVisionInspectionHold(root,best.key))return {x:0,z:0,branch:true,obstacleContact:true,inspecting:true,waypointDistance:dist};
 
+ const sound=navmeshObjectSoundDirection(root,hits,targetX,targetZ);
  let lock=ud._obstacleTangentLock;
+ if(lock&&sound){
+  const ls=(-best.nz)*sound.x+best.nx*sound.z,rs=best.nz*sound.x-best.nx*sound.z;
+  const pulseSide=ls>=rs?1:-1;
+  if(pulseSide!==lock.side&&Math.abs(ls-rs)>.12){
+   lock.side=pulseSide;const tx=pulseSide===1?-best.nz:best.nz,tz=pulseSide===1?best.nx:-best.nx;
+   const vx=tx+best.nx*.12,vz=tz+best.nz*.12,ll=Math.hypot(vx,vz)||1;
+   lock.dirX=vx/ll;lock.dirZ=vz/ll;lock.waypointX=p.x+lock.dirX*3;lock.waypointZ=p.z+lock.dirZ*3;
+  }
+ }
  if(!lock){
   const leftX=-best.nz,leftZ=best.nx,rightX=best.nz,rightZ=-best.nx;
-  const leftScore=leftX*gx+leftZ*gz,rightScore=rightX*gx+rightZ*gz;
+  const leftScore=sound?leftX*sound.x+leftZ*sound.z:leftX*gx+leftZ*gz,rightScore=sound?rightX*sound.x+rightZ*sound.z:rightX*gx+rightZ*gz;
   const visualSide=npcVisualTangentSide(root);const side=visualSide||(leftScore>=rightScore?1:-1);
   const tx=side===1?-best.nz:best.nz;
   const tz=side===1?best.nx:-best.nx;
@@ -769,8 +800,8 @@ function rakeBranchRaySteer(actor,targetX,targetZ,radius){
  // captured tangent heading until the obstacle has cleared.
  const sx=wd>.15?wx/wd:lock.dirX;
  const sz=wd>.15?wz/wd:lock.dirZ;
- ud._visualTangentSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ};
- return {x:sx,z:sz,branch:true,obstacleContact:true,tangent:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
+ ud._visualTangentSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ,soundGuided:!!sound};
+ return {x:sx,z:sz,branch:true,obstacleContact:true,tangent:true,soundGuided:!!sound,waypointDistance:Math.max(.25,Math.min(.8,dist))};
 }
 function rakeSphereEdgeDirection(actor,gx,gz,radius){
  const group=actor.group,p=actor.pos,ud=group.userData||(group.userData={});ensureRakeSteeringSphere(group,radius);const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
