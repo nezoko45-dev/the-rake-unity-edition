@@ -88,7 +88,7 @@ function pine(x,z,h,obs,foliage,trunks){
  obs.push(record);
 }
 function makeChunk(cx,cz){
- const key=cx+','+cz;if(chunkMap.has(key))return;
+ const key=cx+','+cz;if(chunkMap.has(key))return false;
  const items=[],obs=[];
  let local=(Math.imul(cx+7919,374761393)^Math.imul(cz+104729,668265263))>>>0;
  function cr(){local=(local*1664525+1013904223)>>>0;return local/4294967296}
@@ -117,8 +117,9 @@ function makeChunk(cx,cz){
  }
  const chunk={items,obs,cx,cz};chunkMap.set(key,chunk);obstacles.push(...obs);
  for(const o of obs)obstacleMeshes.push(...(o.meshes||[]));
+ return true;
 }
-function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)makeChunk(x,z);for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);const mi=obstacleMeshes.indexOf(o);if(mi>=0)obstacleMeshes.splice(mi,1)}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);}}rebuildRakeBlueMask();}
+function updateChunks(){const playerPosition=controls.getObject().position;const centers=[{x:Math.floor(playerPosition.x/CHUNK),z:Math.floor(playerPosition.z/CHUNK)}];if(rake)centers.push({x:Math.floor(rake.position.x/CHUNK),z:Math.floor(rake.position.z/CHUNK)});let changed=false;for(const c of centers)for(let x=c.x-CHUNK_RADIUS;x<=c.x+CHUNK_RADIUS;x++)for(let z=c.z-CHUNK_RADIUS;z<=c.z+CHUNK_RADIUS;z++)if(makeChunk(x,z))changed=true;for(const [key,c] of chunkMap){const needed=centers.some(center=>Math.abs(c.cx-center.x)<=CHUNK_RADIUS+1&&Math.abs(c.cz-center.z)<=CHUNK_RADIUS+1);if(!needed){for(const o of c.items){scene.remove(o);const mi=obstacleMeshes.indexOf(o);if(mi>=0)obstacleMeshes.splice(mi,1)}for(const o of c.obs){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1);for(const mesh of o.meshes||[]){const mi=obstacleMeshes.indexOf(mesh);if(mi>=0)obstacleMeshes.splice(mi,1)}}chunkMap.delete(key);changed=true;}}if(changed)rebuildRakeBlueMask();}
 
 function scoreRakeTrianglePath(actor,goal,dt,speed=7,agentRadius=.55,targetRef=null){
  // Use the full 360-degree field of obstacle-clearance gaps. This avoids
