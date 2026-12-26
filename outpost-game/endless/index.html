@@ -985,6 +985,13 @@ function npcLockedCandidateTarget(root,targetX,targetZ,radius,source,shape='box'
   }
   for(const node of o._npcVectorNodes||[])candidates.push({...node,obstacleIndex:oi});
  }
+ const directTargetClear=clearSegment(p.x,p.z,targetX,targetZ);
+ if(directTargetClear){
+  if(ud._npcCandidateLock)delete ud._npcCandidateLock;
+  ud._npcCandidateDiagnostics={detected:nearby.length,candidateCount:candidates.length,nodeCount:candidates.length,locked:false,trackingTarget:true,range:8,sensor:'1m-dome-live',sensorY:sensorOrigin.y,lastSensorPosition:{x:sensorOrigin.x,z:sensorOrigin.z},candidates:[],selected:null};
+  npcCandidateGizmoUpdate(root,ud._npcCandidateDiagnostics);
+  return {x:targetX,z:targetZ,locked:false,trackingTarget:true};
+ }
  const lock=ud._npcCandidateLock;
  if(lock&&Math.hypot(lock.x-p.x,lock.z-p.z)>.08&&clearSegment(p.x,p.z,lock.x,lock.z)){
   ud._npcCandidateDiagnostics={detected:nearby.length,candidateCount:candidates.length,nodeCount:candidates.length,locked:true,range:8,sensor:'1m-dome-live',sensorY:sensorOrigin.y,lastSensorPosition:{x:sensorOrigin.x,z:sensorOrigin.z},candidates:candidates.map(c=>({x:c.x,z:c.z,clear:clearPoint(c.x,c.z),selected:Math.hypot(c.x-lock.x,c.z-lock.z)<.001,obstacleIndex:c.obstacleIndex,nodeIndex:c.index})),selected:{x:lock.x,z:lock.z,obstacleIndex:lock.obstacleIndex,nodeIndex:lock.nodeIndex}};
