@@ -965,7 +965,7 @@ function npcLockedCandidateTarget(root,targetX,targetZ,radius,source,shape='box'
  const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
  if(!p||!ud)return {x:targetX,z:targetZ,locked:false};
  let dome=ud._npcDomeSensor;
- if(!dome){dome=new THREE.Mesh(new THREE.SphereGeometry(.5,16,12),new THREE.MeshBasicMaterial({color:0x55dfff,wireframe:true,transparent:true,opacity:.13,depthWrite:false}));dome.name='NPC 1m spherical body-surround sensor';dome.scale.set(1,1,1);dome.position.set(0,1,0);dome.frustumCulled=false;dome.renderOrder=3;root.add(dome);ud._npcDomeSensor=dome;}
+ if(!dome){dome=new THREE.Mesh(new THREE.SphereGeometry(.5,16,12),new THREE.MeshBasicMaterial({color:0x55dfff,wireframe:true,transparent:true,opacity:.13,depthWrite:false}));dome.name='NPC 1m spherical body-surround sensor';dome.scale.set(8,8,8);dome.position.set(0,1,0);dome.frustumCulled=false;dome.renderOrder=3;root.add(dome);ud._npcDomeSensor=dome;}
  dome.position.set(0,1,0);dome.updateMatrixWorld(true);root.updateMatrixWorld(true);
  const world=dome.getWorldPosition(new THREE.Vector3()),sensorOrigin={x:world.x,y:world.y,z:world.z};
  const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
