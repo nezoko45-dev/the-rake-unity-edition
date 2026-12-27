@@ -110,37 +110,74 @@ function vectorNodeBuildRoute(p,target,obstacle,radius){
  candidates.sort((a,b)=>a.total-b.total);
  return candidates[0]||null;
 }
+function vectorNodeBuildField(actor,target,records,radius){
+ const p=actor.position,shapes=vectorNodeShapes(records),margin=5;
+ const minX=Math.min(p.x,target.x)-margin,maxX=Math.max(p.x,target.x)+margin;
+ const minZ=Math.min(p.z,target.z)-margin,maxZ=Math.max(p.z,target.z)+margin;
+ const span=Math.max(maxX-minX,maxZ-minZ),spacing=Math.max(2.4,span/22);
+ const cols=Math.max(2,Math.min(24,Math.ceil((maxX-minX)/spacing)+1));
+ const rows=Math.max(2,Math.min(24,Math.ceil((maxZ-minZ)/spacing)+1));
+ const sx=(maxX-minX)/(cols-1),sz=(maxZ-minZ)/(rows-1),nodes=[];
+ const padding=Math.max(.08,radius*.25);
+ for(let iz=0;iz<rows;iz++)for(let ix=0;ix<cols;ix++){
+  const q={x:minX+ix*sx,z:minZ+iz*sz};
+  if(vectorNodePointBlocked(q.x,q.z,shapes,padding))continue;
+  const dx=target.x-q.x,dz=target.z-q.z,len=Math.hypot(dx,dz);
+  if(len<.001){nodes.push({...q,dx:0,dz:0});continue}
+  const fx=dx/len,fz=dz/len,lx=-fz,lz=fx;
+  let blocker=null,bestAlong=Infinity;
+  for(const s of shapes){
+   if(!vectorNodeSegmentHits(q,target,s,padding))continue;
+   const rx=s.x-q.x,rz=s.z-q.z,along=rx*fx+rz*fz;
+   const halfForward=Math.abs(fx)*s.hx+Math.abs(fz)*s.hz;
+   const near=Math.max(0,along-halfForward);
+   if(near<bestAlong){bestAlong=near;blocker={...s,along,side:rx*lx+rz*lz,halfForward,halfSide:Math.abs(lx)*s.hx+Math.abs(lz)*s.hz,shapes,fx,fz,lx,lz,padding}}
+  }
+  let vx=fx,vz=fz;
+  if(blocker){
+   const route=vectorNodeBuildRoute(q,target,blocker,radius);
+   if(route){const wx=route.nodes[0].x-q.x,wz=route.nodes[0].z-q.z,wl=Math.hypot(wx,wz)||1;vx=wx/wl;vz=wz/wl}
+   else{
+    const side=blocker.side>=0?-1:1;
+    vx=fx*.35+lx*side*.94;vz=fz*.35+lz*side*.94;
+    const vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;
+   }
+  }
+  nodes.push({...q,dx:vx,dz:vz});
+ }
+ return {nodes,minX,maxX,minZ,maxZ,spacing,cols,rows,targetX:target.x,targetZ:target.z,builtAt:performance.now(),obstacleCount:shapes.length};
+}
+function vectorNodeFieldDirection(field,p,target){
+ if(!field?.nodes?.length)return null;
+ const nearest=field.nodes.map(n=>({n,d2:(n.x-p.x)**2+(n.z-p.z)**2})).sort((a,b)=>a.d2-b.d2).slice(0,4);
+ let dx=0,dz=0,total=0;
+ for(const item of nearest){const w=1/Math.max(.16,item.d2);dx+=item.n.dx*w;dz+=item.n.dz*w;total+=w}
+ if(total<=0)return null;
+ dx/=total;dz/=total;
+ const directX=target.x-p.x,directZ=target.z-p.z,directLen=Math.hypot(directX,directZ)||1;
+ const len=Math.hypot(dx,dz)||1;dx/=len;dz/=len;
+ if(Math.hypot(directX,directZ)<.8)return {x:directX/directLen,z:directZ/directLen};
+ return {x:dx,z:dz};
+}
 function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
- let state=ud._vectorNodeState;
- if(state){
-  const progress=(p.x-state.center.x)*state.fx+(p.z-state.center.z)*state.fz;
-  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
-  const alignment=(tx*state.fx+tz*state.fz)/tl;
-  if(progress>state.halfForward+state.clearance*.45||alignment<.35)state=null;
-  else if(state.nodes[state.index]&&Math.hypot(state.nodes[state.index].x-p.x,state.nodes[state.index].z-p.z)<Math.max(.22,r*.55))state.index++;
-  if(state&&state.index>=state.nodes.length)state=null;
+ const now=performance.now(),old=ud._vectorNodeField,tx=target.x-(old?.targetX??Infinity),tz=target.z-(old?.targetZ??Infinity);
+ const outside=old&&(p.x<old.minX||p.x>old.maxX||p.z<old.minZ||p.z>old.maxZ);
+ if(!old||now-old.builtAt>350||Math.hypot(tx,tz)>.65||outside||old.obstacleCount!==(records||[]).length){
+  ud._vectorNodeField=vectorNodeBuildField(actor,target,records,r); 
  }
- if(!state)ud._vectorNodeState=null;
- if(!state){
-  const blocker=vectorNodeFindBlocker(p,target,records,r);
-  if(blocker){
-   const route=vectorNodeBuildRoute(p,target,blocker,r);
-   if(route)state=ud._vectorNodeState={nodes:route.nodes,index:0,side:route.side,clearance:route.clearance,center:route.center,fx:route.fx,fz:route.fz,halfForward:route.halfForward,obstacle:route.identity};
-  }
- }
+ const field=ud._vectorNodeField,dir=vectorNodeFieldDirection(field,p,target);
+ if(!dir)return false;
  if(window.__fovShow)drawSampleBridgeDebug();
- const waypoint=state?.nodes[state.index]||target;
- const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
- if(d<.045&&!state){ud._vectorNodeNavigation={active:true,arrived:true,mode:'direct'};return false}
- const hx=d>1e-7?dx/d:0,hz=d>1e-7?dz/d:0,step=Math.min(Math.max(0,speed)*dt,d);
- const beforeX=p.x,beforeZ=p.z;
- if(step>1e-6)moveStep(hx*step,hz*step);
+ const d=Math.hypot(target.x-p.x,target.z-p.z);
+ if(d<.045){ud._vectorNodeNavigation={active:false,arrived:true,mode:'flow-field',nodeCount:field.nodes.length};return false}
+ const step=Math.min(Math.max(0,speed)*dt,d),beforeX=p.x,beforeZ=p.z;
+ if(step>1e-6)moveStep(dir.x*step,dir.z*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(actor.rotation)actor.rotation.y=Math.atan2(hx,hz);
- ud._vectorNodeNavigation={active:moved>.001,mode:state?'tangent-nodes':'direct',nodeIndex:state?.index??-1,nodeCount:state?.nodes.length??0,side:state?.side??0,stuck:moved<=.001};
+ if(actor.rotation)actor.rotation.y=Math.atan2(dir.x,dir.z);
+ ud._vectorNodeNavigation={active:moved>.001,mode:'flow-field',nodeCount:field.nodes.length,stuck:moved<=.001};
  return moved>.001;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
@@ -148,22 +185,22 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
 }
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
- const now=performance.now();if(now-(window.__vectorNodeDebugAt||0)<160)return;window.__vectorNodeDebugAt=now;
+ const now=performance.now();if(now-(window.__vectorNodeDebugAt||0)<220)return;window.__vectorNodeDebugAt=now;
  let group=window.__sampleBridgeDebugGroup;
- if(!group){group=new THREE.Group();group.name='Tangent steering vector nodes';scene.add(group);window.__sampleBridgeDebugGroup=group}
- const sphereGeometry=window.__vectorNodeSphereGeometry||(window.__vectorNodeSphereGeometry=new THREE.SphereGeometry(.17,8,6));
- const materials=window.__vectorNodeMaterials||(window.__vectorNodeMaterials=[0x46d9ff,0xffc857,0x6dff9a].map(color=>new THREE.MeshBasicMaterial({color,depthTest:false})));
- for(const child of [...group.children]){group.remove(child);child.traverse?.(o=>{if(o.geometry&&o.geometry!==sphereGeometry)o.geometry.dispose();if(o.material&&!(Array.isArray(o.material)?o.material.every(m=>materials.includes(m)):materials.includes(o.material))){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
+ if(!group){group=new THREE.Group();group.name='Flow-field direction nodes';scene.add(group);window.__sampleBridgeDebugGroup=group}
+ for(const child of [...group.children]){group.remove(child);child.traverse?.(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
  for(const actor of (window.__vectorNodeActors||[])){
-  const nodes=actor?.userData?._vectorNodeState?.nodes||[];if(!nodes.length)continue;
-  const pts=[actor.position.clone().add(new THREE.Vector3(0,.25,0)),...nodes];
-  const lineGeo=new THREE.BufferGeometry().setFromPoints(pts),lineMat=new THREE.LineBasicMaterial({color:0x75dfff,transparent:true,opacity:.9,depthTest:false});
-  group.add(new THREE.Line(lineGeo,lineMat));
-  if(nodes.length>1){const from=nodes[0],to=nodes[1],dir=new THREE.Vector3(to.x-from.x,0,to.z-from.z),length=dir.length();if(length>.01){dir.normalize();group.add(new THREE.ArrowHelper(dir,new THREE.Vector3(from.x,from.y+.3,from.z),length,0xffc857,.38,.2));}}
-  nodes.forEach((n,i)=>{const m=new THREE.Mesh(sphereGeometry,materials[Math.min(i,2)]);m.position.copy(n);m.position.y+=.25;group.add(m)});
+  const field=actor?.userData?._vectorNodeField;if(!field?.nodes?.length)continue;
+  const stride=field.nodes.length>260?2:1;
+  for(let i=0;i<field.nodes.length;i+=stride){
+   const n=field.nodes[i],origin=new THREE.Vector3(n.x,.22,n.z),dir=new THREE.Vector3(n.dx,0,n.dz);
+   const len=Math.max(.55,field.spacing*.42);
+   group.add(new THREE.ArrowHelper(dir,origin,len,0x52d9ff,.22,.12));
+  }
  }
- group.visible=true;
+ group.visible=!!window.__fovShow;
 }
+
 function setFOVDebug(show){
  window.__fovShow=!!show;
  const group=window.__sampleBridgeDebugGroup;if(group)group.visible=!!show;
