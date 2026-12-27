@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b10;color:#edf1ed;font:14px system-ui}canvas{display:block}#hud,#help,#notice{position:fixed;z-index:3;background:#071019dc;border:1px solid #66807166;border-radius:9px;padding:11px}#hud{top:13px;left:13px;min-width:220px;line-height:1.65}#help{bottom:13px;left:13px;color:#c2cec4;line-height:1.7}#notice{top:18%;left:50%;transform:translateX(-50%);display:none;color:#ffd5a0;text-align:center}#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border:1px solid white;border-radius:50%;z-index:2;pointer-events:none}#overlay{position:fixed;inset:0;display:grid;place-items:center;background:#020509ed;z-index:5;text-align:center}#panel{max-width:560px;padding:30px}h1{font-size:clamp(38px,7vw,70px);letter-spacing:.18em;font-weight:500;margin:0 0 12px}p{color:#c5d0c7;line-height:1.8}button{padding:12px 20px;border:0;border-radius:6px;background:#d8a25e;font-weight:800;cursor:pointer;letter-spacing:.08em}#toggle{position:fixed;right:14px;top:14px;z-index:4;background:#06202b;border:1px solid #00b8c8;color:#c8fbff;padding:8px 10px;font-size:11px}
 </style>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head><body>
+<script type="importmap">{"imports":{"@recast-navigation/core":"https://unpkg.com/@recast-navigation/core@0.38.0/dist/index.mjs","@recast-navigation/wasm":"https://unpkg.com/@recast-navigation/wasm@0.38.0/dist/recast-navigation.wasm-compat.js","@recast-navigation/generators":"https://unpkg.com/@recast-navigation/generators@0.38.0/dist/index.mjs","@recast-navigation/three":"https://unpkg.com/@recast-navigation/three@0.38.0/dist/index.mjs","three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script></head><body>
 <div id="hud"><b>THE RAKE — ENDLESS FOREST</b><br><span id="phase">DAYBREAK</span> · <span id="clock">02:30</span><br>Survivors: <span id="survivors">4 / 4</span><br>Health: <span id="health">100</span><br>Threat: <span id="threat">DORMANT</span></div>
 <div id="help">WASD MOVE · MOUSE LOOK · SHIFT SPRINT · F FLASHLIGHT · G AI GIZMOS<br>Click to capture mouse · Survive the endless forest</div><div id="notice"></div><div id="cross"></div><button id="toggle">AI GIZMOS: OFF</button>
 <div id="overlay"><div id="panel"><h1>THE RAKE</h1><p>ENDLESS FOREST<br>Daylight is temporary. The Rake comes out when night falls.<br>Stay near the survivors. Keep your flashlight ready.</p><button id="start">ENTER THE FOREST</button></div></div>
@@ -18,15 +18,82 @@ scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,1.8);sun.position.
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;scene.add(camera);
 const mats={ground:new THREE.MeshStandardMaterial({color:0x253626,roughness:1}),bark:new THREE.MeshStandardMaterial({color:0x352a20,roughness:1}),leaf:[0x172d20,0x29452d,0x203923].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:1})),rock:new THREE.MeshStandardMaterial({color:0x4a5049,roughness:1}),skin:new THREE.MeshStandardMaterial({color:0xc99c82}),cloth:[0x617b80,0x756c58,0x8c6c56,0x65705e].map(c=>new THREE.MeshStandardMaterial({color:c}))};
 const CHUNK=48,chunks=new Map(),obstacles=[],rayObstacleMeshes=[];function hash(x,z,n=0){const v=Math.sin(x*127.1+z*311.7+n*74.7)*43758.5453;return v-Math.floor(v)}
-function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);trunk.userData.rayObstacle=true;rayObstacleMeshes.push(trunk);g.userData.rayObstacles.push(trunk);const o={x:g.position.x+x,z:g.position.z+z,r:r+.5};obstacles.push(o);g.userData.obstacles.push(o);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
-function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock);rock.userData.rayObstacle=true;rayObstacleMeshes.push(rock);g.userData.rayObstacles.push(rock);const o={x:cx*CHUNK+x,z:cz*CHUNK+z,r:1.2};obstacles.push(o);g.userData.obstacles.push(o)}chunks.set(key,g)}
-function updateChunks(pos){const cx=Math.floor(pos.x/CHUNK),cz=Math.floor(pos.z/CHUNK);for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)makeChunk(x,z);for(const [k,g] of chunks){const [x,z]=k.split(',').map(Number);if(Math.abs(x-cx)>3||Math.abs(z-cz)>3){scene.remove(g);for(const o of g.userData.obstacles){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}for(const mesh of g.userData.rayObstacles||[]){const i=rayObstacleMeshes.indexOf(mesh);if(i>=0)rayObstacleMeshes.splice(i,1)}chunks.delete(k)}}}
+function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);trunk.userData.recastObstacle=true;trunk.userData.rayObstacle=true;rayObstacleMeshes.push(trunk);g.userData.rayObstacles.push(trunk);const o={x:g.position.x+x,z:g.position.z+z,r:r+.5};obstacles.push(o);g.userData.obstacles.push(o);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
+function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);floor.userData.recastWalkable=true;g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock);rock.userData.rayObstacle=true;rock.userData.recastObstacle=true;rayObstacleMeshes.push(rock);g.userData.rayObstacles.push(rock);const o={x:cx*CHUNK+x,z:cz*CHUNK+z,r:1.2};obstacles.push(o);g.userData.obstacles.push(o)}chunks.set(key,g);scheduleRecastNavigationRebuild()}
+function updateChunks(pos){const cx=Math.floor(pos.x/CHUNK),cz=Math.floor(pos.z/CHUNK);for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)makeChunk(x,z);for(const [k,g] of chunks){const [x,z]=k.split(',').map(Number);if(Math.abs(x-cx)>3||Math.abs(z-cz)>3){scene.remove(g);for(const o of g.userData.obstacles){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}for(const mesh of g.userData.rayObstacles||[]){const i=rayObstacleMeshes.indexOf(mesh);if(i>=0)rayObstacleMeshes.splice(i,1)}chunks.delete(k)}}scheduleRecastNavigationRebuild()}
 function clearAt(x,z,r){for(const o of obstacles){if(Math.hypot(x-o.x,z-o.z)<r+o.r)return false}return true}
 function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){for(let i=0;i<100;i++){const angle=Math.random()*Math.PI*2,dist=minRadius+Math.random()*(maxRadius-minRadius),x=cx+Math.cos(angle)*dist,z=cz+Math.sin(angle)*dist;if(!clearAt(x,z,r))continue;if(avoid.some(p=>Math.hypot(x-p.x,z-p.z)<3.5))continue;return {x,z}}return {x:cx+(Math.random()-.5)*8,z:cz+(Math.random()-.5)*8}}
 function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,nz];if(clearAt(nx,z,r))x=nx;if(clearAt(x,nz,r))z=nz;return [x,z]}
 
 
+
+const recastNavigation={ready:false,query:null,buildTimer:0,version:0,agentRadius:.42};
+async function bootRecastNavigation(){
+ try{
+  const [core,generators,threeHelpers]=await Promise.all([
+   import('@recast-navigation/core'),import('@recast-navigation/generators'),import('@recast-navigation/three')
+  ]);
+  await core.init();
+  recastNavigation.NavMeshQuery=core.NavMeshQuery;
+  recastNavigation.generateSoloNavMesh=generators.generateSoloNavMesh;
+  recastNavigation.getPositionsAndIndices=threeHelpers.getPositionsAndIndices;
+  recastNavigation.ready=true;
+  rebuildRecastNavigation();
+ }catch(error){console.error('Recast Navigation failed to initialize:',error);recastNavigation.error=String(error)}
+}
+function rebuildRecastNavigation(){
+ if(!recastNavigation.ready||!scene)return false;
+ const meshes=[];
+ scene.traverse(o=>{if(o.isMesh&&o.visible&&(o.userData.recastWalkable||o.userData.recastObstacle))meshes.push(o)});
+ if(!meshes.some(o=>o.userData.recastWalkable))return false;
+ try{
+  const [positions,indices]=recastNavigation.getPositionsAndIndices(meshes);
+  const cellSize=.2,cellHeight=.2;
+  const result=recastNavigation.generateSoloNavMesh(positions,indices,{
+   cs:cellSize,ch:cellHeight,walkableRadius:Math.ceil(recastNavigation.agentRadius/cellSize),
+   walkableHeight:Math.ceil(1.8/cellHeight),walkableClimb:Math.floor(.35/cellHeight)
+  });
+  if(!result?.success||!result.navMesh){console.warn('Recast navmesh build did not succeed');return false}
+  recastNavigation.navMesh=result.navMesh;
+  recastNavigation.query=new recastNavigation.NavMeshQuery(result.navMesh);
+  recastNavigation.version++;
+  return true;
+ }catch(error){console.error('Recast navmesh build failed:',error);return false}
+}
+function scheduleRecastNavigationRebuild(){
+ if(!recastNavigation.ready)return;
+ clearTimeout(recastNavigation.buildTimer);
+ recastNavigation.buildTimer=setTimeout(()=>rebuildRecastNavigation(),500);
+}
+function moveWithRecast(actor,target,speed,dt,moveStep){
+ if(!recastNavigation.query||!actor?.position||!target||dt<=0)return null;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now();
+ let cache=ud._recastPath;
+ if(!cache||cache.version!==recastNavigation.version||now-cache.at>360||
+    Math.hypot(cache.tx-target.x,cache.tz-target.z)>1.15){
+  try{
+   const start=recastNavigation.query.findClosestPoint({x:p.x,y:p.y,z:p.z});
+   const end=recastNavigation.query.findClosestPoint({x:target.x,y:target.y||0,z:target.z});
+   if(!start?.success||!end?.success){ud._recastPath=null;return false}
+   const found=recastNavigation.query.computePath(start.point,end.point);
+   if(!found?.success||!found.path||found.path.length<2){ud._recastPath=null;return false}
+   cache=ud._recastPath={at:now,tx:target.x,tz:target.z,version:recastNavigation.version,path:found.path,index:1};
+  }catch(error){ud._recastPath=null;return false}
+ }
+ const path=cache.path;
+ while(cache.index<path.length-1&&Math.hypot(path[cache.index].x-p.x,path[cache.index].z-p.z)<.65)cache.index++;
+ const waypoint=path[Math.min(cache.index,path.length-1)];
+ let dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.08)return false;
+ const step=Math.min(d,Math.max(0,speed)*dt),beforeX=p.x,beforeZ=p.z;
+ moveStep(dx/d*step,dz/d*step);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(moved>.0001){if(actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);ud._recastNavigation={active:true,waypoint:cache.index,pathLength:path.length};return true}
+ return false;
+}
+
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+  if(recastNavigation.ready){const recastMoved=moveWithRecast(actor,target,speed,dt,moveStep);return recastMoved===null?false:recastMoved;}
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
@@ -211,7 +278,7 @@ loader.load('../../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.s
 function playRake(type){if(!rakeMixer)return;const names=Object.keys(rakeActions);let n=names.find(s=>type==='attack'?/attack|bite|hit|jump/i.test(s):type==='run'?/run|crawl|charge/i.test(s):type==='walk'?/walk|move/i.test(s):/idle|stand/i.test(s))||names[0];if(!n)return;const a=rakeActions[n];if(a===rakeAction)return;a.reset().fadeIn(.2).play();rakeAction?.fadeOut(.2);rakeAction=a}
 function notice(s){$('notice').textContent=s;$('notice').style.display='block';noticeTimer=4}
 function setMusic(){const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url)),night=new Audio(new URL('../../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url)),hunt=new Audio(new URL('../../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));for(const a of [day,night,hunt]){a.loop=true;a.volume=.34;a.preload='none'}return {day,night,hunt,current:null}}const music=setMusic();function musicPlay(which){if(music.current===which)return;for(const a of [music.day,music.night,music.hunt]){if(a!==which){a.pause();a.currentTime=0}}music.current=which;which.play().catch(()=>{})}
-function start(){started=true;$('overlay').style.display='none';const playerSpawn=randomSpawnNear(0,14,3,15,.38);player.x=playerSpawn.x;player.z=playerSpawn.z;for(const a of allies){const p=randomSpawnNear(player.x,player.z,9,24,.35,allies.filter(b=>b!==a&&b.group.visible).map(b=>b.group.position));a.group.position.set(p.x,0,p.z);a.spawnX=p.x;a.spawnZ=p.z;a.goal=null;a.think=0}updateChunks(player);camera.position.set(player.x,1.7,player.z);renderer.domElement.requestPointerLock?.();musicPlay(music.day)}
+function start(){started=true;$('overlay').style.display='none';const playerSpawn=randomSpawnNear(0,14,3,15,.38);player.x=playerSpawn.x;player.z=playerSpawn.z;for(const a of allies){const p=randomSpawnNear(player.x,player.z,9,24,.35,allies.filter(b=>b!==a&&b.group.visible).map(b=>b.group.position));a.group.position.set(p.x,0,p.z);a.spawnX=p.x;a.spawnZ=p.z;a.goal=null;a.think=0}updateChunks(player);bootRecastNavigation();camera.position.set(player.x,1.7,player.z);renderer.domElement.requestPointerLock?.();musicPlay(music.day)}
 $('start').onclick=start;renderer.domElement.addEventListener('click',()=>{if(started&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*.0022;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.0016,-.8,.5)});
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'&&!e.repeat){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat)setFOVDebug(!window.__fovShow)});addEventListener('keyup',e=>keys[e.code]=false);
 let gizmos=false;const debugGroup=new THREE.Group();scene.add(debugGroup);debugGroup.visible=false;
