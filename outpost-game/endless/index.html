@@ -190,12 +190,7 @@ function rebuildThreePathfinding(){
   return true;
  }catch(error){console.error('three-pathfinding mask build failed',error);setThreePathStatus('BUILD FAILED · '+String(error).slice(0,100),'#ff6969');return false}
 }
-function scheduleThreePathfindingRebuild(){
- if(!threePathfinding.ready)return;
- setThreePathStatus('POLYGON MASK REBUILD QUEUED');
- clearTimeout(threePathfinding.buildTimer);
- threePathfinding.buildTimer=setTimeout(()=>rebuildThreePathfinding(),450);
-}
+function scheduleThreePathfindingRebuild(){}
 function threePathPortal(aId,bId,triangles,geometry){
   const a=triangles[aId],b=triangles[bId];if(!a||!b)return null;
   const shared=a.vertices.filter(v=>b.vertices.includes(v));if(shared.length!==2)return null;
@@ -212,67 +207,41 @@ function threePathPortal(aId,bId,triangles,geometry){
   const u=(v2x*v1z-v1x*v2z)/den,v=(v0x*v2z-v0z*v2x)/den;
   return u>=-epsilon&&v>=-epsilon&&u+v<=1+epsilon;
  }
-  function moveWithThreePathfinding(actor,target,speed,dt,moveStep){
-   const triangles=threePathfinding.triangles,geometry=threePathfinding.maskGeometry;
-   if(!triangles?.length||!geometry||!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
-   const p=actor.position,ud=actor.userData||(actor.userData={});
-   let cache=ud._threePathPath;
-   // Recalculate the complete candidate route every update.
-   const start=findThreePathTriangle(p,triangles,geometry),end=findThreePathTriangle(target,triangles,geometry);
-   const recalculatedRoute=buildThreePathTriangleRoute(start,end,triangles);
-   if(!recalculatedRoute){ud._threePathNavigation={active:false,noRoute:true};return false}
-   const rebuild=!cache||cache.version!==threePathfinding.version||cache.endTriangle!==end||cache.stuck>.55;
-   if(rebuild){
-    const waypoints=[];
-    for(let i=0;i<recalculatedRoute.length-1;i++){
-     const portal=threePathPortal(recalculatedRoute[i],recalculatedRoute[i+1],triangles,geometry);
-     if(portal){const next=triangles[recalculatedRoute[i+1]],ox=next.x-portal.x,oz=next.z-portal.z,ol=Math.hypot(ox,oz)||1;waypoints.push({x:portal.x+ox/ol*.22,y:portal.y,z:portal.z+oz/ol*.22});}
-    }
-    waypoints.push({x:target.x,y:Number.isFinite(target.y)?target.y:triangles[end].y,z:target.z});
-    const heading=Number.isFinite(cache?.heading)?cache.heading:(Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z));
-    const visited=new Uint8Array(recalculatedRoute.length);visited[0]=1;
-    cache=ud._threePathPath={version:threePathfinding.version,endTriangle:end,route:recalculatedRoute,waypoints,routeIndex:0,visitedTriangles:visited,heading,stuck:0,lastX:p.x,lastZ:p.z};
-   }else{
-    cache.waypoints[cache.waypoints.length-1]={x:target.x,y:Number.isFinite(target.y)?target.y:triangles[end].y,z:target.z};
-    cache.lastRecalculatedRoute=recalculatedRoute;
-   }
-   // A triangle is completed only after the actor's position is inside it.
-   // Proximity to a portal alone never advances the route.
-   let entered=cache.routeIndex;
-   while(entered+1<cache.route.length&&threePathPointInTriangle(p,cache.route[entered+1],triangles,geometry,.015))entered++;
-   if(entered>cache.routeIndex){
-    for(let i=cache.routeIndex+1;i<=entered;i++)cache.visitedTriangles[i]=1;
-    cache.routeIndex=entered;
-   }
-   cache.index=cache.routeIndex;
-   const waypoint=cache.waypoints[Math.min(cache.routeIndex,cache.waypoints.length-1)];
-   const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
-   if(d<.055&&cache.routeIndex>=cache.route.length-1){
-    ud._threePathNavigation={active:true,arrived:true,triangle:cache.route[cache.route.length-1],triangleCount:cache.route.length,visitedCount:cache.visitedTriangles.reduce((a,b)=>a+b,0),visitedTriangles:Array.from(cache.visitedTriangles)};
-    return false;
-   }
-   const desired=Math.atan2(dx,dz);
-   cache.heading=desired;
-   const hx=d>1e-6?dx/d:0,hz=d>1e-6?dz/d:0;
-   const beforeX=p.x,beforeZ=p.z,step=Math.min(Math.max(0,speed)*dt,d);
-   if(step>1e-6)moveStep(hx*step,hz*step);
-   if(actor.rotation)actor.rotation.y=desired;
-   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
-   if(moved>.001){
-    cache.stuck=0;cache.lastX=p.x;cache.lastZ=p.z;
-    if(actor.rotation)actor.rotation.y=cache.heading;
-    const currentTriangle=cache.route[cache.routeIndex],nextTriangle=cache.route[Math.min(cache.routeIndex+1,cache.route.length-1)];
-    ud._threePathNavigation={active:true,triangle:currentTriangle,nextTriangle,waypointIndex:cache.routeIndex,waypointCount:cache.route.length,triangleCount:cache.route.length,visitedCount:cache.visitedTriangles.reduce((a,b)=>a+b,0),visitedTriangles:Array.from(cache.visitedTriangles)};
-    return true;
-   }
-   cache.stuck=(cache.stuck||0)+dt;
-   ud._threePathNavigation={active:false,stuck:true,triangle:cache.route[cache.routeIndex],nextTriangle:cache.route[Math.min(cache.routeIndex+1,cache.route.length-1)],waypointIndex:cache.routeIndex,triangleCount:cache.route.length,visitedCount:cache.visitedTriangles.reduce((a,b)=>a+b,0),visitedTriangles:Array.from(cache.visitedTriangles)};
-   if(cache.stuck>.55)ud._threePathPath=null;
-   return false;
+  function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
+ const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
+ let state=ud._vectorNodeState;
+ if(state){
+  const progress=(p.x-state.center.x)*state.fx+(p.z-state.center.z)*state.fz;
+  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
+  const alignment=(tx*state.fx+tz*state.fz)/tl;
+  if(progress>state.halfForward+state.clearance*.45||alignment<.35)state=null;
+  else if(state.nodes[state.index]&&Math.hypot(state.nodes[state.index].x-p.x,state.nodes[state.index].z-p.z)<Math.max(.22,r*.55))state.index++;
+  if(state&&state.index>=state.nodes.length)state=null;
+ }
+ if(!state){
+  const blocker=vectorNodeFindBlocker(p,target,records,r);
+  if(blocker){
+   const route=vectorNodeBuildRoute(p,target,blocker,r);
+   if(route)state=ud._vectorNodeState={nodes:route.nodes,index:0,side:route.side,clearance:route.clearance,center:route.center,fx:route.fx,fz:route.fz,halfForward:route.halfForward,obstacle:route.identity};
   }
-function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return moveWithThreePathfinding(actor,target,speed,dt,moveStep);
+ }
+ const waypoint=state?.nodes[state.index]||target;
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.045&&!state){ud._vectorNodeNavigation={active:true,arrived:true,mode:'direct'};return false}
+ const hx=d>1e-7?dx/d:0,hz=d>1e-7?dz/d:0,step=Math.min(Math.max(0,speed)*dt,d);
+ const beforeX=p.x,beforeZ=p.z;
+ if(step>1e-6)moveStep(hx*step,hz*step);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(actor.rotation)actor.rotation.y=Math.atan2(hx,hz);
+ ud._vectorNodeNavigation={active:moved>.001,mode:state?'tangent-nodes':'direct',nodeIndex:state?.index??-1,nodeCount:state?.nodes.length??0,side:state?.side??0,stuck:moved<=.001};
+ return moved>.001;
 }
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+ return moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep);
+}
+
 window.addEventListener('keydown',e=>{if(e.code==='KeyN'&&!e.repeat)setThreePathMaskVisible(!threePathfinding.maskVisible)});
 
 
@@ -312,48 +281,40 @@ function vectorNodePathBlocked(a,b,shapes,padding,skip=null){
 }
 function vectorNodeFindBlocker(p,target,records,radius){
  const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz);if(len<.01)return null;
- const fx=dx/len,fz=dz/len,lx=-fz,lz=fx,shapes=vectorNodeShapes(records);
+ const fx=dx/len,fz=dz/len,lx=-fz,lz=fx,shapes=vectorNodeShapes(records),padding=Math.max(.08,radius*.25);
  let best=null,bestAlong=Infinity;
  for(const s of shapes){
+  if(!vectorNodeSegmentHits(p,target,s,padding))continue;
   const rx=s.x-p.x,rz=s.z-p.z,along=rx*fx+rz*fz,side=rx*lx+rz*lz;
-  const halfForward=Math.abs(fx)*s.hx+Math.abs(fz)*s.hz,halfSide=Math.abs(lx)*s.hx+Math.abs(lz)*s.hz;
-  if(along+halfForward<-.15||along-halfForward>VECTOR_NODE_DETECTION+Math.max(.5,radius))continue;
-  if(Math.abs(side)>halfSide+Math.max(.35,radius)+.6)continue;
+  const halfForward=Math.abs(fx)*s.hx+Math.abs(fz)*s.hz;
+  const halfSide=Math.abs(lx)*s.hx+Math.abs(lz)*s.hz;
   const near=Math.max(0,along-halfForward);
-  if(near<bestAlong){bestAlong=near;best={...s,along,side,halfForward,halfSide,shapes,fx,fz,lx,lz}}
+  if(near<bestAlong){bestAlong=near;best={...s,along,side,halfForward,halfSide,shapes,fx,fz,lx,lz,padding}}
  }
  return best;
 }
-function vectorNodeBuildRoute(p,target,obstacle,records,radius){
- const {fx,fz,lx,lz,along,halfForward,halfSide,shapes}=obstacle;
- // One waypoint only: move to a clear side of the obstacle, then resume the target.
- const objectSpan=Math.max(halfForward,halfSide);
- // Keep the waypoint decisively outside the object's footprint; do not hug its edge.
- const sizeClearance=objectSpan*.35;
- const base=Math.max(1.1,Math.max(0,radius)+.8,sizeClearance);
+function vectorNodeBuildRoute(p,target,obstacle,radius){
+ const {fx,fz,lx,lz,along,halfForward,halfSide,shapes,identity}=obstacle;
+ const clearanceBase=Math.max(.55,radius*.8),padding=Math.max(.08,radius*.25);
+ const clearances=[clearanceBase,clearanceBase*1.45,clearanceBase*2.1,clearanceBase*3.0];
  const candidates=[];
- const padding=Math.max(.08,radius*.35),pointPadding=Math.max(.12,radius*.45);
- for(const multiplier of VECTOR_NODE_CLEARANCES){
-  const margin=base*multiplier,lateral=halfSide+margin;
+ for(const clearance of clearances){
   for(const side of [-1,1]){
-   // Place the waypoint beside the obstacle, aligned with its side midpoint.
-   // Do not choose a waypoint ahead of or behind the obstacle.
-   const longitudinal=along;
-    const node=new THREE.Vector3(
-     p.x+fx*longitudinal+lx*side*lateral,
-     p.y,
-     p.z+fz*longitudinal+lz*side*lateral
-    );
-    if(vectorNodePointBlocked(node.x,node.z,shapes,pointPadding,obstacle.identity))continue;
-    if(vectorNodePathBlocked(p,node,shapes,padding,obstacle.identity))continue;
-    if(vectorNodePathBlocked(node,target,shapes,padding,obstacle.identity))continue;
-    const total=Math.hypot(node.x-p.x,node.z-p.z)+Math.hypot(target.x-node.x,target.z-node.z);
-    candidates.push({nodes:[node],total});
-   }
+   const lateral=halfSide+clearance;
+   const entry=Math.max(0,along-halfForward-clearance*.35);
+   const exit=along+halfForward+clearance;
+   const a=new THREE.Vector3(p.x+fx*entry+lx*side*lateral,p.y,p.z+fz*entry+lz*side*lateral);
+   const b=new THREE.Vector3(p.x+fx*exit+lx*side*lateral,p.y,p.z+fz*exit+lz*side*lateral);
+   if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5,identity)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5,identity))continue;
+   if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding)||vectorNodePathBlocked(b,target,shapes,padding))continue;
+   const total=Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(b.x-a.x,b.z-a.z)+Math.hypot(target.x-b.x,target.z-b.z);
+   candidates.push({nodes:[a,b],side,total,clearance,identity,center:{x:obstacle.x,z:obstacle.z},fx,fz,halfForward});
   }
+ }
  candidates.sort((a,b)=>a.total-b.total);
- return candidates[0]?.nodes||null;
+ return candidates[0]||null;
 }
+
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
  const now=performance.now();if(now-vectorNodeDebugAt<160)return;vectorNodeDebugAt=now;
@@ -361,7 +322,7 @@ function drawSampleBridgeDebug(){
  for(const child of [...sampleBridgeDebugGroup.children]){sampleBridgeDebugGroup.remove(child);if(child.geometry&&child.geometry!==vectorNodeSphereGeometry)child.geometry.dispose();if(child.material&&(!vectorNodeMaterials||!vectorNodeMaterials.includes(child.material)))child.material.dispose()}
  if(!vectorNodeSphereGeometry)vectorNodeSphereGeometry=new THREE.SphereGeometry(.17,8,6);
  if(!vectorNodeMaterials)vectorNodeMaterials=[0x46d9ff,0xffc857,0x6dff9a].map(color=>new THREE.MeshBasicMaterial({color,depthTest:false}));
- for(const actor of vectorNodeActors){
+ for(const actor of (window.__vectorNodeActors||[])){
   const nodes=actor?.userData?._vectorNodeState?.nodes||[];
   if(!nodes.length)continue;
   const pts=[actor.position.clone().add(new THREE.Vector3(0,.25,0)),...nodes];
@@ -393,7 +354,7 @@ loader.load('../../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.s
 function playRake(type){if(!rakeMixer)return;const names=Object.keys(rakeActions);let n=names.find(s=>type==='attack'?/attack|bite|hit|jump/i.test(s):type==='run'?/run|crawl|charge/i.test(s):type==='walk'?/walk|move/i.test(s):/idle|stand/i.test(s))||names[0];if(!n)return;const a=rakeActions[n];if(a===rakeAction)return;a.reset().fadeIn(.2).play();rakeAction?.fadeOut(.2);rakeAction=a}
 function notice(s){$('notice').textContent=s;$('notice').style.display='block';noticeTimer=4}
 function setMusic(){const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url)),night=new Audio(new URL('../../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url)),hunt=new Audio(new URL('../../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));for(const a of [day,night,hunt]){a.loop=true;a.volume=.34;a.preload='none'}return {day,night,hunt,current:null}}const music=setMusic();function musicPlay(which){if(music.current===which)return;for(const a of [music.day,music.night,music.hunt]){if(a!==which){a.pause();a.currentTime=0}}music.current=which;which.play().catch(()=>{})}
-function start(){started=true;$('overlay').style.display='none';const playerSpawn=randomSpawnNear(0,14,3,15,.38);player.x=playerSpawn.x;player.z=playerSpawn.z;for(const a of allies){const p=randomSpawnNear(player.x,player.z,9,24,.35,allies.filter(b=>b!==a&&b.group.visible).map(b=>b.group.position));a.group.position.set(p.x,0,p.z);a.spawnX=p.x;a.spawnZ=p.z;a.goal=null;a.think=0}updateChunks(player);bootThreePathfinding();camera.position.set(player.x,1.7,player.z);renderer.domElement.requestPointerLock?.();musicPlay(music.day)}
+function start(){started=true;$('overlay').style.display='none';const playerSpawn=randomSpawnNear(0,14,3,15,.38);player.x=playerSpawn.x;player.z=playerSpawn.z;for(const a of allies){const p=randomSpawnNear(player.x,player.z,9,24,.35,allies.filter(b=>b!==a&&b.group.visible).map(b=>b.group.position));a.group.position.set(p.x,0,p.z);a.spawnX=p.x;a.spawnZ=p.z;a.goal=null;a.think=0}updateChunks(player);camera.position.set(player.x,1.7,player.z);renderer.domElement.requestPointerLock?.();musicPlay(music.day)}
 $('start').onclick=start;renderer.domElement.addEventListener('click',()=>{if(started&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*.0022;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.0016,-.8,.5)});
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'&&!e.repeat){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat)setFOVDebug(!window.__fovShow)});addEventListener('keyup',e=>keys[e.code]=false);
 let gizmos=false;const debugGroup=new THREE.Group();scene.add(debugGroup);debugGroup.visible=false;
