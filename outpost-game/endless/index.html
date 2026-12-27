@@ -25,7 +25,7 @@ function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){for(let i=0;i<100
 function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,nz];if(clearAt(nx,z,r))x=nx;if(clearAt(x,nz,r))z=nz;return [x,z]}
 
 
-function makeFOVSensor(actor,range=9,halfAngle=Math.PI/3){
+function makeFOVSensor(actor,range=6,halfAngle=Math.PI/7.2){
  const ud=actor.userData||(actor.userData={});
  if(ud._fovSensor)return ud._fovSensor;
  const group=new THREE.Group();group.name='FOV obstacle sensor (non-collidable)';group.position.set(0,0,0);
@@ -53,7 +53,7 @@ function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
  let dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
  let sx=dx/dist,sz=dz/dist;
- for(const o of detected){const ox=p.x-o.x,oz=p.z-o.z,od=Math.hypot(ox,oz)||.001,clearance=Math.max(.1,od-(o.r||0)-radius),weight=THREE.MathUtils.clamp((4.2-clearance)/4.2,0,1);sx+=ox/od*weight*1.8;sz+=oz/od*weight*1.8}
+ for(const o of detected){const ox=p.x-o.x,oz=p.z-o.z,od=Math.hypot(ox,oz)||.001,clearance=Math.max(.1,od-(o.r||0)-radius),weight=THREE.MathUtils.clamp((3.0-clearance)/3.0,0,1);sx+=ox/od*weight*1.2;sz+=oz/od*weight*1.2}
  const sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
  const ud=actor.userData||(actor.userData={}),v=ud._fovVelocity||(ud._fovVelocity={x:0,z:0}),blend=Math.min(1,dt*8);
  v.x+=(sx*speed-v.x)*blend;v.z+=(sz*speed-v.z)*blend;
