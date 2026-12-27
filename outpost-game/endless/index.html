@@ -61,9 +61,9 @@ function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
   avoidX-=ox/od*weight;avoidZ-=oz/od*weight;
  }
  const al=Math.hypot(avoidX,avoidZ);
- const ud=actor.userData||(actor.userData={});
+ const directionData=actor.userData||(actor.userData={});
  // Direction lock: keep the chosen repulsion heading briefly instead of flipping every frame.
- const lock=ud._fovDirectionLock||(ud._fovDirectionLock={active:false,x:0,z:0,remaining:0});
+ const lock=directionData._fovDirectionLock||(directionData._fovDirectionLock={active:false,x:0,z:0,remaining:0});
  let sx=tx,sz=tz;
  if(detected.length){
   if(al>.001&&(!lock.active||lock.remaining<=0)){
