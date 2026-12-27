@@ -135,7 +135,10 @@ function vectorNodeFindBlocker(p,target,records,radius){
 }
 function vectorNodeBuildRoute(p,target,obstacle,records,radius){
  const {fx,fz,lx,lz,along,halfForward,halfSide,shapes}=obstacle;
- const base=Math.max(.38,Math.max(0,radius)+.28);
+ // Scale node spacing with the obstacle's actual footprint, not a fixed gap.
+ const objectSpan=Math.max(halfForward,halfSide);
+ const sizeClearance=Math.min(4.5,objectSpan*.22);
+ const base=Math.max(.38,Math.max(0,radius)+.28,sizeClearance);
  const candidates=[];
  for(const multiplier of VECTOR_NODE_CLEARANCES){
   const margin=base*multiplier;
