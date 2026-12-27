@@ -127,7 +127,7 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor||!target||dt<=0)return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
  let state=ud._gridBridgeState;
- if(!state)state=ud._gridBridgeState={elapsed:0,nextKey:null,lastKey:null,visited:[],goalX:NaN,goalZ:NaN,revision:-1,finishDirect:false};
+ if(!state)state=ud._gridBridgeState={elapsed:0,nextKey:null,lastKey:null,prevKey:null,visited:[],goalX:NaN,goalZ:NaN,revision:-1,finishDirect:false};
  state.elapsed-=dt;
  const targetX=target.x,targetZ=target.z;
  gridEnsureGlobalRegion(p.x,p.z,targetX,targetZ,records);
@@ -152,12 +152,13 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
     if(!next?.valid)continue;
     const distance=Math.hypot(next.wx-(targetX),next.wz-(targetZ));
     const wasVisited=state.visited.includes(nextKey);
-    const isBacktrack=nextKey===state.lastKey;
+    const isBacktrack=nextKey===state.prevKey;
     // Follow an actual ray-connected neighbor; prefer progress and avoid cycling.
     const score=distance+(wasVisited?2.5:0)+(isBacktrack?5:0);
     if(score<bestScore){bestScore=score;bestKey=nextKey}
    }
    if(bestKey){
+    state.prevKey=startKey;
     state.nextKey=bestKey;
     const chosen=gridGlobal.cells.get(bestKey);
     state.waypoint={x:chosen.wx,z:chosen.wz,y:chosen.y};
@@ -170,8 +171,6 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  }
  let waypoint=state.waypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.18){
-  state.lastKey=currentKey;
-  state.visited.push(currentKey);if(state.visited.length>12)state.visited.shift();
   state.nextKey=null;state.waypoint=null;state.elapsed=0;
   return gridBridgeMove(actor,target,speed,Math.max(dt,.001),records,radius,moveStep);
  }
