@@ -135,41 +135,27 @@ function vectorNodeFindBlocker(p,target,records,radius){
 }
 function vectorNodeBuildRoute(p,target,obstacle,records,radius){
  const {fx,fz,lx,lz,along,halfForward,halfSide,shapes}=obstacle;
- // Build a smooth, multi-node arc around the obstacle instead of a squared-off U.
+ // One waypoint only: move to a clear side of the obstacle, then resume the target.
  const objectSpan=Math.max(halfForward,halfSide);
  const sizeClearance=Math.min(4.5,objectSpan*.22);
  const base=Math.max(.38,Math.max(0,radius)+.28,sizeClearance);
  const candidates=[];
+ const padding=Math.max(.08,radius*.35),pointPadding=Math.max(.12,radius*.45);
  for(const multiplier of VECTOR_NODE_CLEARANCES){
-  const margin=base*multiplier;
+  const margin=base*multiplier,lateral=halfSide+margin;
   for(const side of [-1,1]){
-   const front=along-halfForward-margin,back=along+halfForward+margin;
-   const nodes=[];
-   // Five progressively offset points create a curved entry, shoulder, and exit.
-   for(let i=0;i<5;i++){
-    const t=(i+1)/6;
-    const longitudinal=front+(back-front)*t;
-    const bend=Math.sin(Math.PI*t)*(halfSide+margin);
-    nodes.push(new THREE.Vector3(
-     p.x+fx*longitudinal+lx*side*bend,
+   // Try the front shoulder, middle of the side, and rear shoulder.
+   for(const longitudinal of [along-halfForward-margin,along,along+halfForward+margin]){
+    const node=new THREE.Vector3(
+     p.x+fx*longitudinal+lx*side*lateral,
      p.y,
-     p.z+fz*longitudinal+lz*side*bend
-    ));
-   }
-   let clear=true,prev=p;
-   const padding=Math.max(.08,radius*.35),pointPadding=Math.max(.12,radius*.45);
-   for(const n of nodes){
-    if(vectorNodePointBlocked(n.x,n.z,shapes,pointPadding,obstacle.identity)||
-       vectorNodePathBlocked(prev,n,shapes,padding)){clear=false;break}
-    prev=n;
-   }
-   // Also validate the final curve segment back to the target.
-   if(clear&&vectorNodePathBlocked(prev,target,shapes,padding))clear=false;
-   if(clear){
-    let total=0,from=p;
-    for(const n of nodes){total+=Math.hypot(n.x-from.x,n.z-from.z);from=n}
-    total+=Math.hypot(target.x-from.x,target.z-from.z);
-    candidates.push({nodes,total});
+     p.z+fz*longitudinal+lz*side*lateral
+    );
+    if(vectorNodePointBlocked(node.x,node.z,shapes,pointPadding,obstacle.identity))continue;
+    if(vectorNodePathBlocked(p,node,shapes,padding,obstacle.identity))continue;
+    if(vectorNodePathBlocked(node,target,shapes,padding,obstacle.identity))continue;
+    const total=Math.hypot(node.x-p.x,node.z-p.z)+Math.hypot(target.x-node.x,target.z-node.z);
+    candidates.push({nodes:[node],total});
    }
   }
   if(candidates.length)break;
