@@ -137,8 +137,9 @@ function vectorNodeBuildRoute(p,target,obstacle,records,radius){
  const {fx,fz,lx,lz,along,halfForward,halfSide,shapes}=obstacle;
  // One waypoint only: move to a clear side of the obstacle, then resume the target.
  const objectSpan=Math.max(halfForward,halfSide);
- const sizeClearance=Math.min(4.5,objectSpan*.22);
- const base=Math.max(.38,Math.max(0,radius)+.28,sizeClearance);
+ // Keep the waypoint decisively outside the object's footprint; do not hug its edge.
+ const sizeClearance=objectSpan*.35;
+ const base=Math.max(1.1,Math.max(0,radius)+.8,sizeClearance);
  const candidates=[];
  const padding=Math.max(.08,radius*.35),pointPadding=Math.max(.12,radius*.45);
  for(const multiplier of VECTOR_NODE_CLEARANCES){
