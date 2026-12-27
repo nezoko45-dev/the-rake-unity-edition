@@ -72,7 +72,7 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  if(!state)state=ud._gridBridgeState={elapsed:0,path:[],index:1,goalX:NaN,goalZ:NaN,baseX:0,baseZ:0,debugEdges:[],finishDirect:false};
  state.elapsed-=dt;
  const targetX=target.x,targetZ=target.z;
- const needsBuild=state.elapsed<=0||!state.path.length||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1;
+ const needsBuild=state.elapsed<=0||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1;
  if(needsBuild){
   const size=GRID_RADIUS*2+1,baseX=Math.floor(p.x)-GRID_RADIUS,baseZ=Math.floor(p.z)-GRID_RADIUS;
   const world=gridSceneMeshes(),floorRay=new THREE.Raycaster(),edgeRay=new THREE.Raycaster();
