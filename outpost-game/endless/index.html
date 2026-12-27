@@ -59,8 +59,52 @@ function buildThreePathMaskGeometry(){
  const addGeometry=(geometry)=>{
   const p=geometry.getAttribute('position'),idx=geometry.index;
   if(!p||p.count<3)return;
-  const positions=[],indices=[],vertexMap=new Map(),triangleMap=new Set();
- const weldStep=.025;
+  const positions=[],indices=[];
+  for(let i=0;i<p.count;i++)positions.push(p.getX(i),p.getY(i),p.getZ(i));
+  if(idx){for(let i=0;i<idx.count;i++)indices.push(idx.getX(i))}
+  else for(let i=0;i<p.count;i++)indices.push(i);
+  parts.push({positions,indices});
+ };
+ if(typeof fpeContinuousFloorMask!=='undefined'&&fpeContinuousFloorMask){
+  fpeContinuousFloorMask.updateMatrixWorld(true);
+  const g=fpeContinuousFloorMask.geometry.clone();g.applyMatrix4(fpeContinuousFloorMask.matrixWorld);addGeometry(g);g.dispose();
+ }else{
+  const floors=[],obstacles=[];
+  scene.traverse(o=>{if(!o.isMesh||!o.visible)return;if(o.userData?.recastWalkable)floors.push(o);else if(o.userData?.recastObstacle)obstacles.push(o)});
+  const floorBoxes=[];
+  for(const floor of floors){
+   floor.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(floor);
+   if(!Number.isFinite(b.min.x)||b.max.x-b.min.x<.1||b.max.z-b.min.z<.1)continue;
+   const y=b.max.y,area=(b.max.x-b.min.x)*(b.max.z-b.min.z);
+   if(floorBoxes.some(q=>q.area>area*.98&&q.box.min.x<=b.min.x+.02&&q.box.max.x>=b.max.x-.02&&q.box.min.z<=b.min.z+.02&&q.box.max.z>=b.max.z-.02&&Math.abs(q.y-y)<.2))continue;
+   floorBoxes.push({mesh:floor,box:b,y,area});
+  }
+  for(const floor of floorBoxes){
+   const b=floor.box,shape=new THREE.Shape(),w=b.max.x-b.min.x,d=b.max.z-b.min.z;
+   shape.moveTo(0,0);shape.lineTo(w,0);shape.lineTo(w,d);shape.lineTo(0,d);shape.closePath();
+   for(const obstacle of obstacles){
+    obstacle.updateMatrixWorld(true);const ob=new THREE.Box3().setFromObject(obstacle);
+    if(ob.max.y<floor.y-.25||ob.min.y>floor.y+2.5||ob.max.x<b.min.x-2||ob.min.x>b.max.x+2||ob.max.z<b.min.z-2||ob.min.z>b.max.z+2)continue;
+    const rec=obstacle.userData?.locustObstacle;let points=[];
+    if(rec&&Number.isFinite(rec.x)&&Number.isFinite(rec.z)&&Number.isFinite(rec.r)){
+     const radius=Math.max(.75,rec.r+.65),cx=rec.x,cz=rec.z;
+     for(let k=0;k<12;k++){const a=-k*Math.PI*2/12;points.push([cx+Math.cos(a)*radius,cz+Math.sin(a)*radius])}
+    }else{
+     const pad=.62,left=Math.max(b.min.x,ob.min.x-pad),right=Math.min(b.max.x,ob.max.x+pad),near=Math.max(b.min.z,ob.min.z-pad),far=Math.min(b.max.z,ob.max.z+pad);
+     if(right-left<.08||far-near<.08)continue;
+     points=[[left,near],[left,far],[right,far],[right,near]];
+    }
+    const hole=new THREE.Path();hole.moveTo(points[0][0]-b.min.x,points[0][1]-b.min.z);
+    for(let k=1;k<points.length;k++)hole.lineTo(points[k][0]-b.min.x,points[k][1]-b.min.z);
+    hole.closePath();shape.holes.push(hole);
+   }
+   const g=new THREE.ShapeGeometry(shape,1),p=g.getAttribute('position');
+   for(let i=0;i<p.count;i++){const x=p.getX(i)+b.min.x,z=p.getY(i)+b.min.z;p.setXYZ(i,x,floor.y+.035,z)}
+   p.needsUpdate=true;g.computeVertexNormals();addGeometry(g);g.dispose();
+  }
+ }
+ if(!parts.length)return null;
+ const positions=[],indices=[],vertexMap=new Map(),triangleMap=new Set(),weldStep=.025;
  for(const part of parts){
   const local=[];
   for(let i=0;i<part.positions.length;i+=3){
@@ -73,15 +117,15 @@ function buildThreePathMaskGeometry(){
   for(let i=0;i+2<part.indices.length;i+=3){
    const a=local[part.indices[i]],b=local[part.indices[i+1]],c=local[part.indices[i+2]];
    if(a===b||b===c||c===a)continue;
-   const sorted=[a,b,c].sort((x,y)=>x-y),key=sorted.join(':');
+   const key=[a,b,c].sort((x,y)=>x-y).join(':');
    if(triangleMap.has(key))continue;
    triangleMap.add(key);indices.push(a,b,c);
   }
  }
- const geometry=new THREE.BufferGeometry();
- geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
- geometry.setIndex(indices);geometry.computeVertexNormals();
- return geometry;
+ const merged=new THREE.BufferGeometry();
+ merged.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+ merged.setIndex(indices);merged.computeVertexNormals();
+ return merged;
 }
 function buildThreePathTriangleGraph(geometry){
  const p=geometry.getAttribute('position'),idx=geometry.index;
