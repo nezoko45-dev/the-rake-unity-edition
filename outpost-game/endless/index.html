@@ -149,36 +149,76 @@ function sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0)return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
  let state=ud._sampleBridgeState;
- if(!state)state=ud._sampleBridgeState={next:null,previous:null,goalX:NaN,goalZ:NaN,elapsed:0,visited:[]};
+ if(!state)state=ud._sampleBridgeState={next:null,previous:null,goalX:NaN,goalZ:NaN,elapsed:0,visited:[],stuck:0,lastX:p.x,lastZ:p.z};
  state.elapsed-=dt;
- if(state.elapsed<=0||Math.abs(target.x-state.goalX)>1.5||Math.abs(target.z-state.goalZ)>1.5||!state.next){
+ const goalMoved=Math.abs(target.x-state.goalX)>1.5||Math.abs(target.z-state.goalZ)>1.5;
+ if(state.elapsed<=0||goalMoved||!state.next){
   sampleBuildAround(p.x,p.z,p.y,records,[target.x,target.z]);
-  const start=sampleNearest(p.x,p.z,7),goal=sampleNearest(target.x,target.z,7);
-  state.next=null;
+  const start=sampleNearest(p.x,p.z,9);
+  const goal=sampleNearest(target.x,target.z,9);
+  const targetDistance=(n)=>Math.hypot(n.x-target.x,n.z-target.z);
+  let best=null,bestScore=Infinity;
   if(start){
-   let best=null,bestScore=Infinity;
-   for(const key of start.links){
-    const next=sampleNetwork.nodes.get(key);if(!next?.valid)continue;
-    const d=Math.hypot(next.x-target.x,next.z-target.z);
-    const back=key===state.previous,visited=state.visited.includes(key);
-    const score=d+(back?5:0)+(visited?2:0);
-    if(score<bestScore){bestScore=score;best=next}
+   const candidates=[];
+   for(const key of start.links){const n=sampleNetwork.nodes.get(key);if(n?.valid)candidates.push(n)}
+   const currentD=targetDistance(start);
+   for(const n of candidates){
+    const d=targetDistance(n);
+    let onward=Infinity;
+    for(const key of n.links){
+     if(key===start.key)continue;
+     const next=sampleNetwork.nodes.get(key);
+     if(!next?.valid)continue;
+     const nd=targetDistance(next);
+     if(nd<onward)onward=nd;
+    }
+    const back=n.key===state.previous,visited=state.visited.includes(n.key);
+    const progress=Math.min(d,onward+.35);
+    const score=progress+(back?7:0)+(visited?3:0)+(d>=currentD-.15?2.5:0);
+    if(score<bestScore){bestScore=score;best=n}
    }
-   if(best){state.previous=start.key;state.next=best.key;state.waypoint={x:best.x,z:best.z,y:best.y};state.visited.push(start.key);if(state.visited.length>10)state.visited.shift()}
-   else if(goal&&start===goal){state.waypoint={x:target.x,z:target.z,y:target.y??p.y};state.next='__target__'}
-   else state.waypoint=null;
+   if(!best||bestScore>=currentD+1.25){
+    const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1,fx=dx/len,fz=dz/len,px=-fz,pz=fx;
+    const offsets=[[fx*8,fz*8],[fx*8+px*8,fz*8+pz*8],[fx*8-px*8,fz*8-pz*8],[px*8,pz*8],[-px*8,-pz*8],[fx*4+px*10,fz*4+pz*10],[fx*4-px*10,fz*4-pz*10]];
+    const detours=[];
+    for(const [ox,oz] of offsets){
+     const n=sampleCreate(p.x+ox,p.z+oz,p.y,records);
+     if(!n?.valid)continue;
+     sampleConnect(start,n);
+     for(const key of n.links){const linked=sampleNetwork.nodes.get(key);if(linked?.valid)sampleConnect(n,linked)}
+     if(n.links.size)detours.push(n);
+    }
+    for(const n of detours){
+     let onward=targetDistance(n);
+     for(const key of n.links){if(key===start.key)continue;const next=sampleNetwork.nodes.get(key);if(next?.valid)onward=Math.min(onward,targetDistance(next)+.25)}
+     const score=onward+(state.visited.includes(n.key)?3:0)+(n.key===state.previous?7:0);
+     if(score<bestScore){bestScore=score;best=n}
+    }
+   }
+   if(best){
+    state.previous=start.key;state.next=best.key;state.waypoint={x:best.x,z:best.z,y:best.y};
+    state.visited.push(start.key);if(state.visited.length>14)state.visited.shift();state.stuck=0;
+   }else if(goal&&start===goal){
+    state.waypoint={x:target.x,z:target.z,y:target.y??p.y};state.next="__target__";
+   }else state.waypoint=null;
   }else state.waypoint=null;
-  state.goalX=target.x;state.goalZ=target.z;state.elapsed=.16;
+  state.goalX=target.x;state.goalZ=target.z;state.elapsed=.12;
   if(window.__fovShow)drawSampleBridgeDebug();
  }
  const waypoint=state.waypoint;
  if(!waypoint)return false;
  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
- if(d<.22){state.next=null;state.waypoint=null;state.elapsed=0;return false}
+ if(d<.3){state.next=null;state.waypoint=null;state.elapsed=0;return false}
  const step=Math.min(d,Math.max(0,speed)*dt),beforeX=p.x,beforeZ=p.z;
  moveStep(dx/d*step,dz/d*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(moved>.0001&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ if(moved<.01){
+  state.stuck=(state.stuck||0)+dt;
+  if(state.stuck>.3){state.next=null;state.waypoint=null;state.elapsed=0;state.visited=state.visited.slice(-4)}
+ }else{
+  state.stuck=0;
+  if(actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ }
  return moved>.0001;
 }
 function drawSampleBridgeDebug(){
