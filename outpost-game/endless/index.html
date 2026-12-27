@@ -61,12 +61,23 @@ function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
   avoidX-=ox/od*weight;avoidZ-=oz/od*weight;
  }
  const al=Math.hypot(avoidX,avoidZ);
+ const ud=actor.userData||(actor.userData={});
+ // Direction lock: keep the chosen repulsion heading briefly instead of flipping every frame.
+ const lock=ud._fovDirectionLock||(ud._fovDirectionLock={active:false,x:0,z:0,remaining:0});
  let sx=tx,sz=tz;
- if(al>.001){
-  avoidX/=al;avoidZ/=al;
-  const closest=detected.reduce((m,o)=>Math.min(m,Math.hypot(o.x-p.x,o.z-p.z)-(o.r||0)-radius),Infinity);
-  const repulsion=1.25+THREE.MathUtils.clamp((1.8-closest)/1.8,0,1)*1.15;
-  sx+=avoidX*repulsion;sz+=avoidZ*repulsion;
+ if(detected.length){
+  if(al>.001&&(!lock.active||lock.remaining<=0)){
+   lock.x=avoidX/al;lock.z=avoidZ/al;lock.remaining=.35;lock.active=true;
+  }
+  if(lock.active){
+   avoidX=lock.x;avoidZ=lock.z;
+   const closest=detected.reduce((m,o)=>Math.min(m,Math.hypot(o.x-p.x,o.z-p.z)-(o.r||0)-radius),Infinity);
+   const repulsion=1.25+THREE.MathUtils.clamp((1.8-closest)/1.8,0,1)*1.15;
+   sx+=avoidX*repulsion;sz+=avoidZ*repulsion;
+  }
+  lock.remaining=Math.max(0,lock.remaining-dt);
+ }else{
+  lock.active=false;lock.remaining=0;
  }
  const sl=Math.hypot(sx,sz);
  if(sl>.001){sx/=sl;sz/=sl}else{sx=0;sz=0}
