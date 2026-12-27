@@ -85,29 +85,41 @@ function moveWithRecast(actor,target,speed,dt,moveStep){
  if(!recastNavigation.query||!actor?.position||!target||dt<=0)return null;
  const p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now();
  let cache=ud._recastPath;
- if(!cache||cache.version!==recastNavigation.version||now-cache.at>360||
-    Math.hypot(cache.tx-target.x,cache.tz-target.z)>1.15){
+ const targetShift=cache?Math.hypot(cache.tx-target.x,cache.tz-target.z):Infinity;
+ const needsPath=!cache||cache.version!==recastNavigation.version||now-cache.at>850||targetShift>1.8||cache.stuckTime>.32;
+ if(needsPath){
   try{
    const start=recastNavigation.query.findClosestPoint({x:p.x,y:p.y,z:p.z});
-   const end=recastNavigation.query.findClosestPoint({x:target.x,y:target.y||0,z:target.z});
+   const end=recastNavigation.query.findClosestPoint({x:target.x,y:Number.isFinite(target.y)?target.y:0,z:target.z});
    if(!start?.success||!end?.success){ud._recastPath=null;return false}
    const found=recastNavigation.query.computePath(start.point,end.point);
-   if(!found?.success||!found.path||found.path.length<2){ud._recastPath=null;return false}
-   cache=ud._recastPath={at:now,tx:target.x,tz:target.z,version:recastNavigation.version,path:found.path,index:1};
+   if(!found?.success||!Array.isArray(found.path)||!found.path.length){ud._recastPath=null;return false}
+   const path=found.path;
+   cache=ud._recastPath={at:now,tx:target.x,tz:target.z,version:recastNavigation.version,path,index:path.length>1?1:0,stuckTime:0,lastX:p.x,lastZ:p.z,lastMoveAt:now};
   }catch(error){ud._recastPath=null;return false}
  }
  const path=cache.path;
- while(cache.index<path.length-1&&Math.hypot(path[cache.index].x-p.x,path[cache.index].z-p.z)<.65)cache.index++;
+ while(cache.index<path.length-1&&Math.hypot(path[cache.index].x-p.x,path[cache.index].z-p.z)<.48)cache.index++;
  const waypoint=path[Math.min(cache.index,path.length-1)];
  let dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
- if(d<.08)return false;
+ if(d<.055){
+  if(cache.index<path.length-1){cache.index++;return true}
+  return false;
+ }
  const step=Math.min(d,Math.max(0,speed)*dt),beforeX=p.x,beforeZ=p.z;
  moveStep(dx/d*step,dz/d*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(moved>.0001){if(actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);ud._recastNavigation={active:true,waypoint:cache.index,pathLength:path.length};return true}
+ if(moved>.001){
+  if(actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+  cache.stuckTime=0;cache.lastX=p.x;cache.lastZ=p.z;cache.lastMoveAt=now;
+  ud._recastNavigation={active:true,waypoint:cache.index,pathLength:path.length};
+  return true;
+ }
+ cache.stuckTime=(cache.stuckTime||0)+dt;
+ ud._recastNavigation={active:false,stuck:true,waypoint:cache.index,pathLength:path.length};
+ if(cache.stuckTime>.32)ud._recastPath=null;
  return false;
 }
-
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  if(!recastNavigation.query){
   if(recastNavigation.ready)setRecastStatus('WAITING FOR RECAST NAVMESH');
