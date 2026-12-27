@@ -135,7 +135,7 @@ function vectorNodeBuildField(actor,target,records,radius){
  const sx=(maxX-minX)/(cols-1),sz=(maxZ-minZ)/(rows-1),nodes=[];
  const padding=Math.max(.08,radius*.25);
  for(let iz=0;iz<rows;iz++)for(let ix=0;ix<cols;ix++){
-  const x=minX+ix*sx,z=minZ+iz*sz,progress=THREE.MathUtils.clamp(((x-p.x)*(target.x-p.x)+(z-p.z)*(target.z-p.z))/Math.max(.001,(target.x-p.x)**2+(target.z-p.z)**2),0,1),y=p.y+(target.y-p.y)*progress,q={x,y,z};
+  const x=minX+ix*sx,z=minZ+iz*sz,progress=THREE.MathUtils.clamp(((x-p.x)*(target.x-p.x)+(z-p.z)*(target.z-p.z))/Math.max(.001,(target.x-p.x)**2+(target.z-p.z)**2),0,1);let y=p.y+(target.y-p.y)*progress;const stair=TOWER_STAIRS,stairDx=Math.max(stair.minX-x,0,x-stair.maxX),stairDz=Math.max(stair.topZ-z,0,z-stair.bottomZ),stairDistance=Math.hypot(stairDx,stairDz);if(stairDistance<=8){const stairProgress=THREE.MathUtils.clamp((stair.bottomZ-z)/(stair.bottomZ-stair.topZ),0,1);y=stair.height*stairProgress}const q={x,y,z};
   if(vectorNodePointBlocked(q.x,q.z,shapes,padding,null,q.y))continue;
   const dx=target.x-q.x,dy=target.y-q.y,dz=target.z-q.z,len=Math.hypot(dx,dy,dz);
   if(len<.001){nodes.push({...q,dx:0,dy:0,dz:0});continue}
