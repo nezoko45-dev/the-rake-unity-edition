@@ -149,7 +149,7 @@ function vectorNodeBuildRoute(p,target,obstacle,records,radius){
    let clear=true,prev=p;
    for(const n of nodes){
     if(vectorNodePointBlocked(n.x,n.z,shapes,Math.max(.12,radius*.45),obstacle.identity)||
-       vectorNodePathBlocked(prev,n,shapes,Math.max(.08,radius*.35),obstacle.identity)){clear=false;break}
+       vectorNodePathBlocked(prev,n,shapes,Math.max(.08,radius*.35))){clear=false;break}
     prev=n;
    }
    if(clear){
