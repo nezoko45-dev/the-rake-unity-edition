@@ -76,7 +76,7 @@ function vectorNodeFindBlocker(p,target,records,radius){
  }
  return best;
 }
-function vectorNodeBuildRoute(p,target,obstacle,radius){
+function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
  const shapes=obstacle.shapes,clusterGap=Math.max(.3,radius*1.5);
  let minX=obstacle.x-obstacle.hx,maxX=obstacle.x+obstacle.hx,minZ=obstacle.z-obstacle.hz,maxZ=obstacle.z+obstacle.hz;
  const cluster=new Set([obstacle.identity]);let changed=true;
@@ -107,11 +107,22 @@ function vectorNodeBuildRoute(p,target,obstacle,radius){
    candidates.push({nodes:[a,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
   }
  }
+ if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(locked.length)candidates.splice(0,candidates.length,...locked)}
  candidates.sort((a,b)=>a.total-b.total);
  return candidates[0]||null;
 }
+function vectorNodeUpdateSideLocks(actor,p,target,records,radius){
+ const ud=actor.userData||(actor.userData={}),locks=ud._vectorNodeSideLocks||(ud._vectorNodeSideLocks=new Map());
+ for(const [id,l] of locks){const dx=Math.max(0,Math.abs(p.x-l.x)-l.hx),dz=Math.max(0,Math.abs(p.z-l.z)-l.hz);if(Math.hypot(dx,dz)>=8)locks.delete(id)}
+ const blocker=vectorNodeFindBlocker(p,target,records,radius);
+ if(blocker&&!locks.has(blocker.identity)){
+  const route=vectorNodeBuildRoute(p,target,blocker,radius),side=route?.side??(blocker.side>=0?-1:1);
+  locks.set(blocker.identity,{side,x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz});
+ }
+ return locks;
+}
 function vectorNodeBuildField(actor,target,records,radius){
- const p=actor.position,shapes=vectorNodeShapes(records),margin=5;
+ const p=actor.position,shapes=vectorNodeShapes(records),locks=actor.userData?._vectorNodeSideLocks,margin=5;
  const minX=Math.min(p.x,target.x)-margin,maxX=Math.max(p.x,target.x)+margin;
  const minZ=Math.min(p.z,target.z)-margin,maxZ=Math.max(p.z,target.z)+margin;
  const span=Math.max(maxX-minX,maxZ-minZ),spacing=Math.max(2.8,span/16);
@@ -135,10 +146,12 @@ function vectorNodeBuildField(actor,target,records,radius){
   }
   let vx=fx,vz=fz;
   if(blocker){
-   const route=vectorNodeBuildRoute(q,target,blocker,radius);
+   let lock=locks?.get(blocker.identity);
+   if(!lock){const firstRoute=vectorNodeBuildRoute(q,target,blocker,radius);lock={side:firstRoute?.side??(blocker.side>=0?-1:1),x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz};locks?.set(blocker.identity,lock)}
+   const route=vectorNodeBuildRoute(q,target,blocker,radius,lock.side);
    if(route){const wx=route.nodes[0].x-q.x,wz=route.nodes[0].z-q.z,wl=Math.hypot(wx,wz)||1;vx=wx/wl;vz=wz/wl}
    else{
-    const side=blocker.side>=0?-1:1;
+    const side=lock.side;
     vx=fx*.35+lx*side*.94;vz=fz*.35+lz*side*.94;
     const vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;
    }
@@ -168,6 +181,7 @@ function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
+ vectorNodeUpdateSideLocks(actor,p,target,records,r);
  const now=performance.now(),old=ud._vectorNodeField,tx=target.x-(old?.targetX??Infinity),tz=target.z-(old?.targetZ??Infinity);
  const outside=old&&(p.x<old.minX||p.x>old.maxX||p.z<old.minZ||p.z>old.maxZ);
  if(!old||now-old.builtAt>350||Math.hypot(tx,tz)>.65||outside||old.obstacleCount!==(records||[]).length){
