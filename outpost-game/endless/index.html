@@ -84,7 +84,7 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
    floorRay.set(origin,gridDown);
    const hits=world.floors.length?floorRay.intersectObjects(world.floors,false):[];
    let floorY=-.1,hasFloor=true;
-   if(hits.length){const hit=hits.find(h=>h.point.y<=.2&&h.point.y>=-1.5&&(!h.face||h.face.normal.y>.45));if(hit)floorY=hit.point.y;else hasFloor=false}
+   if(hits.length){const hit=hits.find(h=>h.point.y<=.2&&h.point.y>=-1.5);if(hit)floorY=hit.point.y;else hasFloor=false}
    for(const o of records||[]){
     if(!o)continue;
     const d=Math.hypot(c.x-o.x,c.z-o.z),rr=Math.max(0,o.r||0);
@@ -157,7 +157,7 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
 }
 function drawGridBridgeDebug(state){
  if(!gridBridgeDebugGroup){gridBridgeDebugGroup=new THREE.Group();gridBridgeDebugGroup.name='Grid bridge ray gizmos';scene.add(gridBridgeDebugGroup)}
- gridBridgeDebugGroup.clear();
+ for(const child of [...gridBridgeDebugGroup.children]){gridBridgeDebugGroup.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}
  const good=[],bad=[];
  for(const e of state.debugEdges||[]){const arr=e.ok?good:bad;arr.push(new THREE.Vector3(e.a.wx,e.a.y+.12,e.a.wz),new THREE.Vector3(e.b.wx,e.b.y+.12,e.b.wz))}
  for(const [pts,color] of [[good,0x39ff88],[bad,0xff5544]]){
