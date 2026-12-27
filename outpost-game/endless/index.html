@@ -69,7 +69,7 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor||!target||dt<=0)return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
  let state=ud._gridBridgeState;
- if(!state)state=ud._gridBridgeState={elapsed:0,path:[],index:1,goalX:NaN,goalZ:NaN,baseX:0,baseZ:0,debugEdges:[]};
+ if(!state)state=ud._gridBridgeState={elapsed:0,path:[],index:1,goalX:NaN,goalZ:NaN,baseX:0,baseZ:0,debugEdges:[],finishDirect:false};
  state.elapsed-=dt;
  const targetX=target.x,targetZ=target.z;
  const needsBuild=state.elapsed<=0||!state.path.length||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1;
@@ -124,7 +124,9 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
    for(let i=0;i<cells.length;i++){const c=cells[i];if(!c.valid)continue;const d=(c.wx-targetX)**2+(c.wz-targetZ)**2;if(d<best){best=d;bestIndex=i}}
    if(bestIndex>=0)goal=bestIndex;
   }
-  const start=index(sx,sz),prev=new Int32Array(cells.length);prev.fill(-1);
+  let start=index(sx,sz),startFallback=false;
+  if(!cells[start]?.valid){let nearest=Infinity,nearestIndex=-1;for(let z=Math.max(0,sz-2);z<=Math.min(size-1,sz+2);z++)for(let x=Math.max(0,sx-2);x<=Math.min(size-1,sx+2);x++){const i=index(x,z),cell=cells[i];if(!cell.valid)continue;const d=(cell.wx-p.x)**2+(cell.wz-p.z)**2;if(d<nearest){nearest=d;nearestIndex=i}}if(nearestIndex>=0){start=nearestIndex;startFallback=true}}
+  const prev=new Int32Array(cells.length);prev.fill(-1);
   const queue=new Int32Array(cells.length);let head=0,tail=0;
   if(cells[start]?.valid){queue[tail++]=start;prev[start]=start}
   while(head<tail&&prev[goal]===-1){
@@ -132,13 +134,15 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
    for(const next of cell.edges)if(prev[next]===-1){prev[next]=at;queue[tail++]=next;if(next===goal)break}
   }
   const path=[];
-  if(prev[goal]!==-1){let at=goal;while(at!==start){const c=cells[at];path.push({x:c.wx,z:c.wz,y:c.y});at=prev[at];if(at<0)break}path.reverse()}
-  state.path=path;state.index=0;state.goalX=targetX;state.goalZ=targetZ;state.baseX=baseX;state.baseZ=baseZ;state.elapsed=.55;state.debugEdges=debugEdges;
+  if(prev[goal]!==-1){let at=goal;while(at!==start){const c=cells[at];path.push({x:c.wx,z:c.wz,y:c.y});at=prev[at];if(at<0)break}path.reverse();if(startFallback){const c=cells[start];path.unshift({x:c.wx,z:c.wz,y:c.y})}}
+  const targetInside=Math.floor(targetX)-baseX>=0&&Math.floor(targetX)-baseX<size&&Math.floor(targetZ)-baseZ>=0&&Math.floor(targetZ)-baseZ<size;
+  const targetCell=targetInside?cells[index(Math.floor(targetX)-baseX,Math.floor(targetZ)-baseZ)]:null;
+  state.path=path;state.index=0;state.goalX=targetX;state.goalZ=targetZ;state.baseX=baseX;state.baseZ=baseZ;state.elapsed=.55;state.debugEdges=debugEdges;state.finishDirect=!!targetCell?.valid;
   if(window.__fovShow)drawGridBridgeDebug(state);
  }
  if(!state.path.length){
   // If the target is in the actor's current cell, finish the short remaining distance.
-  if(Math.floor(targetX)===Math.floor(p.x)&&Math.floor(targetZ)===Math.floor(p.z)){
+  if(state.finishDirect&&Math.floor(targetX)===Math.floor(p.x)&&Math.floor(targetZ)===Math.floor(p.z)){
    const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);if(d>.06)moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));
   }
   return false;
@@ -146,6 +150,7 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  let waypoint=state.path[state.index];
  while(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.14){state.index++;waypoint=state.path[state.index]}
  if(!waypoint){
+  if(!state.finishDirect)return false;
   const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);
   if(d>.08){moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));if(Math.hypot(dx,dz)>0)actor.rotation.y=Math.atan2(dx,dz);return true}
   return false;
