@@ -44,12 +44,19 @@ function threeNodeSegmentClear(a,b,r,near=obstacles){
 }
 function threeNodeGizmo(actor,route){
  const ud=actor.userData||(actor.userData={});let g=ud.threeNodeGizmo;
- if(!g){g=new THREE.Group();g.name='Start Middle End obstacle-bending nodes';g.userData.points=[];g.userData.lines=[];debugGroup.add(g);ud.threeNodeGizmo=g}
+ if(!g){g=new THREE.Group();g.name='Start Middle End Vector3 gizmos';g.userData.points=[];g.userData.lines=[];g.userData.vectors=[];debugGroup.add(g);ud.threeNodeGizmo=g}
  while(g.userData.points.length<3){const colors=[0x45d483,0xffc857,0x4aa6ff],p=new THREE.Mesh(new THREE.SphereGeometry(.2,10,8),new THREE.MeshBasicMaterial({color:colors[g.userData.points.length],depthTest:false}));p.renderOrder=1001;g.add(p);g.userData.points.push(p)}
  while(g.userData.lines.length<2){const l=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffd36b,depthTest:false}));l.renderOrder=1000;g.add(l);g.userData.lines.push(l)}
+ while(g.userData.vectors.length<2){const colors=[0x45d483,0x4aa6ff],arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),1,colors[g.userData.vectors.length],.65,.32);arrow.renderOrder=1002;g.add(arrow);g.userData.vectors.push(arrow)}
  const pts=route?[route.start,route.middle,route.end]:null;g.visible=!!(gizmos&&pts);
- if(pts){for(let i=0;i<3;i++){g.userData.points[i].position.set(pts[i].x,.5,pts[i].z);g.userData.points[i].visible=true}for(let i=0;i<2;i++){g.userData.lines[i].geometry.setFromPoints([new THREE.Vector3(pts[i].x,.5,pts[i].z),new THREE.Vector3(pts[i+1].x,.5,pts[i+1].z)]);g.userData.lines[i].visible=true}}
- else{for(const p of g.userData.points)p.visible=false;for(const l of g.userData.lines)l.visible=false}
+ if(pts){
+  for(let i=0;i<3;i++){g.userData.points[i].position.set(pts[i].x,.5,pts[i].z);g.userData.points[i].visible=true}
+  for(let i=0;i<2;i++){
+   const from=new THREE.Vector3(pts[i].x,.5,pts[i].z),to=new THREE.Vector3(pts[i+1].x,.5,pts[i+1].z),delta=to.clone().sub(from),length=delta.length();
+   g.userData.lines[i].geometry.setFromPoints([from,to]);g.userData.lines[i].visible=true;
+   if(length>.001){g.userData.vectors[i].position.copy(from);g.userData.vectors[i].setDirection(delta.normalize());g.userData.vectors[i].setLength(length,Math.min(.9,length*.28),Math.min(.45,length*.14));g.userData.vectors[i].visible=true}else g.userData.vectors[i].visible=false;
+  }
+ }else{for(const p of g.userData.points)p.visible=false;for(const l of g.userData.lines)l.visible=false;for(const v of g.userData.vectors)v.visible=false}
 }
 function threeNodeTarget(actor,target,r){
  const p=actor.position,ud=actor.userData||(actor.userData={}),end={x:target.x,z:target.z};let route=ud.threeNodeRoute;
