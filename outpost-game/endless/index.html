@@ -123,6 +123,7 @@ function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
   else if(state.nodes[state.index]&&Math.hypot(state.nodes[state.index].x-p.x,state.nodes[state.index].z-p.z)<Math.max(.22,r*.55))state.index++;
   if(state&&state.index>=state.nodes.length)state=null;
  }
+ if(!state)ud._vectorNodeState=null;
  if(!state){
   const blocker=vectorNodeFindBlocker(p,target,records,r);
   if(blocker){
@@ -130,6 +131,7 @@ function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
    if(route)state=ud._vectorNodeState={nodes:route.nodes,index:0,side:route.side,clearance:route.clearance,center:route.center,fx:route.fx,fz:route.fz,halfForward:route.halfForward,obstacle:route.identity};
   }
  }
+ if(window.__fovShow)drawSampleBridgeDebug();
  const waypoint=state?.nodes[state.index]||target;
  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
  if(d<.045&&!state){ud._vectorNodeNavigation={active:true,arrived:true,mode:'direct'};return false}
@@ -146,21 +148,27 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
 }
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
- const now=performance.now();if(now-vectorNodeDebugAt<160)return;vectorNodeDebugAt=now;
- if(!sampleBridgeDebugGroup){sampleBridgeDebugGroup=new THREE.Group();sampleBridgeDebugGroup.name='Vector3 obstacle detour nodes';scene.add(sampleBridgeDebugGroup)}
- for(const child of [...sampleBridgeDebugGroup.children]){sampleBridgeDebugGroup.remove(child);if(child.geometry&&child.geometry!==vectorNodeSphereGeometry)child.geometry.dispose();if(child.material&&(!vectorNodeMaterials||!vectorNodeMaterials.includes(child.material)))child.material.dispose()}
- if(!vectorNodeSphereGeometry)vectorNodeSphereGeometry=new THREE.SphereGeometry(.17,8,6);
- if(!vectorNodeMaterials)vectorNodeMaterials=[0x46d9ff,0xffc857,0x6dff9a].map(color=>new THREE.MeshBasicMaterial({color,depthTest:false}));
+ const now=performance.now();if(now-(window.__vectorNodeDebugAt||0)<160)return;window.__vectorNodeDebugAt=now;
+ let group=window.__sampleBridgeDebugGroup;
+ if(!group){group=new THREE.Group();group.name='Tangent steering vector nodes';scene.add(group);window.__sampleBridgeDebugGroup=group}
+ for(const child of [...group.children]){group.remove(child);child.geometry?.dispose?.();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose?.()}
+ const sphereGeometry=window.__vectorNodeSphereGeometry||(window.__vectorNodeSphereGeometry=new THREE.SphereGeometry(.17,8,6));
+ const materials=window.__vectorNodeMaterials||(window.__vectorNodeMaterials=[0x46d9ff,0xffc857,0x6dff9a].map(color=>new THREE.MeshBasicMaterial({color,depthTest:false})));
  for(const actor of (window.__vectorNodeActors||[])){
-  const nodes=actor?.userData?._vectorNodeState?.nodes||[];
-  if(!nodes.length)continue;
+  const nodes=actor?.userData?._vectorNodeState?.nodes||[];if(!nodes.length)continue;
   const pts=[actor.position.clone().add(new THREE.Vector3(0,.25,0)),...nodes];
   const lineGeo=new THREE.BufferGeometry().setFromPoints(pts),lineMat=new THREE.LineBasicMaterial({color:0x75dfff,transparent:true,opacity:.9,depthTest:false});
-  sampleBridgeDebugGroup.add(new THREE.Line(lineGeo,lineMat));
-  nodes.forEach((n,i)=>{const m=new THREE.Mesh(vectorNodeSphereGeometry,vectorNodeMaterials[Math.min(i,2)]);m.position.copy(n);m.position.y+=.25;sampleBridgeDebugGroup.add(m)});
+  group.add(new THREE.Line(lineGeo,lineMat));
+  nodes.forEach((n,i)=>{const m=new THREE.Mesh(sphereGeometry,materials[Math.min(i,2)]);m.position.copy(n);m.position.y+=.25;group.add(m)});
  }
- sampleBridgeDebugGroup.visible=true;
+ group.visible=true;
 }
+function setFOVDebug(show){
+ window.__fovShow=!!show;
+ const group=window.__sampleBridgeDebugGroup;if(group)group.visible=!!show;
+ if(show)drawSampleBridgeDebug();
+}
+
 function setFOVDebug(show){
  window.__fovShow=!!show;
  if(sampleBridgeDebugGroup)sampleBridgeDebugGroup.visible=!!show;
