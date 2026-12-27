@@ -114,9 +114,9 @@ function vectorNodeBuildField(actor,target,records,radius){
  const p=actor.position,shapes=vectorNodeShapes(records),margin=5;
  const minX=Math.min(p.x,target.x)-margin,maxX=Math.max(p.x,target.x)+margin;
  const minZ=Math.min(p.z,target.z)-margin,maxZ=Math.max(p.z,target.z)+margin;
- const span=Math.max(maxX-minX,maxZ-minZ),spacing=Math.max(2.4,span/22);
- const cols=Math.max(2,Math.min(24,Math.ceil((maxX-minX)/spacing)+1));
- const rows=Math.max(2,Math.min(24,Math.ceil((maxZ-minZ)/spacing)+1));
+ const span=Math.max(maxX-minX,maxZ-minZ),spacing=Math.max(2.8,span/16);
+ const cols=Math.max(2,Math.min(18,Math.ceil((maxX-minX)/spacing)+1));
+ const rows=Math.max(2,Math.min(18,Math.ceil((maxZ-minZ)/spacing)+1));
  const sx=(maxX-minX)/(cols-1),sz=(maxZ-minZ)/(rows-1),nodes=[];
  const padding=Math.max(.08,radius*.25);
  for(let iz=0;iz<rows;iz++)for(let ix=0;ix<cols;ix++){
@@ -149,7 +149,12 @@ function vectorNodeBuildField(actor,target,records,radius){
 }
 function vectorNodeFieldDirection(field,p,target){
  if(!field?.nodes?.length)return null;
- const nearest=field.nodes.map(n=>({n,d2:(n.x-p.x)**2+(n.z-p.z)**2})).sort((a,b)=>a.d2-b.d2).slice(0,4);
+ const nearest=[];
+ for(const n of field.nodes){
+  const d2=(n.x-p.x)**2+(n.z-p.z)**2;
+  if(nearest.length<4){nearest.push({n,d2});nearest.sort((a,b)=>b.d2-a.d2)}
+  else if(d2<nearest[0].d2){nearest[0]={n,d2};nearest.sort((a,b)=>b.d2-a.d2)}
+ }
  let dx=0,dz=0,total=0;
  for(const item of nearest){const w=1/Math.max(.16,item.d2);dx+=item.n.dx*w;dz+=item.n.dz*w;total+=w}
  if(total<=0)return null;
