@@ -198,45 +198,60 @@ function scheduleThreePathfindingRebuild(){
  clearTimeout(threePathfinding.buildTimer);
  threePathfinding.buildTimer=setTimeout(()=>rebuildThreePathfinding(),450);
 }
-function moveWithThreePathfinding(actor,target,speed,dt,moveStep){
- const triangles=threePathfinding.triangles,geometry=threePathfinding.maskGeometry;
- if(!triangles?.length||!geometry||!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now();
- let cache=ud._threePathPath;
- const shift=cache?Math.hypot(cache.tx-target.x,cache.tz-target.z):Infinity;
- if(!cache||cache.version!==threePathfinding.version||shift>1.5||cache.stuck>.4){
-  const start=findThreePathTriangle(p,triangles,geometry),end=findThreePathTriangle(target,triangles,geometry);
-  const route=buildThreePathTriangleRoute(start,end,triangles);
-  if(!route){ud._threePathPath=null;return false}
-  const heading=Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z);
-  cache=ud._threePathPath={version:threePathfinding.version,tx:target.x,tz:target.z,route,index:0,heading,stuck:0,lastX:p.x,lastZ:p.z};
+function threePathPortal(aId,bId,triangles,geometry){
+  const a=triangles[aId],b=triangles[bId];if(!a||!b)return null;
+  const shared=a.vertices.filter(v=>b.vertices.includes(v));if(shared.length!==2)return null;
+  const p=geometry.getAttribute('position'),u=shared[0],v=shared[1];
+  return {x:(p.getX(u)+p.getX(v))*.5,y:(p.getY(u)+p.getY(v))*.5,z:(p.getZ(u)+p.getZ(v))*.5};
  }
- while(cache.index<cache.route.length-1){
-  const next=triangles[cache.route[cache.index+1]];
-  if(Math.hypot(next.x-p.x,next.z-p.z)>.48)break;
-  cache.index++;
+ function moveWithThreePathfinding(actor,target,speed,dt,moveStep){
+  const triangles=threePathfinding.triangles,geometry=threePathfinding.maskGeometry;
+  if(!triangles?.length||!geometry||!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
+  const p=actor.position,ud=actor.userData||(actor.userData={});
+  let cache=ud._threePathPath;
+  const shift=cache?Math.hypot(cache.tx-target.x,cache.tz-target.z):Infinity;
+  if(!cache||cache.version!==threePathfinding.version||shift>1.35||cache.stuck>.55){
+   const start=findThreePathTriangle(p,triangles,geometry),end=findThreePathTriangle(target,triangles,geometry);
+   const route=buildThreePathTriangleRoute(start,end,triangles);
+   if(!route){ud._threePathPath=null;ud._threePathNavigation={active:false,noRoute:true};return false}
+   const waypoints=[];
+   for(let i=0;i<route.length-1;i++){
+    const portal=threePathPortal(route[i],route[i+1],triangles,geometry);
+    if(portal)waypoints.push(portal);
+   }
+   waypoints.push({x:target.x,y:Number.isFinite(target.y)?target.y:triangles[end].y,z:target.z});
+   const heading=Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z);
+   cache=ud._threePathPath={version:threePathfinding.version,tx:target.x,tz:target.z,route,waypoints,index:0,heading,stuck:0,lastX:p.x,lastZ:p.z};
+  }
+  while(cache.index<cache.waypoints.length-1){
+   const waypoint=cache.waypoints[cache.index];
+   if(Math.hypot(waypoint.x-p.x,waypoint.z-p.z)>.34)break;
+   cache.index++;
+  }
+  const waypoint=cache.waypoints[Math.min(cache.index,cache.waypoints.length-1)];
+  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
+  if(d<.055&&cache.index>=cache.waypoints.length-1){
+   ud._threePathNavigation={active:true,arrived:true,triangle:cache.route[cache.route.length-1],triangleCount:cache.route.length};
+   return false;
+  }
+  const desired=Math.atan2(dx,dz),turn=Math.atan2(Math.sin(desired-cache.heading),Math.cos(desired-cache.heading));
+  cache.heading+=Math.max(-4.2*dt,Math.min(4.2*dt,turn));
+  const hx=Math.sin(cache.heading),hz=Math.cos(cache.heading);
+  const beforeX=p.x,beforeZ=p.z,step=Math.min(Math.max(0,speed)*dt,Math.max(.02,d));
+  moveStep(hx*step,hz*step);
+  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+  if(moved>.001){
+   cache.stuck=0;cache.lastX=p.x;cache.lastZ=p.z;
+   if(actor.rotation)actor.rotation.y=cache.heading;
+   const currentTriangle=cache.route[Math.min(cache.index,cache.route.length-1)];
+   ud._threePathNavigation={active:true,triangle:currentTriangle,nextTriangle:cache.route[Math.min(cache.index+1,cache.route.length-1)],waypointIndex:cache.index,waypointCount:cache.waypoints.length,triangleCount:cache.route.length};
+   return true;
+  }
+  cache.stuck=(cache.stuck||0)+dt;
+  ud._threePathNavigation={active:false,stuck:true,triangle:cache.route[Math.min(cache.index,cache.route.length-1)],waypointIndex:cache.index,triangleCount:cache.route.length};
+  if(cache.stuck>.55)ud._threePathPath=null;
+  return false;
  }
- const nextId=cache.route[Math.min(cache.index+1,cache.route.length-1)];
- const waypoint=cache.index<cache.route.length-1?triangles[nextId]:target;
- const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
- if(d<.06&&cache.index>=cache.route.length-1)return false;
- const desired=Math.atan2(dx,dz),turn= Math.atan2(Math.sin(desired-cache.heading),Math.cos(desired-cache.heading));
- cache.heading+=Math.max(-4.2*dt,Math.min(4.2*dt,turn));
- const hx=Math.sin(cache.heading),hz=Math.cos(cache.heading);
- const beforeX=p.x,beforeZ=p.z,step=Math.min(Math.max(0,speed)*dt,Math.max(.02,d));
- moveStep(hx*step,hz*step);
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(moved>.001){
-  cache.stuck=0;cache.lastX=p.x;cache.lastZ=p.z;
-  if(actor.rotation)actor.rotation.y=cache.heading;
-  ud._threePathNavigation={active:true,triangle:cache.route[cache.index],nextTriangle:nextId,triangleCount:cache.route.length};
-  return true;
- }
- cache.stuck=(cache.stuck||0)+dt;
- ud._threePathNavigation={active:false,stuck:true,triangle:cache.route[cache.index],triangleCount:cache.route.length};
- if(cache.stuck>.4)ud._threePathPath=null;
- return false;
-}
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithThreePathfinding(actor,target,speed,dt,moveStep);
 }
