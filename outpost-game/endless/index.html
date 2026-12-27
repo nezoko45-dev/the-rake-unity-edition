@@ -52,42 +52,31 @@ function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
  const tx=dx/dist,tz=dz/dist;
- let sx=tx,sz=tz,avoidX=0,avoidZ=0,nearest=null,nearestClear=Infinity;
+ let avoidX=0,avoidZ=0;
  for(const o of detected){
   const ox=o.x-p.x,oz=o.z-p.z,od=Math.hypot(ox,oz)||.001;
-  const along=(ox*tx+oz*tz),clearance=od-(o.r||0)-radius;
-  if(along>0&&clearance<nearestClear){nearest=o;nearestClear=clearance}
-  const w=THREE.MathUtils.clamp((2.8-clearance)/2.8,0,1);
-  avoidX-=ox/od*w;avoidZ-=oz/od*w;
+  const clearance=od-(o.r||0)-radius;
+  const weight=THREE.MathUtils.clamp((3.2-clearance)/3.2,0,1);
+  // Pure radial repulsion: push directly away from every detected obstacle.
+  avoidX-=ox/od*weight;avoidZ-=oz/od*weight;
  }
  const al=Math.hypot(avoidX,avoidZ);
- if(al>.001){avoidX/=al;avoidZ/=al;sx+=avoidX*.45;sz+=avoidZ*.45}
- if(nearest&&nearestClear<2.8){
-  const ox=nearest.x-p.x,oz=nearest.z-p.z,cross=tx*oz-tz*ox;
-  const side=cross>0?-1:1;
-  const w=THREE.MathUtils.clamp((2.8-nearestClear)/2.8,0,1);
-  sx+=tz*side*w*1.15;sz-=tx*side*w*1.15;
+ let sx=tx,sz=tz;
+ if(al>.001){
+  avoidX/=al;avoidZ/=al;
+  const closest=detected.reduce((m,o)=>Math.min(m,Math.hypot(o.x-p.x,o.z-p.z)-(o.r||0)-radius),Infinity);
+  const repulsion=1.25+THREE.MathUtils.clamp((1.8-closest)/1.8,0,1)*1.15;
+  sx+=avoidX*repulsion;sz+=avoidZ*repulsion;
  }
- let sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
+ const sl=Math.hypot(sx,sz);
+ if(sl>.001){sx/=sl;sz/=sl}else{sx=0;sz=0}
  const ud=actor.userData||(actor.userData={}),v=ud._fovVelocity||(ud._fovVelocity={x:0,z:0}),blend=Math.min(1,dt*12);
  v.x+=(sx*speed-v.x)*blend;v.z+=(sz*speed-v.z)*blend;
- const beforeX=p.x,beforeZ=p.z;moveStep(v.x*dt,v.z*dt);
- let moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(moved<.0005){
-  // Collision stall recovery: probe both tangent directions and keep the one that makes progress.
-  ud._fovSide=-(ud._fovSide||1);
-  const sideX=tz,sideZ=-tx,step=Math.max(.025,speed*dt*.9);
-  let bestX=beforeX,bestZ=beforeZ,bestProgress=0,bestSide=0;
-  for(const sign of [ud._fovSide,-ud._fovSide]){
-   p.x=beforeX;p.z=beforeZ;
-   moveStep(sideX*step*sign,sideZ*step*sign);
-   const nx=p.x,nz=p.z,progress=dist-Math.hypot(target.x-nx,target.z-nz);
-   if(progress>bestProgress){bestProgress=progress;bestX=nx;bestZ=nz;bestSide=sign}
-  }
-  p.x=beforeX;p.z=beforeZ;
-  if(bestProgress>.0001){p.x=bestX;p.z=bestZ;moved=Math.hypot(p.x-beforeX,p.z-beforeZ);v.x=sideX*speed*.65*bestSide;v.z=sideZ*speed*.65*bestSide}
-  else{v.x=0;v.z=0}
- }
+ const beforeX=p.x,beforeZ=p.z;
+ moveStep(v.x*dt,v.z*dt);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ // No tangent probes or side-stepping: let radial repulsion choose the escape direction.
+ if(moved<.0005){v.x=0;v.z=0}
  if(moved>.0001)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
  return moved>.0001;
 }
