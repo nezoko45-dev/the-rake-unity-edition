@@ -77,7 +77,7 @@ function rebuildRecastNavigation(){
 }
 function scheduleRecastNavigationRebuild(){
  if(!recastNavigation.ready)return;
- setRecastStatus('UPDATING NAVMESH');
+ setRecastStatus('REBUILD QUEUED');
  clearTimeout(recastNavigation.buildTimer);
  recastNavigation.buildTimer=setTimeout(()=>{if(!rebuildRecastNavigation())setRecastStatus('UPDATE FAILED · PREVIOUS NAVMESH RETAINED','#ffb35c')},500);
 }
