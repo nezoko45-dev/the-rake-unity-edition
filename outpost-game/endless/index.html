@@ -225,11 +225,6 @@ function setFOVDebug(show){
  if(show)drawSampleBridgeDebug();
 }
 
-function setFOVDebug(show){
- window.__fovShow=!!show;
- if(sampleBridgeDebugGroup)sampleBridgeDebugGroup.visible=!!show;
- if(show)drawSampleBridgeDebug();
-}
 
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){
