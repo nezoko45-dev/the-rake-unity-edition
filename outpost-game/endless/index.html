@@ -25,9 +25,21 @@ function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){for(let i=0;i<100
 function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,nz];if(clearAt(nx,z,r))x=nx;if(clearAt(x,nz,r))z=nz;return [x,z]}
 
 
-function threeNodeSegmentClear(a,b,r){
- const dx=b.x-a.x,dz=b.z-a.z,steps=Math.max(2,Math.ceil(Math.hypot(dx,dz)/.3));
- for(let i=0;i<=steps;i++){const t=i/steps;if(!clearAt(a.x+dx*t,a.z+dz*t,r))return false}
+function threeNodeRelevantObstacles(a,b,r){
+ const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;
+ const pad=Math.max(10,r+3),minX=Math.min(a.x,b.x)-pad,maxX=Math.max(a.x,b.x)+pad,minZ=Math.min(a.z,b.z)-pad,maxZ=Math.max(a.z,b.z)+pad;
+ const near=[];
+ for(const o of obstacles){
+  if(o.x+o.r+r<minX||o.x-o.r-r>maxX||o.z+o.r+r<minZ||o.z-o.r-r>maxZ)continue;
+  const t=len2?Math.max(0,Math.min(1,((o.x-a.x)*dx+(o.z-a.z)*dz)/len2)):0;
+  const qx=a.x+dx*t,qz=a.z+dz*t;
+  if(Math.hypot(o.x-qx,o.z-qz)<=pad+o.r+r)near.push(o);
+ }
+ return near;
+}
+function threeNodeSegmentClear(a,b,r,near=obstacles){
+ const dx=b.x-a.x,dz=b.z-a.z,steps=Math.max(2,Math.ceil(Math.hypot(dx,dz)/.65));
+ for(let i=0;i<=steps;i++){const t=i/steps,x=a.x+dx*t,z=a.z+dz*t;for(const o of near){const rr=r+o.r;if((x-o.x)*(x-o.x)+(z-o.z)*(z-o.z)<rr*rr)return false}}
  return true;
 }
 function threeNodeGizmo(actor,route){
@@ -43,12 +55,12 @@ function threeNodeTarget(actor,target,r){
  const p=actor.position,ud=actor.userData||(actor.userData={}),end={x:target.x,z:target.z};let route=ud.threeNodeRoute;
  if(route&&Math.hypot(p.x-route.middle.x,p.z-route.middle.z)<Math.max(.55,r*1.4)){route=null;ud.threeNodeRoute=null}
  if(!route){
-  const start={x:p.x,z:p.z};
-  if(threeNodeSegmentClear(start,end,r)){threeNodeGizmo(actor,null);return {...end,blocked:false}}
+  const start={x:p.x,z:p.z},near=threeNodeRelevantObstacles(start,end,r);
+  if(threeNodeSegmentClear(start,end,r,near)){threeNodeGizmo(actor,null);return {...end,blocked:false}}
   let best=null,bestCost=Infinity;
-  for(const o of obstacles){const radius=o.r+r+.9;
+  for(const o of near){const radius=o.r+r+.9;
    for(let i=0;i<12;i++){const angle=i*Math.PI/6,middle={x:o.x+Math.cos(angle)*radius,z:o.z+Math.sin(angle)*radius};
-    if(!threeNodeSegmentClear(start,middle,r)||!threeNodeSegmentClear(middle,end,r))continue;
+    if(!threeNodeSegmentClear(start,middle,r,near)||!threeNodeSegmentClear(middle,end,r,near))continue;
     const cost=Math.hypot(middle.x-start.x,middle.z-start.z)+Math.hypot(end.x-middle.x,end.z-middle.z);
     if(cost<bestCost){bestCost=cost;best={start,middle,end}}
    }
