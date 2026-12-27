@@ -45,7 +45,7 @@ function sampleSceneMeshes(){
  }
  return {floors,obstacles};
 }
-function sampleNodeKey(x,z){return Math.round(x*10)+':'+Math.round(z*10)}
+function sampleNodeKey(x,z){return Math.round(x/2)+':'+Math.round(z/2)}
 function sampleRecordBlocks(x,z,records){
  for(const o of records||[]){
   if(!o)continue;
