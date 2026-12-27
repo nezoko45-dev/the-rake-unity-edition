@@ -136,13 +136,17 @@ function buildThreePathTriangleGraph(geometry){
  return triangles;
 }
 function findThreePathTriangle(point,triangles,geometry){
- const p=geometry.getAttribute('position');let best=-1,bestScore=Infinity;
+ const p=geometry.getAttribute('position');let best=-1,bestScore=Infinity,inside=-1;
  for(const t of triangles){
-  const dx=t.x-point.x,dz=t.z-point.z,dy=(Number.isFinite(point.y)?t.y-point.y:0);
-  const score=dx*dx+dz*dz+dy*dy*2.5;
-  if(score<bestScore){bestScore=score;best=t.id}
+  const a=t.vertices[0],b=t.vertices[1],c=t.vertices[2];
+  const ax=p.getX(a),az=p.getZ(a),bx=p.getX(b),bz=p.getZ(b),cx=p.getX(c),cz=p.getZ(c);
+  const v0x=cx-ax,v0z=cz-az,v1x=bx-ax,v1z=bz-az,v2x=point.x-ax,v2z=point.z-az;
+  const den=v0x*v1z-v1x*v0z;
+  if(Math.abs(den)>1e-9){const u=(v2x*v1z-v1x*v2z)/den,v=(v0x*v2z-v0z*v2x)/den;if(u>=-.025&&v>=-.025&&u+v<=1.025)inside=t.id;}
+  const dx=t.x-point.x,dz=t.z-point.z,dy=(Number.isFinite(point.y)?t.y-point.y:0),score=dx*dx+dz*dz+dy*dy*2.5;
+  if(score<bestScore){bestScore=score;best=t.id;}
  }
- return best;
+ return inside>=0?inside:best;
 }
 function buildThreePathTriangleRoute(start,end,triangles){
  if(start<0||end<0)return null;
@@ -216,7 +220,7 @@ function threePathPortal(aId,bId,triangles,geometry){
     const waypoints=[];
     for(let i=0;i<recalculatedRoute.length-1;i++){
      const portal=threePathPortal(recalculatedRoute[i],recalculatedRoute[i+1],triangles,geometry);
-     if(portal)waypoints.push(portal);
+     if(portal){const next=triangles[recalculatedRoute[i+1]],ox=next.x-portal.x,oz=next.z-portal.z,ol=Math.hypot(ox,oz)||1;waypoints.push({x:portal.x+ox/ol*.22,y:portal.y,z:portal.z+oz/ol*.22});}
     }
     waypoints.push({x:target.x,y:Number.isFinite(target.y)?target.y:triangles[end].y,z:target.z});
     const heading=Number.isFinite(cache?.heading)?cache.heading:(Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z));
@@ -243,11 +247,12 @@ function threePathPortal(aId,bId,triangles,geometry){
     ud._threePathNavigation={active:true,arrived:true,triangle:cache.route[cache.route.length-1],triangleCount:cache.route.length,visitedCount:cache.visitedTriangles.reduce((a,b)=>a+b,0),visitedTriangles:Array.from(cache.visitedTriangles)};
     return false;
    }
-   const desired=Math.atan2(dx,dz),turn=Math.atan2(Math.sin(desired-cache.heading),Math.cos(desired-cache.heading));
-   cache.heading+=Math.max(-4.2*dt,Math.min(4.2*dt,turn));
-   const hx=Math.sin(cache.heading),hz=Math.cos(cache.heading);
-   const beforeX=p.x,beforeZ=p.z,step=Math.min(Math.max(0,speed)*dt,Math.max(.02,d));
-   moveStep(hx*step,hz*step);
+   const desired=Math.atan2(dx,dz);
+   cache.heading=desired;
+   const hx=d>1e-6?dx/d:0,hz=d>1e-6?dz/d:0;
+   const beforeX=p.x,beforeZ=p.z,step=Math.min(Math.max(0,speed)*dt,d);
+   if(step>1e-6)moveStep(hx*step,hz*step);
+   if(actor.rotation)actor.rotation.y=desired;
    const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
    if(moved>.001){
     cache.stuck=0;cache.lastX=p.x;cache.lastZ=p.z;
