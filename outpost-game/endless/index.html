@@ -111,7 +111,7 @@ function buildThreePathMaskGeometry(){
   shape.holes.push(hole);
  }
  const geometry=new THREE.ShapeGeometry(shape,1),p=geometry.getAttribute('position');
- for(let i=0;i<p.count;i++)p.setZ(i,planeY+.035);
+ for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getY(i);p.setXYZ(i,x,planeY+.035,z);}
  p.needsUpdate=true;geometry.computeVertexNormals();
  return geometry;
 }
