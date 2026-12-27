@@ -27,8 +27,7 @@ function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,
 const rayAvoidDispatcher=new THREE.EventDispatcher(),rayAvoidRaycaster=new THREE.Raycaster();
 const rayAvoidAngles=[-Math.PI/3,-Math.PI/6,0,Math.PI/6,Math.PI/3],rayAvoidRange=9;
 rayAvoidDispatcher.addEventListener('objectdetected',e=>{
- const ud=e.actor.userData||(e.actor.userData={});
- if(!ud.rayAvoidLock){const states=ud.rayAvoidStates||[],left=!!states[1]?.object,right=!!states[3]?.object;ud.rayAvoidLock={index:e.index,side:e.index<2?-1:e.index>2?1:(left&&!right?1:right&&!left?-1:(e.actor.id%2?1:-1))}}
+ const ud=e.actor.userData||(e.actor.userData={});ud.rayAvoidLastDetection={index:e.index,object:e.object};
 });
 rayAvoidDispatcher.addEventListener('objectcleared',e=>{
  const ud=e.actor.userData||(e.actor.userData={});if(ud.rayAvoidLock?.index===e.index)ud.rayAvoidLock=null;
