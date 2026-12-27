@@ -159,6 +159,7 @@ function drawSampleBridgeDebug(){
   const pts=[actor.position.clone().add(new THREE.Vector3(0,.25,0)),...nodes];
   const lineGeo=new THREE.BufferGeometry().setFromPoints(pts),lineMat=new THREE.LineBasicMaterial({color:0x75dfff,transparent:true,opacity:.9,depthTest:false});
   group.add(new THREE.Line(lineGeo,lineMat));
+  if(nodes.length>1){const from=nodes[0],to=nodes[1],dir=new THREE.Vector3(to.x-from.x,0,to.z-from.z),length=dir.length();if(length>.01){dir.normalize();group.add(new THREE.ArrowHelper(dir,new THREE.Vector3(from.x,from.y+.3,from.z),length,0xffc857,.38,.2));}}
   nodes.forEach((n,i)=>{const m=new THREE.Mesh(sphereGeometry,materials[Math.min(i,2)]);m.position.copy(n);m.position.y+=.25;group.add(m)});
  }
  group.visible=true;
