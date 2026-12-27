@@ -25,12 +25,12 @@ function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){for(let i=0;i<100
 function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,nz];if(clearAt(nx,z,r))x=nx;if(clearAt(x,nz,r))z=nz;return [x,z]}
 
 
-function makeFOVSensor(actor,range=1,halfAngle=Math.PI/7.2){
+function makeFOVSensor(actor,range=2,halfAngle=Math.PI/7.2){
  const ud=actor.userData||(actor.userData={});
  if(ud._fovSensor)return ud._fovSensor;
  const group=new THREE.Group();group.name='FOV obstacle sensor (non-collidable)';group.position.set(0,0,0);
  const mesh=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshBasicMaterial({color:0x55ddff,transparent:true,opacity:.10,side:THREE.DoubleSide,depthWrite:false,wireframe:true}));
- mesh.scale.set(1,1,1);mesh.position.set(0,1.05,0);mesh.userData.nonCollidable=true;mesh.raycast=()=>{};group.add(mesh);group.visible=!!window.__fovShow;actor.add(group);
+ mesh.scale.set(2,2,2);mesh.position.set(0,1.05,0);mesh.userData.nonCollidable=true;mesh.raycast=()=>{};group.add(mesh);group.visible=!!window.__fovShow;actor.add(group);
  const events=new THREE.EventDispatcher(),active=new Map(),eventObjects=new Map();
  events.addEventListener('objectdetected',e=>eventObjects.set(e.obstacle.key??e.obstacle,e.obstacle));
  events.addEventListener('objectleft',e=>eventObjects.delete(e.obstacle.key??e.obstacle));
