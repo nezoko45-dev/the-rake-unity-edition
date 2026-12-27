@@ -33,7 +33,7 @@ function thermalVisionSensor(actor){
 function thermalCanSee(actor,targetPosition,targetObject=null,heat='object'){
  if(!actor?.position||!targetPosition)return false;
  const sensor=thermalVisionSensor(actor),camera=sensor.camera;
- const point=targetPosition.isVector3?targetPosition:new THREE.Vector3(targetPosition.x,targetPosition.y??1.1,targetPosition.z);
+ const point=targetPosition.isVector3?targetPosition.clone():new THREE.Vector3(targetPosition.x,targetPosition.y??1.1,targetPosition.z);point.y=Math.max(1.1,point.y);
  thermalVisionProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);thermalVisionFrustum.setFromProjectionMatrix(thermalVisionProjection);
  if(!thermalVisionFrustum.containsPoint(point))return false;
  const origin=camera.position,delta=point.clone().sub(origin),distance=delta.length();
