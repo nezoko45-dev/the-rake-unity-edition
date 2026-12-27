@@ -28,7 +28,7 @@ function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep);
 }
-const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=100,SAMPLE_DEDUPE=3.2;
+const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=100;
 const sampleDown=new THREE.Vector3(0,-1,0);
 let sampleBridgeDebugGroup=null;
 const sampleNetwork={nodes:new Map(),edges:new Map(),world:null,worldAt:0,nextId:1,lastBuild:0};
@@ -59,9 +59,8 @@ function sampleRecordBlocks(x,z,records){
  return false;
 }
 function sampleCreate(x,z,fallbackY,records){
- const key=sampleNodeKey(x,z),existing=sampleNetwork.nodes.get(key);
- if(existing)return existing;
- const now=performance.now();
+ const key=sampleNodeKey(x,z),existing=sampleNetwork.nodes.get(key),now=performance.now();
+ if(existing&&(existing.valid||now-existing.checkedAt<5000))return existing;
  if(!sampleNetwork.world||now-sampleNetwork.worldAt>3000){sampleNetwork.world=sampleSceneMeshes();sampleNetwork.worldAt=now}
  const world=sampleNetwork.world;
  const floorRay=sampleNetwork.floorRay||(sampleNetwork.floorRay=new THREE.Raycaster());
@@ -70,6 +69,7 @@ function sampleCreate(x,z,fallbackY,records){
  let y=fallbackY,valid=true;
  if(hits.length){const hit=hits.find(h=>h.point.y<=fallbackY+1.25&&h.point.y>=fallbackY-2.5);if(hit)y=hit.point.y;else valid=false}
  if(sampleRecordBlocks(x,z,records))valid=false;
+ if(existing){existing.y=y;existing.valid=valid;existing.checkedAt=now;return existing}
  const node={id:sampleNetwork.nextId++,key,x,z,y,valid,links:new Set(),checkedAt:now};
  sampleNetwork.nodes.set(key,node);
  return node;
@@ -99,7 +99,7 @@ function sampleBuildAround(x,z,y,records){
  if(Array.isArray(targetPoint))anchors.push(targetPoint);
  const points=[];
  if(anchors.length>1){
-  const [ax,az]=anchors[0],[bx,bz]=anchors[1],vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz),steps=Math.ceil(len/SAMPLE_SPACING),px=len>0?-vz/len:0,pz=len>0?vx/len:0,offsets=[0,3.5,-3.5,1.75,-1.75];
+  const [ax,az]=anchors[0],[bx,bz]=anchors[1],vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz),steps=Math.ceil(len/SAMPLE_SPACING),px=len>0?-vz/len:0,pz=len>0?vx/len:0,offsets=[0,5,-5,10,-10];
   for(let i=0;i<=steps;i++){
    const t=steps?i/steps:0,cx=ax+vx*t,cz=az+vz*t;
    for(const off of offsets)points.push([cx+px*off,cz+pz*off]);
