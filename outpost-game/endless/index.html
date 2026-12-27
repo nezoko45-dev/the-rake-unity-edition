@@ -26,14 +26,13 @@ function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,
 
 
 function gridBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return gridBridgeMove(actor,target,speed,dt,records,radius,moveStep);
+ return sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep);
 }
-const GRID_CELL_SIZE=8,GRID_REGION_RADIUS=5;
-const gridDown=new THREE.Vector3(0,-1,0);
-let gridBridgeDebugGroup=null;
-// One world-wide graph shared by every AI. Cells persist as agents reveal more floor.
-const gridGlobal={cells:new Map(),edges:new Map(),world:null,worldAt:0,revision:0};
-function gridSceneMeshes(){
+const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=900,SAMPLE_DEDUPE=3.2;
+const sampleDown=new THREE.Vector3(0,-1,0);
+let sampleBridgeDebugGroup=null;
+const sampleNetwork={nodes:new Map(),edges:new Map(),world:null,worldAt:0,nextId:1,lastBuild:0};
+function sampleSceneMeshes(){
  const floors=[],obstacles=[],seen=new Set();
  scene.updateMatrixWorld(true);
  scene.traverse(o=>{
@@ -46,172 +45,156 @@ function gridSceneMeshes(){
  }
  return {floors,obstacles};
 }
-function gridCellKey(x,z){return x+','+z}
-function gridEdgeKey(a,b){return a<b?a+'|'+b:b+'|'+a}
-function gridEnsureGlobalRegion(fromX,fromZ,toX,toZ,records){
+function sampleNodeKey(x,z){return Math.round(x*10)+':'+Math.round(z*10)}
+function sampleRecordBlocks(x,z,records){
+ for(const o of records||[]){
+  if(!o)continue;
+  const raw=o.bounds||(o.key&&typeof o.key==='object'?o.key:null);
+  if(raw&&Number.isFinite(raw.minX)&&Number.isFinite(raw.maxX)&&Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ)){
+   if(x>=raw.minX-.35&&x<=raw.maxX+.35&&z>=raw.minZ-.35&&z<=raw.maxZ+.35)return true;
+  }else if(raw&&Number.isFinite(raw.hx)&&Number.isFinite(raw.hz)){
+   if(Math.abs(x-raw.x)<raw.hx+.35&&Math.abs(z-raw.z)<raw.hz+.35)return true;
+  }else if(Math.hypot(x-o.x,z-o.z)<Math.max(0,o.r||0)+.35)return true;
+ }
+ return false;
+}
+function sampleCreate(x,z,fallbackY,records){
+ const key=sampleNodeKey(x,z),existing=sampleNetwork.nodes.get(key);
+ if(existing)return existing;
  const now=performance.now();
- if(!gridGlobal.world||now-gridGlobal.worldAt>3000){gridGlobal.world=gridSceneMeshes();gridGlobal.worldAt=now}
- const world=gridGlobal.world;
-  const floorRay=gridGlobal.floorRay||(gridGlobal.floorRay=new THREE.Raycaster());
-  const edgeRay=gridGlobal.edgeRay||(gridGlobal.edgeRay=new THREE.Raycaster());
- floorRay.far=4;edgeRay.far=GRID_CELL_SIZE+.05;
- const touched=new Set(),refreshed=new Set(),dx=toX-fromX,dz=toZ-fromZ,dist=Math.hypot(dx,dz);
- const steps=Math.max(1,Math.ceil(dist/(GRID_REGION_RADIUS*GRID_CELL_SIZE*1.25)));
- for(let s=0;s<=steps;s++){
-  const t=s/steps,cx=fromX+dx*t,cz=fromZ+dz*t,bx=Math.floor(cx/GRID_CELL_SIZE)-GRID_REGION_RADIUS,bz=Math.floor(cz/GRID_CELL_SIZE)-GRID_REGION_RADIUS;
-  for(let z=bz;z<=bz+GRID_REGION_RADIUS*2;z++)for(let x=bx;x<=bx+GRID_REGION_RADIUS*2;x++){
-   const key=gridCellKey(x,z);touched.add(key);
-   let cell=gridGlobal.cells.get(key);
-   if(cell&&now-cell.checkedAt<5000)continue;
-   const wx=(x+.5)*GRID_CELL_SIZE,wz=(z+.5)*GRID_CELL_SIZE,origin=new THREE.Vector3(wx,2,wz);refreshed.add(key);
-   floorRay.set(origin,gridDown);
-   const hits=world.floors.length?floorRay.intersectObjects(world.floors,false):[];
-   let floorY=-.1,valid=true;
-   if(hits.length){const hit=hits.find(h=>h.point.y<=.2&&h.point.y>=-1.5);if(hit)floorY=hit.point.y;else valid=false}
-   for(const o of records||[]){
-    if(!o)continue;
-    const raw=o.bounds||(o.key&&typeof o.key==='object'?o.key:null);let covered=false;
-    if(raw&&Number.isFinite(raw.minX)&&Number.isFinite(raw.maxX)&&Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ)){const ox=Math.max(raw.minX-wx,0,wx-raw.maxX),oz=Math.max(raw.minZ-wz,0,wz-raw.maxZ);covered=ox<.55&&oz<.55}
-    else if(raw&&Number.isFinite(raw.hx)&&Number.isFinite(raw.hz)){covered=Math.abs(wx-raw.x)<raw.hx+.5&&Math.abs(wz-raw.z)<raw.hz+.5}
-    else{const d=Math.hypot(wx-o.x,wz-o.z),rr=Math.max(0,o.r||0);covered=d<rr+.5}
-    if(covered){valid=false;break}
-   }
-   if(!cell){cell={x,z,wx,wz,y:floorY,valid,edges:[],checkedAt:now};gridGlobal.cells.set(key,cell);gridGlobal.revision++}
-   else{
-    const changed=cell.valid!==valid||Math.abs(cell.y-floorY)>.03;
-    cell.y=floorY;cell.valid=valid;cell.edges.length=0;cell.checkedAt=now;
-    if(changed)gridGlobal.revision++;
+ if(!sampleNetwork.world||now-sampleNetwork.worldAt>3000){sampleNetwork.world=sampleSceneMeshes();sampleNetwork.worldAt=now}
+ const world=sampleNetwork.world;
+ const floorRay=sampleNetwork.floorRay||(sampleNetwork.floorRay=new THREE.Raycaster());
+ floorRay.set(new THREE.Vector3(x,fallbackY+2,z),sampleDown);floorRay.far=5;
+ const hits=world.floors.length?floorRay.intersectObjects(world.floors,false):[];
+ let y=fallbackY,valid=true;
+ if(hits.length){const hit=hits.find(h=>h.point.y<=fallbackY+1.25&&h.point.y>=fallbackY-2.5);if(hit)y=hit.point.y;else valid=false}
+ if(sampleRecordBlocks(x,z,records))valid=false;
+ const node={id:sampleNetwork.nextId++,key,x,z,y,valid,links:new Set(),checkedAt:now};
+ sampleNetwork.nodes.set(key,node);
+ return node;
+}
+function sampleConnect(a,b){
+ if(!a||!b||a===b||!a.valid||!b.valid)return false;
+ const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+ if(len<.05||len>SAMPLE_LINK_RANGE)return false;
+ const edgeKey=a.id<b.id?a.id+'|'+b.id:b.id+'|'+a.id;
+ const old=sampleNetwork.edges.get(edgeKey);
+ if(old&&performance.now()-old.checkedAt<5000)return old.clear;
+ if(Math.abs(a.y-b.y)>.65){sampleNetwork.edges.set(edgeKey,{a,b,clear:false,checkedAt:performance.now()});a.links.delete(b.key);b.links.delete(a.key);return false}
+ const world=sampleNetwork.world,ray=sampleNetwork.edgeRay||(sampleNetwork.edgeRay=new THREE.Raycaster());
+ ray.set(new THREE.Vector3(a.x,a.y+.72,a.z),new THREE.Vector3(dx/len,0,dz/len));ray.far=len;
+ const hits=world?.obstacles?.length?ray.intersectObjects(world.obstacles,false):[];
+ const clear=!(hits.length&&hits[0].distance<len-.18);
+ sampleNetwork.edges.set(edgeKey,{a,b,clear,checkedAt:performance.now()});
+ if(clear){a.links.add(b.key);b.links.add(a.key)}else{a.links.delete(b.key);b.links.delete(a.key)}
+ return clear;
+}
+function sampleBuildAround(x,z,y,records){
+ const now=performance.now();
+ if(now-sampleNetwork.lastBuild<SAMPLE_REFRESH_MS)return;
+ sampleNetwork.lastBuild=now;
+ const anchors=[[x,z]];
+ const targetPoint=arguments[4];
+ if(Array.isArray(targetPoint))anchors.push(targetPoint);
+ const points=[];
+ for(const [ax,az] of anchors){
+  points.push([ax,az]);
+  for(let ring=1;ring<=3;ring++){
+   const count=Math.round(2*Math.PI*ring*SAMPLE_SPACING/SAMPLE_SPACING);
+   for(let i=0;i<count;i++){
+    const angle=(i/count)*Math.PI*2+ring*.173;
+    points.push([ax+Math.cos(angle)*ring*SAMPLE_SPACING,az+Math.sin(angle)*ring*SAMPLE_SPACING]);
    }
   }
  }
- const edgeClear=(a,b)=>{
-  if(!a.valid||!b.valid||Math.abs(a.y-b.y)>.48)return false;
-  const vx=b.wx-a.wx,vz=b.wz-a.wz,len=Math.hypot(vx,vz);if(!len)return false;
-  if(world.obstacles.length){
-   edgeRay.set(new THREE.Vector3(a.wx,a.y+.72,a.wz),new THREE.Vector3(vx/len,0,vz/len));
-   const hits=edgeRay.intersectObjects(world.obstacles,false);
-   if(hits.length&&hits[0].distance<len-.04)return false;
+ const fresh=[];
+ for(const [px,pz] of points){const n=sampleCreate(px,pz,y,records);if(n.valid)fresh.push(n)}
+ const candidates=new Set(fresh);
+ for(const n of fresh){
+  let nearby=[];
+  for(const other of sampleNetwork.nodes.values()){
+   if(other===n||!other.valid)continue;
+   const d=Math.hypot(other.x-n.x,other.z-n.z);
+   if(d<=SAMPLE_LINK_RANGE)nearby.push({other,d});
   }
-  return true;
- };
- const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
- for(const key of touched){
-  const a=gridGlobal.cells.get(key);if(!a)continue;
-  for(const [ox,oz] of dirs){
-   const otherKey=gridCellKey(a.x+ox,a.z+oz),b=gridGlobal.cells.get(otherKey);
-   if(!b)continue;
-   const ek=gridEdgeKey(key,otherKey);
-   if(gridGlobal.edges.has(ek))continue;
-   const ok=edgeClear(a,b),edge={a,b,ok};
-   gridGlobal.edges.set(ek,edge);
-   if(ok){a.edges.push(otherKey);b.edges.push(key)}
-   gridGlobal.revision++;
-  }
+  nearby.sort((a,b)=>a.d-b.d);
+  for(const item of nearby.slice(0,8)){candidates.add(item.other);sampleConnect(n,item.other)}
  }
- // Re-evaluate links touching cells refreshed above, including previously known links.
- for(const key of refreshed){
-  const a=gridGlobal.cells.get(key);if(!a)continue;
-  for(const [ox,oz] of dirs){
-   const otherKey=gridCellKey(a.x+ox,a.z+oz),b=gridGlobal.cells.get(otherKey);if(!b)continue;
-   const ek=gridEdgeKey(key,otherKey),old=gridGlobal.edges.get(ek),ok=edgeClear(a,b);
-   if(!old||old.ok!==ok){gridGlobal.edges.set(ek,{a,b,ok});gridGlobal.revision++}
-   if(ok){if(!a.edges.includes(otherKey))a.edges.push(otherKey);if(!b.edges.includes(key))b.edges.push(key)}
-   else{a.edges=a.edges.filter(k=>k!==otherKey);b.edges=b.edges.filter(k=>k!==key)}
+ for(const n of candidates){
+  if(!n.valid)continue;
+  for(const key of [...n.links]){
+   const other=sampleNetwork.nodes.get(key);
+   if(!other||!other.valid)n.links.delete(key);
   }
  }
 }
-function gridNearestValidCell(x,z,maxDistance=GRID_CELL_SIZE*.75){
+function sampleNearest(x,z,maxDistance=6){
  let best=null,bestD=maxDistance*maxDistance;
- for(const cell of gridGlobal.cells.values()){
-  if(!cell.valid)continue;
-  const d=(cell.wx-x)**2+(cell.wz-z)**2;
-  if(d<bestD){bestD=d;best=cell}
+ for(const node of sampleNetwork.nodes.values()){
+  if(!node.valid)continue;
+  const d=(node.x-x)**2+(node.z-z)**2;
+  if(d<bestD){bestD=d;best=node}
  }
  return best;
 }
-function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
- if(!actor||!target||dt<=0)return false;
+function sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||!target||dt<=0)return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
- let state=ud._gridBridgeState;
- if(!state)state=ud._gridBridgeState={elapsed:0,nextKey:null,lastKey:null,prevKey:null,visited:[],goalX:NaN,goalZ:NaN,revision:-1,finishDirect:false};
+ let state=ud._sampleBridgeState;
+ if(!state)state=ud._sampleBridgeState={next:null,previous:null,goalX:NaN,goalZ:NaN,elapsed:0,visited:[]};
  state.elapsed-=dt;
- const targetX=target.x,targetZ=target.z;
- gridEnsureGlobalRegion(p.x,p.z,targetX,targetZ,records);
- const currentKey=gridCellKey(Math.floor(p.x/GRID_CELL_SIZE),Math.floor(p.z/GRID_CELL_SIZE));
- const needsChoose=state.elapsed<=0||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1||state.revision!==gridGlobal.revision||!state.nextKey;
- if(needsChoose){
-  const current=gridGlobal.cells.get(currentKey);
-  let start=current;
-  if(!start?.valid)start=gridNearestValidCell(p.x,p.z,3);
-  const goalCell=gridGlobal.cells.get(gridCellKey(Math.floor(targetX/GRID_CELL_SIZE),Math.floor(targetZ/GRID_CELL_SIZE)));
-  state.finishDirect=!!goalCell?.valid;
-  if(start?.valid){
-   const startKey=gridCellKey(start.x,start.z);
-   if(state.lastKey!==startKey){
-    if(state.lastKey)state.visited.push(state.lastKey);
-    state.lastKey=startKey;
-    if(state.visited.length>12)state.visited.shift();
+ if(state.elapsed<=0||Math.abs(target.x-state.goalX)>1.5||Math.abs(target.z-state.goalZ)>1.5||!state.next){
+  sampleBuildAround(p.x,p.z,p.y,records,[target.x,target.z]);
+  const start=sampleNearest(p.x,p.z,7),goal=sampleNearest(target.x,target.z,7);
+  state.next=null;
+  if(start){
+   let best=null,bestScore=Infinity;
+   for(const key of start.links){
+    const next=sampleNetwork.nodes.get(key);if(!next?.valid)continue;
+    const d=Math.hypot(next.x-target.x,next.z-target.z);
+    const back=key===state.previous,visited=state.visited.includes(key);
+    const score=d+(back?5:0)+(visited?2:0);
+    if(score<bestScore){bestScore=score;best=next}
    }
-   let bestKey=null,bestScore=Infinity;
-   for(const nextKey of start.edges||[]){
-    const next=gridGlobal.cells.get(nextKey);
-    if(!next?.valid)continue;
-    const distance=Math.hypot(next.wx-(targetX),next.wz-(targetZ));
-    const wasVisited=state.visited.includes(nextKey);
-    const isBacktrack=nextKey===state.prevKey;
-    // Follow an actual ray-connected neighbor; prefer progress and avoid cycling.
-    const score=distance+(wasVisited?2.5:0)+(isBacktrack?5:0);
-    if(score<bestScore){bestScore=score;bestKey=nextKey}
-   }
-   if(bestKey){
-    state.prevKey=startKey;
-    state.nextKey=bestKey;
-    const chosen=gridGlobal.cells.get(bestKey);
-    state.waypoint={x:chosen.wx,z:chosen.wz,y:chosen.y};
-   }else{
-    state.nextKey=null;state.waypoint=null;
-   }
-  }else{state.nextKey=null;state.waypoint=null}
-  state.goalX=targetX;state.goalZ=targetZ;state.elapsed=.12;state.revision=gridGlobal.revision;
-  if(window.__fovShow)drawGridBridgeDebug(state);
+   if(best){state.previous=start.key;state.next=best.key;state.waypoint={x:best.x,z:best.z,y:best.y};state.visited.push(start.key);if(state.visited.length>10)state.visited.shift()}
+   else if(goal&&start===goal){state.waypoint={x:target.x,z:target.z,y:target.y??p.y};state.next='__target__'}
+   else state.waypoint=null;
+  }else state.waypoint=null;
+  state.goalX=target.x;state.goalZ=target.z;state.elapsed=.16;
+  if(window.__fovShow)drawSampleBridgeDebug();
  }
- let waypoint=state.waypoint;
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.18){
-  state.nextKey=null;state.waypoint=null;state.elapsed=0;
-  return gridBridgeMove(actor,target,speed,Math.max(dt,.001),records,radius,moveStep);
- }
- if(!waypoint){
-  if(state.finishDirect&&Math.floor(targetX/GRID_CELL_SIZE)===Math.floor(p.x/GRID_CELL_SIZE)&&Math.floor(targetZ/GRID_CELL_SIZE)===Math.floor(p.z/GRID_CELL_SIZE)){
-   const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);
-   if(d>.06){moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));return true}
-  }
-  return false;
- }
- const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);if(d<.001)return false;
- const step=Math.min(d,speed*dt),beforeX=p.x,beforeZ=p.z;
+ const waypoint=state.waypoint;
+ if(!waypoint)return false;
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.22){state.next=null;state.waypoint=null;state.elapsed=0;return false}
+ const step=Math.min(d,Math.max(0,speed)*dt),beforeX=p.x,beforeZ=p.z;
  moveStep(dx/d*step,dz/d*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(moved>.0001)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ if(moved>.0001&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
  return moved>.0001;
 }
-
-function drawGridBridgeDebug(state){
- if(!gridBridgeDebugGroup){gridBridgeDebugGroup=new THREE.Group();gridBridgeDebugGroup.name='Grid bridge ray gizmos';scene.add(gridBridgeDebugGroup)}
- for(const child of [...gridBridgeDebugGroup.children]){gridBridgeDebugGroup.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}
+function drawSampleBridgeDebug(){
+ if(!sampleBridgeDebugGroup){sampleBridgeDebugGroup=new THREE.Group();sampleBridgeDebugGroup.name='Global sample ray-bridge network';scene.add(sampleBridgeDebugGroup)}
+ for(const child of [...sampleBridgeDebugGroup.children]){sampleBridgeDebugGroup.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose()}
  const good=[],bad=[];
- for(const e of gridGlobal.edges.values()){const arr=e.ok?good:bad;arr.push(new THREE.Vector3(e.a.wx,e.a.y+.12,e.a.wz),new THREE.Vector3(e.b.wx,e.b.y+.12,e.b.wz))}
+ for(const e of sampleNetwork.edges.values()){
+  const list=e.clear?good:bad;
+  list.push(new THREE.Vector3(e.a.x,e.a.y+.12,e.a.z),new THREE.Vector3(e.b.x,e.b.y+.12,e.b.z));
+ }
  for(const [pts,color] of [[good,0x39ff88],[bad,0xff5544]]){
   if(!pts.length)continue;
   const geo=new THREE.BufferGeometry().setFromPoints(pts),mat=new THREE.LineBasicMaterial({color,transparent:true,opacity:.8,depthWrite:false});
-  gridBridgeDebugGroup.add(new THREE.LineSegments(geo,mat));
+  sampleBridgeDebugGroup.add(new THREE.LineSegments(geo,mat));
  }
- gridBridgeDebugGroup.visible=!!window.__fovShow;
+ sampleBridgeDebugGroup.visible=!!window.__fovShow;
 }
 function setFOVDebug(show){
  window.__fovShow=!!show;
- if(gridBridgeDebugGroup)gridBridgeDebugGroup.visible=!!show;
- if(show){let found=null;scene.traverse(o=>{if(!found&&o.userData?._gridBridgeState)found=o.userData._gridBridgeState});if(found)drawGridBridgeDebug(found)}
+ if(sampleBridgeDebugGroup)sampleBridgeDebugGroup.visible=!!show;
+ if(show)drawSampleBridgeDebug();
 }
+
 
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnGrid(actor,target,speed,r,dt){
