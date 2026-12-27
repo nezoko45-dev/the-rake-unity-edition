@@ -87,8 +87,11 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
    if(hits.length){const hit=hits.find(h=>h.point.y<=.2&&h.point.y>=-1.5);if(hit)floorY=hit.point.y;else hasFloor=false}
    for(const o of records||[]){
     if(!o)continue;
-    const d=Math.hypot(c.x-o.x,c.z-o.z),rr=Math.max(0,o.r||0);
-    if(d<rr+.38){hasFloor=false;break}
+    const raw=o.bounds||(o.key&&typeof o.key==='object'?o.key:null);let covered=false;
+    if(raw&&Number.isFinite(raw.minX)&&Number.isFinite(raw.maxX)&&Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ)){const dx=Math.max(raw.minX-c.x,0,c.x-raw.maxX),dz=Math.max(raw.minZ-c.z,0,c.z-raw.maxZ);covered=dx<.55&&dz<.55}
+    else if(raw&&Number.isFinite(raw.hx)&&Number.isFinite(raw.hz)){covered=Math.abs(c.x-raw.x)<raw.hx+.5&&Math.abs(c.z-raw.z)<raw.hz+.5}
+    else{const d=Math.hypot(c.x-o.x,c.z-o.z),rr=Math.max(0,o.r||0);covered=d<rr+.5}
+    if(covered){hasFloor=false;break}
    }
    cells[index(x,z)]={x,z,wx:c.x,wz:c.z,y:floorY,valid:hasFloor,edges:[]};
   }
