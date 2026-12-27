@@ -37,7 +37,7 @@ function setThreePathStatus(message,color='#9fc5ff'){
 function setThreePathMaskVisible(show){
  threePathfinding.maskVisible=!!show;
  if(threePathfinding.mask)threePathfinding.mask.visible=threePathfinding.maskVisible;
- if(typeof fpeContinuousFloorMask!=='undefined'&&fpeContinuousFloorMask)fpeContinuousFloorMask.visible=threePathfinding.maskVisible;
+ 
  setThreePathStatus((threePathfinding.ready?'ACTIVE':'LOADING')+' · BLUE MASK '+(show?'ON':'OFF'),show?'#72aaff':'#9fc5ff');
 }
 window.__threePathfinding=threePathfinding;
@@ -55,77 +55,65 @@ async function bootThreePathfinding(){
 }
 function buildThreePathMaskGeometry(){
  scene.updateMatrixWorld(true);
- const parts=[];
- const addGeometry=(geometry)=>{
-  const p=geometry.getAttribute('position'),idx=geometry.index;
-  if(!p||p.count<3)return;
-  const positions=[],indices=[];
-  for(let i=0;i<p.count;i++)positions.push(p.getX(i),p.getY(i),p.getZ(i));
-  if(idx){for(let i=0;i<idx.count;i++)indices.push(idx.getX(i))}
-  else for(let i=0;i<p.count;i++)indices.push(i);
-  parts.push({positions,indices});
- };
  if(typeof fpeContinuousFloorMask!=='undefined'&&fpeContinuousFloorMask){
   fpeContinuousFloorMask.updateMatrixWorld(true);
-  const g=fpeContinuousFloorMask.geometry.clone();g.applyMatrix4(fpeContinuousFloorMask.matrixWorld);addGeometry(g);g.dispose();
- }else{
-  const floors=[],obstacles=[];
-  scene.traverse(o=>{if(!o.isMesh||!o.visible)return;if(o.userData?.recastWalkable)floors.push(o);else if(o.userData?.recastObstacle)obstacles.push(o)});
-  const floorBoxes=[];
-  for(const floor of floors){
-   floor.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(floor);
-   if(!Number.isFinite(b.min.x)||b.max.x-b.min.x<.1||b.max.z-b.min.z<.1)continue;
-   const y=b.max.y,area=(b.max.x-b.min.x)*(b.max.z-b.min.z);
-   if(floorBoxes.some(q=>q.area>area*.98&&q.box.min.x<=b.min.x+.02&&q.box.max.x>=b.max.x-.02&&q.box.min.z<=b.min.z+.02&&q.box.max.z>=b.max.z-.02&&Math.abs(q.y-y)<.2))continue;
-   floorBoxes.push({mesh:floor,box:b,y,area});
-  }
-  for(const floor of floorBoxes){
-   const b=floor.box,shape=new THREE.Shape(),w=b.max.x-b.min.x,d=b.max.z-b.min.z;
-   shape.moveTo(0,0);shape.lineTo(w,0);shape.lineTo(w,d);shape.lineTo(0,d);shape.closePath();
-   for(const obstacle of obstacles){
-    obstacle.updateMatrixWorld(true);const ob=new THREE.Box3().setFromObject(obstacle);
-    if(ob.max.y<floor.y-.25||ob.min.y>floor.y+2.5||ob.max.x<b.min.x-2||ob.min.x>b.max.x+2||ob.max.z<b.min.z-2||ob.min.z>b.max.z+2)continue;
-    const rec=obstacle.userData?.locustObstacle;let points=[];
-    if(rec&&Number.isFinite(rec.x)&&Number.isFinite(rec.z)&&Number.isFinite(rec.r)){
-     const radius=Math.max(.75,rec.r+.65),cx=rec.x,cz=rec.z;
-     for(let k=0;k<12;k++){const a=-k*Math.PI*2/12;points.push([cx+Math.cos(a)*radius,cz+Math.sin(a)*radius])}
-    }else{
-     const pad=.62,left=Math.max(b.min.x,ob.min.x-pad),right=Math.min(b.max.x,ob.max.x+pad),near=Math.max(b.min.z,ob.min.z-pad),far=Math.min(b.max.z,ob.max.z+pad);
-     if(right-left<.08||far-near<.08)continue;
-     points=[[left,near],[left,far],[right,far],[right,near]];
-    }
-    const hole=new THREE.Path();hole.moveTo(points[0][0]-b.min.x,points[0][1]-b.min.z);
-    for(let k=1;k<points.length;k++)hole.lineTo(points[k][0]-b.min.x,points[k][1]-b.min.z);
-    hole.closePath();shape.holes.push(hole);
-   }
-   const g=new THREE.ShapeGeometry(shape,1),p=g.getAttribute('position');
-   for(let i=0;i<p.count;i++){const x=p.getX(i)+b.min.x,z=p.getY(i)+b.min.z;p.setXYZ(i,x,floor.y+.035,z)}
-   p.needsUpdate=true;g.computeVertexNormals();addGeometry(g);g.dispose();
-  }
+  const geometry=fpeContinuousFloorMask.geometry.clone();
+  geometry.applyMatrix4(fpeContinuousFloorMask.matrixWorld);
+  return geometry;
  }
- if(!parts.length)return null;
- const positions=[],indices=[],vertexMap=new Map(),triangleMap=new Set(),weldStep=.025;
- for(const part of parts){
-  const local=[];
-  for(let i=0;i<part.positions.length;i+=3){
-   const x=part.positions[i],y=part.positions[i+1],z=part.positions[i+2];
-   const key=Math.round(x/weldStep)+','+Math.round(y/weldStep)+','+Math.round(z/weldStep);
-   let id=vertexMap.get(key);
-   if(id===undefined){id=positions.length/3;vertexMap.set(key,id);positions.push(x,y,z)}
-   local.push(id);
-  }
-  for(let i=0;i+2<part.indices.length;i+=3){
-   const a=local[part.indices[i]],b=local[part.indices[i+1]],c=local[part.indices[i+2]];
-   if(a===b||b===c||c===a)continue;
-   const key=[a,b,c].sort((x,y)=>x-y).join(':');
-   if(triangleMap.has(key))continue;
-   triangleMap.add(key);indices.push(a,b,c);
-  }
+ const floors=[],obstacles=[];
+ scene.traverse(o=>{
+  if(!o.isMesh||!o.visible)return;
+  if(o.userData?.recastWalkable)floors.push(o);
+  else if(o.userData?.recastObstacle)obstacles.push(o);
+ });
+ if(!floors.length)return null;
+ let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity,mainFloor=null,mainArea=-1;
+ const floorY=[];
+ for(const floor of floors){
+  floor.updateMatrixWorld(true);
+  const bounds=new THREE.Box3().setFromObject(floor);
+  if(!Number.isFinite(bounds.min.x)||bounds.max.x-bounds.min.x<.1||bounds.max.z-bounds.min.z<.1)continue;
+  minX=Math.min(minX,bounds.min.x);maxX=Math.max(maxX,bounds.max.x);
+  minZ=Math.min(minZ,bounds.min.z);maxZ=Math.max(maxZ,bounds.max.z);
+  const area=(bounds.max.x-bounds.min.x)*(bounds.max.z-bounds.min.z);
+  if(area>mainArea){mainArea=area;mainFloor=floor}
+  floorY.push(bounds.max.y);
  }
- const merged=new THREE.BufferGeometry();
- merged.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
- merged.setIndex(indices);merged.computeVertexNormals();
- return merged;
+ if(!Number.isFinite(minX)||maxX-minX<.1||maxZ-minZ<.1)return null;
+ let planeY=0;
+ if(mainFloor){mainFloor.updateMatrixWorld(true);planeY=new THREE.Box3().setFromObject(mainFloor).max.y}
+ else planeY=floorY.reduce((a,b)=>a+b,0)/floorY.length;
+ const rects=[];
+ for(const obstacle of obstacles){
+  obstacle.updateMatrixWorld(true);
+  const b=new THREE.Box3().setFromObject(obstacle);
+  if(!Number.isFinite(b.min.x)||b.max.y<planeY-.25||b.min.y>planeY+2.5)continue;
+  const pad=.62,left=Math.max(minX,b.min.x-pad),right=Math.min(maxX,b.max.x+pad),near=Math.max(minZ,b.min.z-pad),far=Math.min(maxZ,b.max.z+pad);
+  if(right-left<.08||far-near<.08)continue;
+  rects.push({minX:left,maxX:right,minZ:near,maxZ:far});
+ }
+ // Merge intersecting obstacle cutouts before creating the single plane.
+ const xs=[...new Set(rects.flatMap(r=>[r.minX,r.maxX]))].sort((a,b)=>a-b),merged=[],active=new Map();
+ for(let i=0;i<xs.length-1;i++){
+  const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;
+  const spans=rects.filter(r=>r.minX<x1-1e-5&&r.maxX>x0+1e-5).map(r=>[r.minZ,r.maxZ]).sort((a,b)=>a[0]-b[0]),bands=[];
+  for(const span of spans){const last=bands[bands.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else bands.push(span.slice())}
+  const next=new Map();
+  for(const [z0,z1] of bands){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const cut={minX:x0,maxX:x1,minZ:z0,maxZ:z1};merged.push(cut);next.set(key,cut)}}
+  active.clear();for(const [key,cut] of next)active.set(key,cut);
+ }
+ const shape=new THREE.Shape();
+ shape.moveTo(minX,minZ);shape.lineTo(maxX,minZ);shape.lineTo(maxX,maxZ);shape.lineTo(minX,maxZ);shape.closePath();
+ for(const cut of merged){
+  const hole=new THREE.Path();
+  hole.moveTo(cut.minX,cut.minZ);hole.lineTo(cut.minX,cut.maxZ);hole.lineTo(cut.maxX,cut.maxZ);hole.lineTo(cut.maxX,cut.minZ);hole.closePath();
+  shape.holes.push(hole);
+ }
+ const geometry=new THREE.ShapeGeometry(shape,1),p=geometry.getAttribute('position');
+ for(let i=0;i<p.count;i++)p.setZ(i,planeY+.035);
+ p.needsUpdate=true;geometry.computeVertexNormals();
+ return geometry;
 }
 function buildThreePathTriangleGraph(geometry){
  const p=geometry.getAttribute('position'),idx=geometry.index;
