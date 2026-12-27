@@ -60,7 +60,7 @@ function sampleRecordBlocks(x,z,records){
 }
 function sampleCreate(x,z,fallbackY,records){
  const key=sampleNodeKey(x,z),existing=sampleNetwork.nodes.get(key),now=performance.now();
- if(existing&&(existing.valid||now-existing.checkedAt<5000))return existing;
+ if(existing&&now-existing.checkedAt<5000)return existing;
  if(!sampleNetwork.world||now-sampleNetwork.worldAt>3000){sampleNetwork.world=sampleSceneMeshes();sampleNetwork.worldAt=now}
  const world=sampleNetwork.world;
  const floorRay=sampleNetwork.floorRay||(sampleNetwork.floorRay=new THREE.Raycaster());
