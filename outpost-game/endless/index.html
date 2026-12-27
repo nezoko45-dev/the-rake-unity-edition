@@ -25,10 +25,10 @@ function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){for(let i=0;i<100
 function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,nz];if(clearAt(nx,z,r))x=nx;if(clearAt(x,nz,r))z=nz;return [x,z]}
 
 
-function gridBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep);
 }
-const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=900,SAMPLE_DEDUPE=3.2;
+const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=100,SAMPLE_DEDUPE=3.2;
 const sampleDown=new THREE.Vector3(0,-1,0);
 let sampleBridgeDebugGroup=null;
 const sampleNetwork={nodes:new Map(),edges:new Map(),world:null,worldAt:0,nextId:1,lastBuild:0};
@@ -98,9 +98,16 @@ function sampleBuildAround(x,z,y,records){
  const targetPoint=arguments[4];
  if(Array.isArray(targetPoint))anchors.push(targetPoint);
  const points=[];
+ if(anchors.length>1){
+  const [ax,az]=anchors[0],[bx,bz]=anchors[1],vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz),steps=Math.ceil(len/SAMPLE_SPACING),px=len>0?-vz/len:0,pz=len>0?vx/len:0,offsets=[0,3.5,-3.5,1.75,-1.75];
+  for(let i=0;i<=steps;i++){
+   const t=steps?i/steps:0,cx=ax+vx*t,cz=az+vz*t;
+   for(const off of offsets)points.push([cx+px*off,cz+pz*off]);
+  }
+ }
  for(const [ax,az] of anchors){
   points.push([ax,az]);
-  for(let ring=1;ring<=3;ring++){
+  for(let ring=1;ring<=2;ring++){
    const count=Math.round(2*Math.PI*ring*SAMPLE_SPACING/SAMPLE_SPACING);
    for(let i=0;i<count;i++){
     const angle=(i/count)*Math.PI*2+ring*.173;
@@ -197,10 +204,10 @@ function setFOVDebug(show){
 
 
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
-function moveAIOnGrid(actor,target,speed,r,dt){
- return gridBridgeNavigate(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});
+function moveAIOnSamples(actor,target,speed,r,dt){
+ return sampleBridgeNavigate(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});
 }
-function moveSurvivorSafely(actor,target,speed,r,dt){return moveAIOnGrid(actor,target,speed,r,dt)}
+function moveSurvivorSafely(actor,target,speed,r,dt){return moveAIOnSamples(actor,target,speed,r,dt)}
 function buildFiretower(){const g=new THREE.Group();scene.add(g);const metal=new THREE.MeshStandardMaterial({color:0x4a514c,metalness:.55,roughness:.55}),wood=new THREE.MeshStandardMaterial({color:0x5b4937});function box(x,y,z,w,h,d,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;g.add(o)}for(const x of [-3,3])for(const z of [-3,3]){box(x,5,z,.28,10,.28,metal);box(x,10,z,.42,.35,.42,metal)}box(0,10,0,7,.35,7,wood);box(0,12.3,0,7,.22,7,metal);for(let y=0;y<10;y+=.65){box(0,y,-3.1,1.3,.09,.12,metal)}for(let y=1;y<10;y+=1.7){box(0,y,0,6,.08,.08,metal)}box(0,10.7,0,6,.12,.12,metal);box(0,11.4,0,6,.12,.12,metal);g.position.set(0,0,0);return g}
 buildFiretower();
 function makeSurvivor(i,x,z){const root=new THREE.Group(),torso=new THREE.Mesh(new THREE.BoxGeometry(.5,.72,.3),mats.cloth[i%4]);torso.position.y=1.25;root.add(torso);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),mats.skin);head.position.y=1.82;root.add(head);const arms=[],legs=[];for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.BoxGeometry(.16,.62,.18),mats.cloth[i%4]);arm.position.set(side*.34,1.25,0);root.add(arm);arms.push(arm);const leg=new THREE.Mesh(new THREE.BoxGeometry(.19,.65,.22),mats.bark);leg.position.set(side*.14,.43,0);root.add(leg);legs.push(leg)}root.position.set(x,0,z);scene.add(root);return {id:i,group:root,hp:65,alive:true,respawn:0,think:0,goal:null,phase:Math.random()*6,spawnX:x,spawnZ:z,arms,legs}}
