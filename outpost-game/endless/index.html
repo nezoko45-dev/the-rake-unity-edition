@@ -127,45 +127,59 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor||!target||dt<=0)return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
  let state=ud._gridBridgeState;
- if(!state)state=ud._gridBridgeState={elapsed:0,path:[],index:0,goalX:NaN,goalZ:NaN,revision:-1,finishDirect:false};
+ if(!state)state=ud._gridBridgeState={elapsed:0,nextKey:null,lastKey:null,visited:[],goalX:NaN,goalZ:NaN,revision:-1,finishDirect:false};
  state.elapsed-=dt;
  const targetX=target.x,targetZ=target.z;
  gridEnsureGlobalRegion(p.x,p.z,targetX,targetZ,records);
- const needsBuild=state.elapsed<=0||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1||state.revision!==gridGlobal.revision;
- if(needsBuild){
-  let startKey=gridCellKey(Math.floor(p.x),Math.floor(p.z)),goalKey=gridCellKey(Math.floor(targetX),Math.floor(targetZ));
-  let start=gridGlobal.cells.get(startKey),goal=gridGlobal.cells.get(goalKey),startFallback=false;
-  if(!start?.valid){const near=gridNearestValidCell(p.x,p.z,3);if(near){start=near;startKey=gridCellKey(near.x,near.z);startFallback=true}}
-  if(!goal?.valid){const near=gridNearestValidCell(targetX,targetZ,4);if(near){goal=near;goalKey=gridCellKey(near.x,near.z)}}
-  const previous=new Map(),queue=[];let head=0;
-  if(start?.valid){queue.push(startKey);previous.set(startKey,startKey)}
-  while(head<queue.length&&goal&& !previous.has(goalKey)){
-   const at=queue[head++],cell=gridGlobal.cells.get(at);
-   for(const next of cell?.edges||[])if(!previous.has(next)){previous.set(next,at);queue.push(next);if(next===goalKey)break}
-  }
-  const path=[];
-  if(goal&&previous.has(goalKey)){
-   let at=goalKey;
-   while(at!==startKey){const c=gridGlobal.cells.get(at);if(!c)break;path.push({x:c.wx,z:c.wz,y:c.y});at=previous.get(at);if(at===undefined)break}
-   path.reverse();
-   if(startFallback&&start)path.unshift({x:start.wx,z:start.wz,y:start.y});
-  }
-  const targetCell=gridGlobal.cells.get(gridCellKey(Math.floor(targetX),Math.floor(targetZ)));
-  state.path=path;state.index=0;state.goalX=targetX;state.goalZ=targetZ;state.elapsed=.35;state.revision=gridGlobal.revision;state.finishDirect=!!targetCell?.valid;
+ const currentKey=gridCellKey(Math.floor(p.x),Math.floor(p.z));
+ const needsChoose=state.elapsed<=0||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1||state.revision!==gridGlobal.revision||!state.nextKey;
+ if(needsChoose){
+  const current=gridGlobal.cells.get(currentKey);
+  let start=current;
+  if(!start?.valid)start=gridNearestValidCell(p.x,p.z,3);
+  const goalCell=gridGlobal.cells.get(gridCellKey(Math.floor(targetX),Math.floor(targetZ)));
+  state.finishDirect=!!goalCell?.valid;
+  if(start?.valid){
+   const startKey=gridCellKey(start.x,start.z);
+   if(state.lastKey!==startKey){
+    if(state.lastKey)state.visited.push(state.lastKey);
+    state.lastKey=startKey;
+    if(state.visited.length>12)state.visited.shift();
+   }
+   let bestKey=null,bestScore=Infinity;
+   for(const nextKey of start.edges||[]){
+    const next=gridGlobal.cells.get(nextKey);
+    if(!next?.valid)continue;
+    const distance=Math.hypot(next.wx-(targetX),next.wz-(targetZ));
+    const wasVisited=state.visited.includes(nextKey);
+    const isBacktrack=nextKey===state.lastKey;
+    // Follow an actual ray-connected neighbor; prefer progress and avoid cycling.
+    const score=distance+(wasVisited?2.5:0)+(isBacktrack?5:0);
+    if(score<bestScore){bestScore=score;bestKey=nextKey}
+   }
+   if(bestKey){
+    state.nextKey=bestKey;
+    const chosen=gridGlobal.cells.get(bestKey);
+    state.waypoint={x:chosen.wx,z:chosen.wz,y:chosen.y};
+   }else{
+    state.nextKey=null;state.waypoint=null;
+   }
+  }else{state.nextKey=null;state.waypoint=null}
+  state.goalX=targetX;state.goalZ=targetZ;state.elapsed=.12;state.revision=gridGlobal.revision;
   if(window.__fovShow)drawGridBridgeDebug(state);
  }
- if(!state.path.length){
-  if(state.finishDirect&&Math.floor(targetX)===Math.floor(p.x)&&Math.floor(targetZ)===Math.floor(p.z)){
-   const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);if(d>.06)moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));
-  }
-  return false;
+ let waypoint=state.waypoint;
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.18){
+  state.lastKey=currentKey;
+  state.visited.push(currentKey);if(state.visited.length>12)state.visited.shift();
+  state.nextKey=null;state.waypoint=null;state.elapsed=0;
+  return gridBridgeMove(actor,target,speed,Math.max(dt,.001),records,radius,moveStep);
  }
- let waypoint=state.path[state.index];
- while(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.14){state.index++;waypoint=state.path[state.index]}
  if(!waypoint){
-  if(!state.finishDirect)return false;
-  const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);
-  if(d>.08){moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));if(d>0)actor.rotation.y=Math.atan2(dx,dz);return true}
+  if(state.finishDirect&&Math.floor(targetX)===Math.floor(p.x)&&Math.floor(targetZ)===Math.floor(p.z)){
+   const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);
+   if(d>.06){moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));return true}
+  }
   return false;
  }
  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);if(d<.001)return false;
