@@ -25,63 +25,6 @@ function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){for(let i=0;i<100
 function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,nz];if(clearAt(nx,z,r))x=nx;if(clearAt(x,nz,r))z=nz;return [x,z]}
 
 
-function threeNodeRelevantObstacles(a,b,r){
- const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;
- const pad=Math.max(10,r+3),minX=Math.min(a.x,b.x)-pad,maxX=Math.max(a.x,b.x)+pad,minZ=Math.min(a.z,b.z)-pad,maxZ=Math.max(a.z,b.z)+pad;
- const near=[];
- for(const o of obstacles){
-  if(o.x+o.r+r<minX||o.x-o.r-r>maxX||o.z+o.r+r<minZ||o.z-o.r-r>maxZ)continue;
-  const t=len2?Math.max(0,Math.min(1,((o.x-a.x)*dx+(o.z-a.z)*dz)/len2)):0;
-  const qx=a.x+dx*t,qz=a.z+dz*t;
-  if(Math.hypot(o.x-qx,o.z-qz)<=pad+o.r+r)near.push(o);
- }
- return near;
-}
-function threeNodeSegmentClear(a,b,r,near=obstacles){
- const dx=b.x-a.x,dz=b.z-a.z,steps=Math.max(2,Math.ceil(Math.hypot(dx,dz)/.65));
- for(let i=0;i<=steps;i++){const t=i/steps,x=a.x+dx*t,z=a.z+dz*t;for(const o of near){const rr=r+o.r;if((x-o.x)*(x-o.x)+(z-o.z)*(z-o.z)<rr*rr)return false}}
- return true;
-}
-function threeNodeGizmo(actor,route){
- const ud=actor.userData||(actor.userData={});let g=ud.threeNodeGizmo;
- if(!g){g=new THREE.Group();g.name='Start Middle End Vector3 gizmos';g.userData.points=[];g.userData.lines=[];g.userData.vectors=[];debugGroup.add(g);ud.threeNodeGizmo=g}
- while(g.userData.points.length<3){const colors=[0x45d483,0xffc857,0x4aa6ff],p=new THREE.Mesh(new THREE.SphereGeometry(.2,10,8),new THREE.MeshBasicMaterial({color:colors[g.userData.points.length],depthTest:false}));p.renderOrder=1001;g.add(p);g.userData.points.push(p)}
- while(g.userData.lines.length<2){const l=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffd36b,depthTest:false}));l.renderOrder=1000;g.add(l);g.userData.lines.push(l)}
- while(g.userData.vectors.length<2){const colors=[0x45d483,0x4aa6ff],arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),1,colors[g.userData.vectors.length],.65,.32);arrow.renderOrder=1002;g.add(arrow);g.userData.vectors.push(arrow)}
- const pts=route?[route.start,route.middle,route.end]:null;g.visible=!!(gizmos&&pts);
- if(pts){
-  for(let i=0;i<3;i++){g.userData.points[i].position.set(pts[i].x,.5,pts[i].z);g.userData.points[i].visible=true}
-  for(let i=0;i<2;i++){
-   const from=new THREE.Vector3(pts[i].x,.5,pts[i].z),to=new THREE.Vector3(pts[i+1].x,.5,pts[i+1].z),delta=to.clone().sub(from),length=delta.length();
-   g.userData.lines[i].geometry.setFromPoints([from,to]);g.userData.lines[i].visible=true;
-   if(length>.001){g.userData.vectors[i].position.copy(from);g.userData.vectors[i].setDirection(delta.normalize());g.userData.vectors[i].setLength(length,Math.min(.9,length*.28),Math.min(.45,length*.14));g.userData.vectors[i].visible=true}else g.userData.vectors[i].visible=false;
-  }
- }else{for(const p of g.userData.points)p.visible=false;for(const l of g.userData.lines)l.visible=false;for(const v of g.userData.vectors)v.visible=false}
-}
-function threeNodeTarget(actor,target,r){
- const p=actor.position,ud=actor.userData||(actor.userData={}),end={x:target.x,z:target.z};let route=ud.threeNodeRoute;
- if(route&&(Math.hypot(p.x-route.middle.x,p.z-route.middle.z)<Math.max(.55,r*1.4)||Math.hypot(end.x-route.end.x,end.z-route.end.z)>3)){route=null;ud.threeNodeRoute=null}
- if(route){
-  const here={x:p.x,z:p.z},nearNow=threeNodeRelevantObstacles(here,route.middle,r);
-  if(!threeNodeSegmentClear(here,route.middle,r,nearNow)||!threeNodeSegmentClear(route.middle,end,r,nearNow)){route=null;ud.threeNodeRoute=null}
- }
- if(!route){
-  const start={x:p.x,z:p.z},near=threeNodeRelevantObstacles(start,end,r);
-  if(threeNodeSegmentClear(start,end,r,near)){threeNodeGizmo(actor,null);return {...end,blocked:false}}
-  let best=null,bestCost=Infinity;
-  for(const o of near){const radius=o.r+r+.9;
-   for(let i=0;i<12;i++){const angle=i*Math.PI/6,middle={x:o.x+Math.cos(angle)*radius,z:o.z+Math.sin(angle)*radius};
-    if(!threeNodeSegmentClear(start,middle,r,near)||!threeNodeSegmentClear(middle,end,r,near))continue;
-    const cost=Math.hypot(middle.x-start.x,middle.z-start.z)+Math.hypot(end.x-middle.x,end.z-middle.z);
-    if(cost<bestCost){bestCost=cost;best={start,middle,end}}
-   }
-  }
-  if(best){route=best;ud.threeNodeRoute=route}
- }
- if(route){route.start={x:p.x,z:p.z};route.end=end;threeNodeGizmo(actor,route);return {...route.middle,blocked:true}}
- threeNodeGizmo(actor,null);return {...end,blocked:false};
-}
-
 function makeFOVSensor(actor,range=9,halfAngle=Math.PI/3){
  const ud=actor.userData||(actor.userData={});
  if(ud._fovSensor)return ud._fovSensor;
@@ -126,10 +69,10 @@ function setFOVDebug(show){
 }
 
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
-function moveAIWithThreeNodes(actor,target,speed,r,dt){
+function moveAIWithFOVPhysics(actor,target,speed,r,dt){
  return fovPhysicsMove(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});
 }
-function moveSurvivorSafely(actor,target,speed,r,dt){return moveAIWithThreeNodes(actor,target,speed,r,dt)}
+function moveSurvivorSafely(actor,target,speed,r,dt){return moveAIWithFOVPhysics(actor,target,speed,r,dt)}
 function buildFiretower(){const g=new THREE.Group();scene.add(g);const metal=new THREE.MeshStandardMaterial({color:0x4a514c,metalness:.55,roughness:.55}),wood=new THREE.MeshStandardMaterial({color:0x5b4937});function box(x,y,z,w,h,d,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;g.add(o)}for(const x of [-3,3])for(const z of [-3,3]){box(x,5,z,.28,10,.28,metal);box(x,10,z,.42,.35,.42,metal)}box(0,10,0,7,.35,7,wood);box(0,12.3,0,7,.22,7,metal);for(let y=0;y<10;y+=.65){box(0,y,-3.1,1.3,.09,.12,metal)}for(let y=1;y<10;y+=1.7){box(0,y,0,6,.08,.08,metal)}box(0,10.7,0,6,.12,.12,metal);box(0,11.4,0,6,.12,.12,metal);g.position.set(0,0,0);return g}
 buildFiretower();
 function makeSurvivor(i,x,z){const root=new THREE.Group(),torso=new THREE.Mesh(new THREE.BoxGeometry(.5,.72,.3),mats.cloth[i%4]);torso.position.y=1.25;root.add(torso);const head=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),mats.skin);head.position.y=1.82;root.add(head);const arms=[],legs=[];for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.BoxGeometry(.16,.62,.18),mats.cloth[i%4]);arm.position.set(side*.34,1.25,0);root.add(arm);arms.push(arm);const leg=new THREE.Mesh(new THREE.BoxGeometry(.19,.65,.22),mats.bark);leg.position.set(side*.14,.43,0);root.add(leg);legs.push(leg)}root.position.set(x,0,z);scene.add(root);return {id:i,group:root,hp:65,alive:true,respawn:0,think:0,goal:null,phase:Math.random()*6,spawnX:x,spawnZ:z,arms,legs}}
@@ -148,7 +91,7 @@ let gizmos=false;const debugGroup=new THREE.Group();scene.add(debugGroup);debugG
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(rake)rake.visible=isNight;rakeSpawned=false;if(isNight)musicPlay(music.night);else musicPlay(music.day)}const blend=nightPhase?1:0;scene.background.set(nightPhase?0x010306:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?4:55;scene.fog.far=nightPhase?85:190;hemi.intensity=nightPhase?.35:2.1;sun.intensity=nightPhase?0:1.8;moon.intensity=nightPhase?1.05:0;$('phase').textContent=nightPhase?'NIGHT':'DAYBREAK';const remain=nightPhase?NIGHT_LENGTH-(t-DAY_LENGTH):DAY_LENGTH-t;const m=Math.floor(remain/60),s=Math.floor(remain%60);$('clock').textContent=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')}
 function updateSurvivors(dt){for(const a of allies){if(!a.alive){a.respawn-=dt;if(a.respawn<=0){const spawn=randomSpawnNear(player.x,player.z,12,30,.35,allies.filter(b=>b!==a&&b.alive).map(b=>b.group.position));a.group.position.set(spawn.x,0,spawn.z);a.spawnX=spawn.x;a.spawnZ=spawn.z;a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.wasFleeing=false;const ud=a.group.userData||(a.group.userData={});ud.rayAvoidLock=null;ud.rayAvoidStates=null;ud.fleeGoal=null;ud.fleeGoalTimer=0;notice('SURVIVOR '+(a.id+1)+' HAS RETURNED')}continue}a.think-=dt;const d=rake&&rake.visible?Math.hypot(a.group.position.x-rake.position.x,a.group.position.z-rake.position.z):999;const fleeing=!!(nightPhase&&rake&&rake.visible&&d<34);const ud=a.group.userData||(a.group.userData={});if(fleeing!==!!a.wasFleeing){a.wasFleeing=fleeing;ud.rayAvoidLock=null;ud.rayAvoidStates=null;ud.fleeGoal=null;ud.fleeGoalTimer=0;ud.survivorStuck=0;a.goal=null;a.think=0;if(!fleeing){const angle=Math.random()*Math.PI*2,dist=12+Math.random()*10;a.goal=new THREE.Vector3(a.group.position.x+Math.cos(angle)*dist,0,a.group.position.z+Math.sin(angle)*dist);a.think=3+Math.random()*2} }let moving=false;if(fleeing){const away=new THREE.Vector3(a.group.position.x-rake.position.x,0,a.group.position.z-rake.position.z);if(away.lengthSq()<.001)away.set(Math.random()-.5,0,Math.random()-.5);away.normalize();ud.fleeGoalTimer=(ud.fleeGoalTimer||0)-dt;if(!ud.fleeGoal||ud.fleeGoalTimer<=0){ud.fleeGoal=a.group.position.clone().addScaledVector(away,22);ud.fleeGoalTimer=1.5}moveSurvivorSafely(a.group,ud.fleeGoal,3.6,.35,dt);a.group.rotation.y=Math.atan2(away.x,away.z);moving=true;if(d<2.4&&rakeAttack<=0){a.hp-=30;rakeAttack=1.1;if(a.hp<=0){a.alive=false;a.respawn=5;a.group.visible=false;notice('A SURVIVOR WAS TAKEN')}}}else{ud.fleeGoal=null;ud.fleeGoalTimer=0;if(a.think<=0||!a.goal||Math.hypot(a.goal.x-a.group.position.x,a.goal.z-a.group.position.z)<.8){a.think=2+Math.random()*3;a.goal=new THREE.Vector3(a.group.position.x+(Math.random()-.5)*14,0,a.group.position.z+(Math.random()-.5)*14)}if(a.goal){const v=a.goal.clone().sub(a.group.position).setY(0);if(v.length()<.8){a.goal=null;a.think=0}else{moveSurvivorSafely(a.group,a.goal,1.7,.35,dt);a.group.rotation.y=Math.atan2(v.x,v.z);moving=true}}}for(let i=0;i<2;i++){a.arms[i].rotation.x=moving?Math.sin(elapsed*7+a.phase+i)*.35:0;a.legs[i].rotation.x=moving?Math.sin(elapsed*7+a.phase+i+Math.PI)*.35:0}}}
 function chooseTarget(){const list=[{x:player.x,z:player.z,type:'player',obj:player},...allies.filter(a=>a.alive).map(a=>({x:a.group.position.x,z:a.group.position.z,type:'survivor',obj:a}))];list.sort((a,b)=>Math.hypot(a.x-rake.position.x,a.z-rake.position.z)-Math.hypot(b.x-rake.position.x,b.z-rake.position.z));return list[0]}
-function updateRake(dt){if(!rake||!nightPhase||!rake.visible)return;$('threat').textContent='ACTIVE';if(!rakeSpawned){const a=Math.random()*Math.PI*2,r=30+Math.random()*24;const x=player.x+Math.cos(a)*r,z=player.z+Math.sin(a)*r;rake.position.set(x,rake.userData.groundOffset||0,z);rakeSpawned=true;rakeLastSeen=elapsed}rakeTarget=chooseTarget();if(!rakeTarget)return;const dx=rakeTarget.x-rake.position.x,dz=rakeTarget.z-rake.position.z,d=Math.hypot(dx,dz);if(d<38)rakeLastSeen=elapsed;const speed=elapsed-rakeLastSeen<18?5.3:2.1;const rakeGoal=new THREE.Vector3(rakeTarget.x,0,rakeTarget.z);moveAIWithThreeNodes(rake,rakeGoal,speed,.8,dt);playRake(d<3?'attack':speed>3?'run':'walk');rakeAttack-=dt;if(d<2.1&&rakeAttack<=0){rakeAttack=1.5;if(rakeTarget.type==='player'){player.hp-=28;$('health').textContent=Math.max(0,player.hp);notice('THE RAKE HIT YOU');if(player.hp<=0){player.hp=100;const spawn=randomSpawnNear(player.x,player.z,22,42,.38,allies.filter(a=>a.alive).map(a=>a.group.position));player.x=spawn.x;player.z=spawn.z;updateChunks(player);notice('YOU WOKE UP SOMEWHERE ELSE IN THE FOREST')}updateHUD()}else{const a=rakeTarget.obj;a.hp-=30;if(a.hp<=0){a.alive=false;a.respawn=5;a.group.visible=false;notice('A SURVIVOR WAS TAKEN')}}}}
+function updateRake(dt){if(!rake||!nightPhase||!rake.visible)return;$('threat').textContent='ACTIVE';if(!rakeSpawned){const a=Math.random()*Math.PI*2,r=30+Math.random()*24;const x=player.x+Math.cos(a)*r,z=player.z+Math.sin(a)*r;rake.position.set(x,rake.userData.groundOffset||0,z);rakeSpawned=true;rakeLastSeen=elapsed}rakeTarget=chooseTarget();if(!rakeTarget)return;const dx=rakeTarget.x-rake.position.x,dz=rakeTarget.z-rake.position.z,d=Math.hypot(dx,dz);if(d<38)rakeLastSeen=elapsed;const speed=elapsed-rakeLastSeen<18?5.3:2.1;const rakeGoal=new THREE.Vector3(rakeTarget.x,0,rakeTarget.z);moveAIWithFOVPhysics(rake,rakeGoal,speed,.8,dt);playRake(d<3?'attack':speed>3?'run':'walk');rakeAttack-=dt;if(d<2.1&&rakeAttack<=0){rakeAttack=1.5;if(rakeTarget.type==='player'){player.hp-=28;$('health').textContent=Math.max(0,player.hp);notice('THE RAKE HIT YOU');if(player.hp<=0){player.hp=100;const spawn=randomSpawnNear(player.x,player.z,22,42,.38,allies.filter(a=>a.alive).map(a=>a.group.position));player.x=spawn.x;player.z=spawn.z;updateChunks(player);notice('YOU WOKE UP SOMEWHERE ELSE IN THE FOREST')}updateHUD()}else{const a=rakeTarget.obj;a.hp-=30;if(a.hp<=0){a.alive=false;a.respawn=5;a.group.visible=false;notice('A SURVIVOR WAS TAKEN')}}}}
 function updatePlayer(dt){const f=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),r=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),v=new THREE.Vector3();if(keys.KeyW)v.add(f);if(keys.KeyS)v.sub(f);if(keys.KeyD)v.add(r);if(keys.KeyA)v.sub(r);if(v.lengthSq()){v.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;[player.x,player.z]=moveXZ(player.x,player.z,v.x*speed*dt,v.z*speed*dt,.38)}camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0);camera.position.set(player.x,1.7,player.z)}
 function updateHUD(){$('survivors').textContent=allies.filter(a=>a.alive).length+' / '+allies.length}
 let last=performance.now();function tick(){requestAnimationFrame(tick);const now=performance.now();if(now-last<1000/45)return;last=now;const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks(player);updateDayNight();updatePlayer(dt);updateSurvivors(dt);updateRake(dt);if(rakeMixer)rakeMixer.update(dt);if(noticeTimer>0){noticeTimer-=dt;if(noticeTimer<=0)$('notice').style.display='none'}if(!nightPhase)$('threat').textContent='DORMANT';updateHUD()}renderer.render(scene,camera)}
