@@ -197,20 +197,26 @@ function threePathPortal(aId,bId,triangles,geometry){
   if(!triangles?.length||!geometry||!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
   const p=actor.position,ud=actor.userData||(actor.userData={});
   let cache=ud._threePathPath;
-  const previousCache=cache;
-  {
-   // Rebuild the triangle route every update, even when the target is stationary.
-   const start=findThreePathTriangle(p,triangles,geometry),end=findThreePathTriangle(target,triangles,geometry);
-   const route=buildThreePathTriangleRoute(start,end,triangles);
-   if(!route){ud._threePathPath=null;ud._threePathNavigation={active:false,noRoute:true};return false}
+  // Recalculate the triangle route every update, even for a stationary target.
+  const start=findThreePathTriangle(p,triangles,geometry),end=findThreePathTriangle(target,triangles,geometry);
+  const recalculatedRoute=buildThreePathTriangleRoute(start,end,triangles);
+  if(!recalculatedRoute){ud._threePathNavigation={active:false,noRoute:true};return false}
+  // Keep the active portal and heading stable between recalculations. Replacing
+  // the first portal every frame makes centroid-boundary jitter produce circles.
+  const rebuild=!cache||cache.version!==threePathfinding.version||cache.endTriangle!==end||cache.stuck>.55;
+  if(rebuild){
    const waypoints=[];
-   for(let i=0;i<route.length-1;i++){
-    const portal=threePathPortal(route[i],route[i+1],triangles,geometry);
+   for(let i=0;i<recalculatedRoute.length-1;i++){
+    const portal=threePathPortal(recalculatedRoute[i],recalculatedRoute[i+1],triangles,geometry);
     if(portal)waypoints.push(portal);
    }
    waypoints.push({x:target.x,y:Number.isFinite(target.y)?target.y:triangles[end].y,z:target.z});
-   const heading=Number.isFinite(previousCache?.heading)?previousCache.heading:(Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z));
-   cache=ud._threePathPath={version:threePathfinding.version,tx:target.x,tz:target.z,route,waypoints,index:0,heading,stuck:previousCache?.stuck||0,lastX:p.x,lastZ:p.z};
+   const heading=Number.isFinite(cache?.heading)?cache.heading:(Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z));
+   cache=ud._threePathPath={version:threePathfinding.version,endTriangle:end,route:recalculatedRoute,waypoints,index:0,heading,stuck:0,lastX:p.x,lastZ:p.z};
+  }else{
+   // Keep the final goal live while retaining the current portal progress.
+   cache.waypoints[cache.waypoints.length-1]={x:target.x,y:Number.isFinite(target.y)?target.y:triangles[end].y,z:target.z};
+   cache.lastRecalculatedRoute=recalculatedRoute;
   }
   while(cache.index<cache.waypoints.length-1){
    const waypoint=cache.waypoints[cache.index];
