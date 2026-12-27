@@ -30,12 +30,12 @@ function makeFOVSensor(actor,range=6,halfAngle=Math.PI/7.2){
  if(ud._fovSensor)return ud._fovSensor;
  const group=new THREE.Group();group.name='FOV obstacle sensor (non-collidable)';group.position.set(0,0,0);
  const mesh=new THREE.Mesh(new THREE.ConeGeometry(range*Math.tan(halfAngle),range,28,1,true),new THREE.MeshBasicMaterial({color:0x55ddff,transparent:true,opacity:.13,side:THREE.DoubleSide,depthWrite:false,wireframe:false}));
- mesh.rotation.x=-Math.PI/2;mesh.position.set(0,1.05,-range/2);mesh.userData.nonCollidable=true;mesh.raycast=()=>{};group.add(mesh);group.visible=!!window.__fovShow;actor.add(group);
+ mesh.rotation.x=Math.PI/2;mesh.position.set(0,1.05,range/2);mesh.userData.nonCollidable=true;mesh.raycast=()=>{};group.add(mesh);group.visible=!!window.__fovShow;actor.add(group);
  const events=new THREE.EventDispatcher(),active=new Map(),eventObjects=new Map();
  events.addEventListener('objectdetected',e=>eventObjects.set(e.obstacle.key??e.obstacle,e.obstacle));
  events.addEventListener('objectleft',e=>eventObjects.delete(e.obstacle.key??e.obstacle));
  const sensor={group,events,active,range,halfAngle,update(records){
-  const yaw=actor.rotation?.y||0,fx=-Math.sin(yaw),fz=-Math.cos(yaw),seen=new Map();
+  const yaw=actor.rotation?.y||0,fx=Math.sin(yaw),fz=Math.cos(yaw),seen=new Map();
   for(const o of records||[]){if(!o)continue;const dx=o.x-actor.position.x,dz=o.z-actor.position.z,d=Math.hypot(dx,dz),rr=Math.max(0,o.r||0);
    if(d>range+rr||d<.001)continue;
    const dot=(dx*fx+dz*fz)/d;if(dot<Math.cos(halfAngle))continue;
