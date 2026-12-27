@@ -145,8 +145,9 @@ function vectorNodeBuildRoute(p,target,obstacle,records,radius){
  for(const multiplier of VECTOR_NODE_CLEARANCES){
   const margin=base*multiplier,lateral=halfSide+margin;
   for(const side of [-1,1]){
-   // Try the front shoulder, middle of the side, and rear shoulder.
-   for(const longitudinal of [along-halfForward-margin,along,along+halfForward+margin]){
+   // Place the waypoint beside the obstacle, aligned with its side midpoint.
+   // Do not choose a waypoint ahead of or behind the obstacle.
+   const longitudinal=along;
     const node=new THREE.Vector3(
      p.x+fx*longitudinal+lx*side*lateral,
      p.y,
