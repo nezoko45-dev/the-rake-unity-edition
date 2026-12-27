@@ -107,7 +107,7 @@ function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
    candidates.push({nodes:[a,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
   }
  }
- if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(locked.length)candidates.splice(0,candidates.length,...locked)}
+ if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(!locked.length)return null;candidates.splice(0,candidates.length,...locked)}
  candidates.sort((a,b)=>a.total-b.total);
  return candidates[0]||null;
 }
