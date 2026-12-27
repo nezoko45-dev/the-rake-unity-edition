@@ -35,8 +35,9 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  const shapes=vectorNodeShapes(records),padding=Math.max(.12,radius||0)+.2;
  const lookAhead=Math.min(7.5,Math.max(2.6,Math.min(distance,7.5)));
  const directBlocked=vectorNodePathBlocked(p,{x:p.x+targetDirX*lookAhead,z:p.z+targetDirZ*lookAhead},shapes,padding);
- const targetValue=1.0,objectValue=directBlocked?1.0:0.0,previous=ud._contextSteering;
- const angles=directBlocked?[0,12,-12,24,-24,38,-38,54,-54,72,-72,90,-90,112,-112,135,-135,155,-155,180]:[0];
+ const targetValue=1.0,objectValue=directBlocked?1.0:0.0,previous=ud._contextSteering,directionalSlots=8;
+ // Eight directional slots around the target-facing heading: forward, diagonals, sides, rear diagonals, and reverse.
+ const angles=[0,45,-45,90,-90,135,-135,180];
  let best=null,bestScore=-Infinity;
  for(const degrees of angles){
   const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=targetDirX*c-targetDirZ*s,vz=targetDirX*s+targetDirZ*c;
@@ -64,8 +65,8 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(moved>.0001){
   if(actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
-  ud._contextSteering={x:best.x,z:best.z,targetValue,objectValue,blocked:directBlocked,angle:best.angle,clearance:best.clearance};
- }else ud._contextSteering={x:best.x,z:best.z,targetValue,objectValue,blocked:true,stuck:true};
+  ud._contextSteering={x:best.x,z:best.z,targetValue,objectValue,directionalSlots,blocked:directBlocked,angle:best.angle,clearance:best.clearance};
+ }else ud._contextSteering={x:best.x,z:best.z,targetValue,objectValue,directionalSlots,blocked:true,stuck:true};
  if(window.__fovShow&&typeof drawSampleBridgeDebug==='function')drawSampleBridgeDebug();
  return moved>.0001;
 }
