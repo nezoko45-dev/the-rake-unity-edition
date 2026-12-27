@@ -136,32 +136,38 @@ function buildThreePathTriangleGraph(geometry){
  return triangles;
 }
 function findThreePathTriangle(point,triangles,geometry){
- const p=geometry.getAttribute('position');let best=-1,bestScore=Infinity,inside=-1;
+ const p=geometry.getAttribute('position');let best=-1,bestScore=Infinity,inside=-1,insideScore=Infinity;
  for(const t of triangles){
   const a=t.vertices[0],b=t.vertices[1],c=t.vertices[2];
   const ax=p.getX(a),az=p.getZ(a),bx=p.getX(b),bz=p.getZ(b),cx=p.getX(c),cz=p.getZ(c);
-  const v0x=cx-ax,v0z=cz-az,v1x=bx-ax,v1z=bz-az,v2x=point.x-ax,v2z=point.z-az;
-  const den=v0x*v1z-v1x*v0z;
-  if(Math.abs(den)>1e-9){const u=(v2x*v1z-v1x*v2z)/den,v=(v0x*v2z-v0z*v2x)/den;if(u>=-.025&&v>=-.025&&u+v<=1.025)inside=t.id;}
+  const v0x=cx-ax,v0z=cz-az,v1x=bx-ax,v1z=bz-az,v2x=point.x-ax,v2z=point.z-az,den=v0x*v1z-v1x*v0z;
+  if(Math.abs(den)>1e-9){const u=(v2x*v1z-v1x*v2z)/den,v=(v0x*v2z-v0z*v2x)/den;if(u>=-.015&&v>=-.015&&u+v<=1.015){const score=(t.x-point.x)**2+(t.z-point.z)**2;if(score<insideScore){insideScore=score;inside=t.id;}}}
   const dx=t.x-point.x,dz=t.z-point.z,dy=(Number.isFinite(point.y)?t.y-point.y:0),score=dx*dx+dz*dz+dy*dy*2.5;
   if(score<bestScore){bestScore=score;best=t.id;}
  }
  return inside>=0?inside:best;
 }
 function buildThreePathTriangleRoute(start,end,triangles){
- if(start<0||end<0)return null;
+ if(start<0||end<0||!triangles[start]||!triangles[end])return null;
  if(start===end)return [start];
- const parent=new Int32Array(triangles.length);parent.fill(-1);
- const seen=new Uint8Array(triangles.length),queue=new Int32Array(triangles.length);
- let head=0,tail=0;queue[tail++]=start;seen[start]=1;
- while(head<tail){
-  const id=queue[head++];if(id===end)break;
-  for(const next of triangles[id].neighbors){
-   if(seen[next])continue;seen[next]=1;parent[next]=id;queue[tail++]=next;
+ // Deterministic A*: choose the geometrically shortest connected triangle corridor.
+ const n=triangles.length,g=new Float64Array(n),f=new Float64Array(n),parent=new Int32Array(n),closed=new Uint8Array(n),open=[];
+ g.fill(Infinity);f.fill(Infinity);parent.fill(-1);
+ const heuristic=id=>Math.hypot(triangles[id].x-triangles[end].x,triangles[id].z-triangles[end].z);
+ const push=id=>{open.push(id);let i=open.length-1;while(i>0){const p=(i-1)>>1,a=open[p],b=open[i];if(f[a]<f[b]||(f[a]===f[b]&&a<b))break;open[p]=b;open[i]=a;i=p;}};
+ const pop=()=>{const first=open[0],last=open.pop();if(open.length){open[0]=last;let i=0;for(;;){let l=i*2+1,r=l+1,b=i;if(l<open.length&&(f[open[l]]<f[open[b]]||(f[open[l]]===f[open[b]]&&open[l]<open[b])))b=l;if(r<open.length&&(f[open[r]]<f[open[b]]||(f[open[r]]===f[open[b]]&&open[r]<open[b])))b=r;if(b===i)break;[open[i],open[b]]=[open[b],open[i]];i=b;}}return first;};
+ g[start]=0;f[start]=heuristic(start);push(start);
+ while(open.length){
+  const id=pop();if(closed[id])continue;if(id===end)break;closed[id]=1;
+  const neighbors=triangles[id].neighbors.slice().sort((a,b)=>a-b);
+  for(const next of neighbors){if(closed[next])continue;
+   const step=Math.hypot(triangles[next].x-triangles[id].x,triangles[next].z-triangles[id].z);
+   const candidate=g[id]+Math.max(step,1e-5);
+   if(candidate+1e-9<g[next]){parent[next]=id;g[next]=candidate;f[next]=candidate+heuristic(next);push(next);}
   }
  }
- if(!seen[end])return null;
- const route=[];for(let id=end;id!==-1;id=parent[id]){route.push(id);if(id===start)break}
+ if(parent[end]===-1)return null;
+ const route=[];for(let id=end;id!==-1;id=parent[id]){route.push(id);if(id===start)break;}
  route.reverse();return route[0]===start?route:null;
 }
 function rebuildThreePathfinding(){
@@ -232,12 +238,10 @@ function threePathPortal(aId,bId,triangles,geometry){
    }
    // A triangle is completed only after the actor's position is inside it.
    // Proximity to a portal alone never advances the route.
-   let entered=-1;
-   for(let i=cache.routeIndex;i<cache.route.length;i++){
-    if(threePathPointInTriangle(p,cache.route[i],triangles,geometry,.035)){entered=i;break}
-   }
-   if(entered>=cache.routeIndex){
-    for(let i=cache.routeIndex;i<=entered;i++)cache.visitedTriangles[i]=1;
+   let entered=cache.routeIndex;
+   while(entered+1<cache.route.length&&threePathPointInTriangle(p,cache.route[entered+1],triangles,geometry,.015))entered++;
+   if(entered>cache.routeIndex){
+    for(let i=cache.routeIndex+1;i<=entered;i++)cache.visitedTriangles[i]=1;
     cache.routeIndex=entered;
    }
    cache.index=cache.routeIndex;
