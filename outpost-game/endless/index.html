@@ -30,43 +30,62 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.28){ud._contextSteering=null;return false}
- const targetDirX=dx/distance,targetDirZ=dz/distance;
- const shapes=vectorNodeShapes(records),padding=Math.max(.12,radius||0)+.2;
- const lookAhead=Math.min(7.5,Math.max(2.6,Math.min(distance,7.5)));
- const directBlocked=vectorNodePathBlocked(p,{x:p.x+targetDirX*lookAhead,z:p.z+targetDirZ*lookAhead},shapes,padding);
- const targetValue=1.0,objectValue=directBlocked?1.0:0.0,previous=ud._contextSteering,directionalSlots=8;
- // Eight directional slots around the target-facing heading: forward, diagonals, sides, rear diagonals, and reverse.
- const angles=[0,45,-45,90,-90,135,-135,180];
- let best=null,bestScore=-Infinity;
- for(const degrees of angles){
-  const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=targetDirX*c-targetDirZ*s,vz=targetDirX*s+targetDirZ*c;
-  const end={x:p.x+vx*lookAhead,z:p.z+vz*lookAhead};
-  if(vectorNodePathBlocked(p,end,shapes,padding))continue;
-  let clearance=1;
-  for(let sample=1;sample<=5;sample++){
-   const qx=p.x+vx*lookAhead*sample/5,qz=p.z+vz*lookAhead*sample/5;
-   if(vectorNodePointBlocked(qx,qz,shapes,padding)){clearance=-1;break}
-   for(const shape of shapes){
-    const gx=Math.max(0,Math.abs(qx-shape.x)-shape.hx-padding),gz=Math.max(0,Math.abs(qz-shape.z)-shape.hz-padding);
-    clearance=Math.min(clearance,Math.min(1,Math.hypot(gx,gz)/2.2));
+ if(distance<.28){ud._contextSteering=null;ud._contextStuckFrames=0;return false}
+ const tx=dx/distance,tz=dz/distance,shapes=vectorNodeShapes(records);
+ const padding=Math.max(.12,radius||0)+.12;
+ const lookAhead=Math.min(6.5,Math.max(2.2,Math.min(distance,6.5)));
+ const directBlocked=vectorNodePathBlocked(p,{x:p.x+tx*lookAhead,z:p.z+tz*lookAhead},shapes,padding);
+ const previous=ud._contextSteering,angles=[0,45,-45,90,-90,135,-135,180];
+ const horizons=[lookAhead,Math.max(1.35,lookAhead*.55),Math.max(.72,lookAhead*.28)];
+ const choices=[];
+ // Eight stable directional slots with multiple look-ahead distances allow organic cornering.
+ for(let slot=0;slot<angles.length;slot++){
+  const a=angles[slot]*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=tx*c-tz*s,vz=tx*s+tz*c,alignment=vx*tx+vz*tz;
+  for(let h=0;h<horizons.length;h++){
+   const length=Math.min(distance,horizons[h]),end={x:p.x+vx*length,z:p.z+vz*length};
+   if(vectorNodePathBlocked(p,end,shapes,padding))continue;
+   let clearance=1,valid=true;
+   for(let sample=1;sample<=4;sample++){
+    const qx=p.x+vx*length*sample/4,qz=p.z+vz*length*sample/4;
+    if(vectorNodePointBlocked(qx,qz,shapes,padding)){valid=false;break}
+    for(const shape of shapes){const gx=Math.max(0,Math.abs(qx-shape.x)-shape.hx-padding),gz=Math.max(0,Math.abs(qz-shape.z)-shape.hz-padding);clearance=Math.min(clearance,Math.min(1,Math.hypot(gx,gz)/2))}
    }
+   if(!valid)continue;
+   const continuity=previous?(vx*previous.x+vz*previous.z):0;
+   const score=(directBlocked?alignment*.58:alignment*.9)+(directBlocked?clearance*.27:clearance*.04)+(directBlocked?continuity*.15:continuity*.06)+(h===0?.035:0);
+   choices.push({x:vx,z:vz,angle:angles[slot],clearance,score,length,slot});
   }
-  if(clearance<0)continue;
-  const continuity=previous?(vx*previous.x+vz*previous.z):0;
-  const score=targetValue*(vx*targetDirX+vz*targetDirZ)+objectValue*(clearance*.32+continuity*.08);
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz,angle:degrees,clearance}}
  }
- if(!best){ud._contextSteering={x:targetDirX,z:targetDirZ,targetValue,objectValue:1,blocked:true};return false}
- const step=Math.min(distance,Math.max(0,speed)*dt);
- if(step<=0)return false;
+ choices.sort((a,b)=>b.score-a.score);
+ const maxStep=Math.min(distance,Math.max(0,speed)*dt);
+ if(maxStep<=.00001)return false;
  const beforeX=p.x,beforeZ=p.z;
- moveStep(best.x*step,best.z*step);
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(moved>.0001){
+ let chosen=null,moved=0;
+ for(const choice of choices){
+  const attempt=Math.min(maxStep,choice.length);
+  moveStep(choice.x*attempt,choice.z*attempt);
+  moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+  if(moved>.0001){chosen=choice;break}
+  const retry=Math.min(attempt*.42,.22);
+  if(retry>.025){moveStep(choice.x*retry,choice.z*retry);moved=Math.hypot(p.x-beforeX,p.z-beforeZ);if(moved>.0001){chosen=choice;break}}
+ }
+ if(!chosen){
+  for(const degrees of angles){
+   const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=tx*c-tz*s,vz=tx*s+tz*c,amount=Math.min(maxStep,.24);
+   const end={x:p.x+vx*amount,z:p.z+vz*amount};
+   if(vectorNodePathBlocked(p,end,shapes,Math.max(.02,(radius||0)*.12)))continue;
+   moveStep(vx*amount,vz*amount);moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+   if(moved>.0001){chosen={x:vx,z:vz,angle:degrees,clearance:0};break}
+  }
+ }
+ if(chosen&&moved>.0001){
   if(actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
-  ud._contextSteering={x:best.x,z:best.z,targetValue,objectValue,directionalSlots,blocked:directBlocked,angle:best.angle,clearance:best.clearance};
- }else ud._contextSteering={x:best.x,z:best.z,targetValue,objectValue,directionalSlots,blocked:true,stuck:true};
+  ud._contextStuckFrames=0;
+  ud._contextSteering={x:chosen.x,z:chosen.z,targetValue:1,objectValue:directBlocked?1:0,directionalSlots:8,blocked:directBlocked,angle:chosen.angle,clearance:chosen.clearance};
+ }else{
+  ud._contextStuckFrames=(ud._contextStuckFrames||0)+1;
+  ud._contextSteering={x:tx,z:tz,targetValue:1,objectValue:1,directionalSlots:8,blocked:true,stuck:true,stuckFrames:ud._contextStuckFrames};
+ }
  if(window.__fovShow&&typeof drawSampleBridgeDebug==='function')drawSampleBridgeDebug();
  return moved>.0001;
 }
