@@ -27,8 +27,17 @@ function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,
 
 
 
-const recastNavigation={ready:false,query:null,buildTimer:0,version:0,agentRadius:.42};
+const recastNavigation={ready:false,query:null,buildTimer:0,version:0,agentRadius:.42,statusEl:null,buildCount:0};
+function setRecastStatus(message,color='#f0c84b'){
+ if(!recastNavigation.statusEl){
+  const el=document.createElement('div');el.id='recast-runtime-status';
+  Object.assign(el.style,{position:'fixed',left:'10px',bottom:'10px',zIndex:'999999',padding:'7px 10px',borderRadius:'6px',background:'rgba(0,0,0,.82)',border:'1px solid '+color,color,font:'12px/1.35 monospace',letterSpacing:'.3px',pointerEvents:'none',boxShadow:'0 2px 12px rgba(0,0,0,.35)'});
+  el.textContent='RECAST: '+message;document.body.appendChild(el);recastNavigation.statusEl=el;
+ }else{recastNavigation.statusEl.textContent='RECAST: '+message;recastNavigation.statusEl.style.borderColor=color;recastNavigation.statusEl.style.color=color;}
+}
+window.__recastNavigation=recastNavigation;
 async function bootRecastNavigation(){
+ setRecastStatus('LOADING LIBRARY');
  try{
   const [core,generators,threeHelpers]=await Promise.all([
    import('@recast-navigation/core'),import('@recast-navigation/generators'),import('@recast-navigation/three')
@@ -38,32 +47,39 @@ async function bootRecastNavigation(){
   recastNavigation.generateSoloNavMesh=generators.generateSoloNavMesh;
   recastNavigation.getPositionsAndIndices=threeHelpers.getPositionsAndIndices;
   recastNavigation.ready=true;
-  rebuildRecastNavigation();
- }catch(error){console.error('Recast Navigation failed to initialize:',error);recastNavigation.error=String(error)}
+  setRecastStatus('LIBRARY READY · BUILDING NAVMESH');
+  if(!rebuildRecastNavigation())setRecastStatus('LIBRARY READY · NAVMESH NOT BUILT');
+ }catch(error){console.error('Recast Navigation failed to initialize:',error);recastNavigation.error=String(error);setRecastStatus('LOAD FAILED · '+String(error).slice(0,110),'#ff6262')}
 }
 function rebuildRecastNavigation(){
  if(!recastNavigation.ready||!scene)return false;
- const meshes=[];
- scene.traverse(o=>{if(o.isMesh&&o.visible&&(o.userData.recastWalkable||o.userData.recastObstacle))meshes.push(o)});
- if(!meshes.some(o=>o.userData.recastWalkable))return false;
  try{
+  scene.updateMatrixWorld(true);
+  const meshes=[];
+  scene.traverse(o=>{if(o.isMesh&&o.visible&&(o.userData.recastWalkable||o.userData.recastObstacle))meshes.push(o)});
+  const floors=meshes.filter(o=>o.userData.recastWalkable).length;
+  if(!floors){setRecastStatus('NO WALKABLE MESH TAGGED · '+meshes.length+' tagged meshes','#ff6262');return false}
   const [positions,indices]=recastNavigation.getPositionsAndIndices(meshes);
+  if(!positions||!indices||positions.length<9||indices.length<3){setRecastStatus('EMPTY GEOMETRY · '+floors+' floor meshes','#ff6262');return false}
   const cellSize=.2,cellHeight=.2;
   const result=recastNavigation.generateSoloNavMesh(positions,indices,{
    cs:cellSize,ch:cellHeight,walkableRadius:Math.ceil(recastNavigation.agentRadius/cellSize),
    walkableHeight:Math.ceil(1.8/cellHeight),walkableClimb:Math.floor(.35/cellHeight)
   });
-  if(!result?.success||!result.navMesh){console.warn('Recast navmesh build did not succeed');return false}
+  if(!result?.success||!result.navMesh){console.warn('Recast navmesh build did not succeed',result);setRecastStatus('BUILD FAILED · '+positions.length/3+' verts','#ff6262');return false}
   recastNavigation.navMesh=result.navMesh;
   recastNavigation.query=new recastNavigation.NavMeshQuery(result.navMesh);
-  recastNavigation.version++;
+  recastNavigation.version++;recastNavigation.buildCount++;
+  setRecastStatus('ACTIVE · '+floors+' floors · '+meshes.length+' meshes · build '+recastNavigation.buildCount,'#67e58a');
+  console.info('Recast navmesh active',{floors,meshes:meshes.length,vertices:positions.length/3,triangles:indices.length/3,version:recastNavigation.version});
   return true;
- }catch(error){console.error('Recast navmesh build failed:',error);return false}
+ }catch(error){console.error('Recast navmesh build failed:',error);setRecastStatus('BUILD ERROR · '+String(error).slice(0,110),'#ff6262');return false}
 }
 function scheduleRecastNavigationRebuild(){
  if(!recastNavigation.ready)return;
+ setRecastStatus('UPDATING NAVMESH');
  clearTimeout(recastNavigation.buildTimer);
- recastNavigation.buildTimer=setTimeout(()=>rebuildRecastNavigation(),500);
+ recastNavigation.buildTimer=setTimeout(()=>{if(!rebuildRecastNavigation())setRecastStatus('UPDATE FAILED · PREVIOUS NAVMESH RETAINED','#ffb35c')},500);
 }
 function moveWithRecast(actor,target,speed,dt,moveStep){
  if(!recastNavigation.query||!actor?.position||!target||dt<=0)return null;
