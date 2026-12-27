@@ -77,27 +77,39 @@ function vectorNodeFindBlocker(p,target,records,radius){
  return best;
 }
 function vectorNodeBuildRoute(p,target,obstacle,radius){
- const {fx,fz,lx,lz,along,halfForward,halfSide,shapes,identity}=obstacle;
+ const shapes=obstacle.shapes,clusterGap=Math.max(.3,radius*1.5);
+ let minX=obstacle.x-obstacle.hx,maxX=obstacle.x+obstacle.hx,minZ=obstacle.z-obstacle.hz,maxZ=obstacle.z+obstacle.hz;
+ const cluster=new Set([obstacle.identity]);let changed=true;
+ while(changed){
+  changed=false;
+  for(const s of shapes){
+   if(cluster.has(s.identity))continue;
+   const gapX=Math.max(0,minX-(s.x+s.hx),s.x-s.hx-maxX),gapZ=Math.max(0,minZ-(s.z+s.hz),s.z-s.hz-maxZ);
+   if(gapX<=clusterGap&&gapZ<=clusterGap){
+    cluster.add(s.identity);minX=Math.min(minX,s.x-s.hx);maxX=Math.max(maxX,s.x+s.hx);minZ=Math.min(minZ,s.z-s.hz);maxZ=Math.max(maxZ,s.z+s.hz);changed=true;
+   }
+  }
+ }
+ const cx=(minX+maxX)*.5,cz=(minZ+maxZ)*.5,hx=(maxX-minX)*.5,hz=(maxZ-minZ)*.5;
+ const {fx,fz,lx,lz}=obstacle;
+ const along=(cx-p.x)*fx+(cz-p.z)*fz;
+ const halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(lx)*hx+Math.abs(lz)*hz;
  const clearanceBase=Math.max(.55,radius*.8),padding=Math.max(.08,radius*.25);
- const clearances=[clearanceBase,clearanceBase*1.45,clearanceBase*2.1,clearanceBase*3.0];
- const candidates=[];
+ const clearances=[clearanceBase,clearanceBase*1.45,clearanceBase*2.1,clearanceBase*3.0],candidates=[];
  for(const clearance of clearances){
   for(const side of [-1,1]){
-   const lateral=halfSide+clearance;
-   const entry=Math.max(0,along-halfForward-clearance*.35);
-   const exit=along+halfForward+clearance;
+   const lateral=halfSide+clearance,entry=Math.max(0,along-halfForward-clearance*.35),exit=along+halfForward+clearance;
    const a=new THREE.Vector3(p.x+fx*entry+lx*side*lateral,p.y,p.z+fz*entry+lz*side*lateral);
    const b=new THREE.Vector3(p.x+fx*exit+lx*side*lateral,p.y,p.z+fz*exit+lz*side*lateral);
-   if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5,identity)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5,identity))continue;
-   if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding)||vectorNodePathBlocked(b,target,shapes,padding))continue;
+   if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5))continue;
+   if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding))continue;
    const total=Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(b.x-a.x,b.z-a.z)+Math.hypot(target.x-b.x,target.z-b.z);
-   candidates.push({nodes:[a,b],side,total,clearance,identity,center:{x:obstacle.x,z:obstacle.z},fx,fz,halfForward});
+   candidates.push({nodes:[a,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
   }
  }
  candidates.sort((a,b)=>a.total-b.total);
  return candidates[0]||null;
 }
-
 function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
