@@ -50,18 +50,20 @@ function gridCellKey(x,z){return x+','+z}
 function gridEdgeKey(a,b){return a<b?a+'|'+b:b+'|'+a}
 function gridEnsureGlobalRegion(fromX,fromZ,toX,toZ,records){
  const now=performance.now();
- if(!gridGlobal.world||now-gridGlobal.worldAt>500){gridGlobal.world=gridSceneMeshes();gridGlobal.worldAt=now}
- const world=gridGlobal.world,floorRay=new THREE.Raycaster(),edgeRay=new THREE.Raycaster();
+ if(!gridGlobal.world||now-gridGlobal.worldAt>3000){gridGlobal.world=gridSceneMeshes();gridGlobal.worldAt=now}
+ const world=gridGlobal.world;
+  const floorRay=gridGlobal.floorRay||(gridGlobal.floorRay=new THREE.Raycaster());
+  const edgeRay=gridGlobal.edgeRay||(gridGlobal.edgeRay=new THREE.Raycaster());
  floorRay.far=4;edgeRay.far=1.02;
- const touched=new Set(),dx=toX-fromX,dz=toZ-fromZ,dist=Math.hypot(dx,dz);
+ const touched=new Set(),refreshed=new Set(),dx=toX-fromX,dz=toZ-fromZ,dist=Math.hypot(dx,dz);
  const steps=Math.max(1,Math.ceil(dist/(GRID_REGION_RADIUS*1.25)));
  for(let s=0;s<=steps;s++){
   const t=s/steps,cx=fromX+dx*t,cz=fromZ+dz*t,bx=Math.floor(cx)-GRID_REGION_RADIUS,bz=Math.floor(cz)-GRID_REGION_RADIUS;
   for(let z=bz;z<=bz+GRID_REGION_RADIUS*2;z++)for(let x=bx;x<=bx+GRID_REGION_RADIUS*2;x++){
    const key=gridCellKey(x,z);touched.add(key);
    let cell=gridGlobal.cells.get(key);
-   if(cell&&now-cell.checkedAt<1100)continue;
-   const wx=x+.5,wz=z+.5,origin=new THREE.Vector3(wx,2,wz);
+   if(cell&&now-cell.checkedAt<5000)continue;
+   const wx=x+.5,wz=z+.5,origin=new THREE.Vector3(wx,2,wz);refreshed.add(key);
    floorRay.set(origin,gridDown);
    const hits=world.floors.length?floorRay.intersectObjects(world.floors,false):[];
    let floorY=-.1,valid=true;
@@ -75,7 +77,11 @@ function gridEnsureGlobalRegion(fromX,fromZ,toX,toZ,records){
     if(covered){valid=false;break}
    }
    if(!cell){cell={x,z,wx,wz,y:floorY,valid,edges:[],checkedAt:now};gridGlobal.cells.set(key,cell);gridGlobal.revision++}
-   else{cell.y=floorY;cell.valid=valid;cell.edges.length=0;cell.checkedAt=now;gridGlobal.revision++}
+   else{
+    const changed=cell.valid!==valid||Math.abs(cell.y-floorY)>.03;
+    cell.y=floorY;cell.valid=valid;cell.edges.length=0;cell.checkedAt=now;
+    if(changed)gridGlobal.revision++;
+   }
   }
  }
  const edgeClear=(a,b)=>{
@@ -103,7 +109,7 @@ function gridEnsureGlobalRegion(fromX,fromZ,toX,toZ,records){
   }
  }
  // Re-evaluate links touching cells refreshed above, including previously known links.
- for(const key of touched){
+ for(const key of refreshed){
   const a=gridGlobal.cells.get(key);if(!a)continue;
   for(const [ox,oz] of dirs){
    const otherKey=gridCellKey(a.x+ox,a.z+oz),b=gridGlobal.cells.get(otherKey);if(!b)continue;
