@@ -169,7 +169,6 @@ function vectorNodeBuildRoute(p,target,obstacle,records,radius){
     candidates.push({nodes:[node],total});
    }
   }
-  if(candidates.length)break;
  }
  candidates.sort((a,b)=>a.total-b.total);
  return candidates[0]?.nodes||null;
