@@ -98,6 +98,40 @@ function vectorNodeBuildRoute(p,target,obstacle,radius){
  return candidates[0]||null;
 }
 
+function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
+ const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
+ let state=ud._vectorNodeState;
+ if(state){
+  const progress=(p.x-state.center.x)*state.fx+(p.z-state.center.z)*state.fz;
+  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
+  const alignment=(tx*state.fx+tz*state.fz)/tl;
+  if(progress>state.halfForward+state.clearance*.45||alignment<.35)state=null;
+  else if(state.nodes[state.index]&&Math.hypot(state.nodes[state.index].x-p.x,state.nodes[state.index].z-p.z)<Math.max(.22,r*.55))state.index++;
+  if(state&&state.index>=state.nodes.length)state=null;
+ }
+ if(!state){
+  const blocker=vectorNodeFindBlocker(p,target,records,r);
+  if(blocker){
+   const route=vectorNodeBuildRoute(p,target,blocker,r);
+   if(route)state=ud._vectorNodeState={nodes:route.nodes,index:0,side:route.side,clearance:route.clearance,center:route.center,fx:route.fx,fz:route.fz,halfForward:route.halfForward,obstacle:route.identity};
+  }
+ }
+ const waypoint=state?.nodes[state.index]||target;
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.045&&!state){ud._vectorNodeNavigation={active:true,arrived:true,mode:'direct'};return false}
+ const hx=d>1e-7?dx/d:0,hz=d>1e-7?dz/d:0,step=Math.min(Math.max(0,speed)*dt,d);
+ const beforeX=p.x,beforeZ=p.z;
+ if(step>1e-6)moveStep(hx*step,hz*step);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(actor.rotation)actor.rotation.y=Math.atan2(hx,hz);
+ ud._vectorNodeNavigation={active:moved>.001,mode:state?'tangent-nodes':'direct',nodeIndex:state?.index??-1,nodeCount:state?.nodes.length??0,side:state?.side??0,stuck:moved<=.001};
+ return moved>.001;
+}
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+ return moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep);
+}
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
  const now=performance.now();if(now-vectorNodeDebugAt<160)return;vectorNodeDebugAt=now;
