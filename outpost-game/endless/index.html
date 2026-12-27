@@ -151,9 +151,9 @@ function drawSampleBridgeDebug(){
  const now=performance.now();if(now-(window.__vectorNodeDebugAt||0)<160)return;window.__vectorNodeDebugAt=now;
  let group=window.__sampleBridgeDebugGroup;
  if(!group){group=new THREE.Group();group.name='Tangent steering vector nodes';scene.add(group);window.__sampleBridgeDebugGroup=group}
- for(const child of [...group.children]){group.remove(child);child.geometry?.dispose?.();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose?.()}
  const sphereGeometry=window.__vectorNodeSphereGeometry||(window.__vectorNodeSphereGeometry=new THREE.SphereGeometry(.17,8,6));
  const materials=window.__vectorNodeMaterials||(window.__vectorNodeMaterials=[0x46d9ff,0xffc857,0x6dff9a].map(color=>new THREE.MeshBasicMaterial({color,depthTest:false})));
+ for(const child of [...group.children]){group.remove(child);child.traverse?.(o=>{if(o.geometry&&o.geometry!==sphereGeometry)o.geometry.dispose();if(o.material&&!(Array.isArray(o.material)?o.material.every(m=>materials.includes(m)):materials.includes(o.material))){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
  for(const actor of (window.__vectorNodeActors||[])){
   const nodes=actor?.userData?._vectorNodeState?.nodes||[];if(!nodes.length)continue;
   const pts=[actor.position.clone().add(new THREE.Vector3(0,.25,0)),...nodes];
