@@ -180,7 +180,7 @@ function drawGridBridgeDebug(state){
  if(!gridBridgeDebugGroup){gridBridgeDebugGroup=new THREE.Group();gridBridgeDebugGroup.name='Grid bridge ray gizmos';scene.add(gridBridgeDebugGroup)}
  for(const child of [...gridBridgeDebugGroup.children]){gridBridgeDebugGroup.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}
  const good=[],bad=[];
- for(const e of state.debugEdges||[]){const arr=e.ok?good:bad;arr.push(new THREE.Vector3(e.a.wx,e.a.y+.12,e.a.wz),new THREE.Vector3(e.b.wx,e.b.y+.12,e.b.wz))}
+ for(const e of gridGlobal.edges.values()){const arr=e.ok?good:bad;arr.push(new THREE.Vector3(e.a.wx,e.a.y+.12,e.a.wz),new THREE.Vector3(e.b.wx,e.b.y+.12,e.b.wz))}
  for(const [pts,color] of [[good,0x39ff88],[bad,0xff5544]]){
   if(!pts.length)continue;
   const geo=new THREE.BufferGeometry().setFromPoints(pts),mat=new THREE.LineBasicMaterial({color,transparent:true,opacity:.8,depthWrite:false});
