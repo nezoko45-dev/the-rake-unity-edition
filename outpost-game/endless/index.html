@@ -197,8 +197,9 @@ function threePathPortal(aId,bId,triangles,geometry){
   if(!triangles?.length||!geometry||!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
   const p=actor.position,ud=actor.userData||(actor.userData={});
   let cache=ud._threePathPath;
-  const shift=cache?Math.hypot(cache.tx-target.x,cache.tz-target.z):Infinity;
-  if(!cache||cache.version!==threePathfinding.version||shift>1.35||cache.stuck>.55){
+  const previousCache=cache;
+  {
+   // Rebuild the triangle route every update, even when the target is stationary.
    const start=findThreePathTriangle(p,triangles,geometry),end=findThreePathTriangle(target,triangles,geometry);
    const route=buildThreePathTriangleRoute(start,end,triangles);
    if(!route){ud._threePathPath=null;ud._threePathNavigation={active:false,noRoute:true};return false}
@@ -208,8 +209,8 @@ function threePathPortal(aId,bId,triangles,geometry){
     if(portal)waypoints.push(portal);
    }
    waypoints.push({x:target.x,y:Number.isFinite(target.y)?target.y:triangles[end].y,z:target.z});
-   const heading=Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z);
-   cache=ud._threePathPath={version:threePathfinding.version,tx:target.x,tz:target.z,route,waypoints,index:0,heading,stuck:0,lastX:p.x,lastZ:p.z};
+   const heading=Number.isFinite(previousCache?.heading)?previousCache.heading:(Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(target.x-p.x,target.z-p.z));
+   cache=ud._threePathPath={version:threePathfinding.version,tx:target.x,tz:target.z,route,waypoints,index:0,heading,stuck:previousCache?.stuck||0,lastX:p.x,lastZ:p.z};
   }
   while(cache.index<cache.waypoints.length-1){
    const waypoint=cache.waypoints[cache.index];
