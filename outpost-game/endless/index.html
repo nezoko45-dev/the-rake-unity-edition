@@ -25,7 +25,7 @@ function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){for(let i=0;i<100
 function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,nz];if(clearAt(nx,z,r))x=nx;if(clearAt(x,nz,r))z=nz;return [x,z]}
 
 
-function makeFOVSensor(actor,range=6,halfAngle=Math.PI/7.2){
+function makeFOVSensor(actor,range=1,halfAngle=Math.PI/7.2){
  const ud=actor.userData||(actor.userData={});
  if(ud._fovSensor)return ud._fovSensor;
  const group=new THREE.Group();group.name='FOV obstacle sensor (non-collidable)';group.position.set(0,0,0);
@@ -37,7 +37,7 @@ function makeFOVSensor(actor,range=6,halfAngle=Math.PI/7.2){
  const sensor={group,events,active,range,halfAngle,update(records){
   const seen=new Map();
   for(const o of records||[]){if(!o)continue;const dx=o.x-actor.position.x,dz=o.z-actor.position.z,d=Math.hypot(dx,dz),rr=Math.max(0,o.r||0);
-   if(d>range+rr||d<.001)continue;
+   if(d>range||d<.001)continue;
    seen.set(o.key??o,o);
   }
   for(const [key,o] of seen)if(!active.has(key)){active.set(key,o);events.dispatchEvent({type:'objectdetected',obstacle:o})}
