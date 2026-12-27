@@ -94,11 +94,11 @@ function vectorNodeBuildRoute(p,target,obstacle,radius){
  const {fx,fz,lx,lz}=obstacle;
  const along=(cx-p.x)*fx+(cz-p.z)*fz;
  const halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(lx)*hx+Math.abs(lz)*hz;
- const clearanceBase=Math.max(.55,radius*.8),padding=Math.max(.08,radius*.25);
+ const clearanceBase=Math.max(.65,radius+.4),padding=Math.max(.08,radius*.25);
  const clearances=[clearanceBase,clearanceBase*1.45,clearanceBase*2.1,clearanceBase*3.0],candidates=[];
  for(const clearance of clearances){
   for(const side of [-1,1]){
-   const lateral=halfSide+clearance,entry=Math.max(0,along-halfForward-clearance*.35),exit=along+halfForward+clearance;
+   const lateral=halfSide+clearance,entry=along-halfForward-clearance*.35,exit=along+halfForward+clearance;
    const a=new THREE.Vector3(p.x+fx*entry+lx*side*lateral,p.y,p.z+fz*entry+lz*side*lateral);
    const b=new THREE.Vector3(p.x+fx*exit+lx*side*lateral,p.y,p.z+fz*exit+lz*side*lateral);
    if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5))continue;
