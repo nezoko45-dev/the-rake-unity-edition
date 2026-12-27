@@ -28,7 +28,7 @@ function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,
 function gridBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return gridBridgeMove(actor,target,speed,dt,records,radius,moveStep);
 }
-const GRID_CELL_SIZE=1,GRID_REGION_RADIUS=9;
+const GRID_CELL_SIZE=8,GRID_REGION_RADIUS=5;
 const gridDown=new THREE.Vector3(0,-1,0);
 let gridBridgeDebugGroup=null;
 // One world-wide graph shared by every AI. Cells persist as agents reveal more floor.
@@ -54,16 +54,16 @@ function gridEnsureGlobalRegion(fromX,fromZ,toX,toZ,records){
  const world=gridGlobal.world;
   const floorRay=gridGlobal.floorRay||(gridGlobal.floorRay=new THREE.Raycaster());
   const edgeRay=gridGlobal.edgeRay||(gridGlobal.edgeRay=new THREE.Raycaster());
- floorRay.far=4;edgeRay.far=1.02;
+ floorRay.far=4;edgeRay.far=GRID_CELL_SIZE+.05;
  const touched=new Set(),refreshed=new Set(),dx=toX-fromX,dz=toZ-fromZ,dist=Math.hypot(dx,dz);
- const steps=Math.max(1,Math.ceil(dist/(GRID_REGION_RADIUS*1.25)));
+ const steps=Math.max(1,Math.ceil(dist/(GRID_REGION_RADIUS*GRID_CELL_SIZE*1.25)));
  for(let s=0;s<=steps;s++){
-  const t=s/steps,cx=fromX+dx*t,cz=fromZ+dz*t,bx=Math.floor(cx)-GRID_REGION_RADIUS,bz=Math.floor(cz)-GRID_REGION_RADIUS;
+  const t=s/steps,cx=fromX+dx*t,cz=fromZ+dz*t,bx=Math.floor(cx/GRID_CELL_SIZE)-GRID_REGION_RADIUS,bz=Math.floor(cz/GRID_CELL_SIZE)-GRID_REGION_RADIUS;
   for(let z=bz;z<=bz+GRID_REGION_RADIUS*2;z++)for(let x=bx;x<=bx+GRID_REGION_RADIUS*2;x++){
    const key=gridCellKey(x,z);touched.add(key);
    let cell=gridGlobal.cells.get(key);
    if(cell&&now-cell.checkedAt<5000)continue;
-   const wx=x+.5,wz=z+.5,origin=new THREE.Vector3(wx,2,wz);refreshed.add(key);
+   const wx=(x+.5)*GRID_CELL_SIZE,wz=(z+.5)*GRID_CELL_SIZE,origin=new THREE.Vector3(wx,2,wz);refreshed.add(key);
    floorRay.set(origin,gridDown);
    const hits=world.floors.length?floorRay.intersectObjects(world.floors,false):[];
    let floorY=-.1,valid=true;
@@ -120,11 +120,11 @@ function gridEnsureGlobalRegion(fromX,fromZ,toX,toZ,records){
   }
  }
 }
-function gridNearestValidCell(x,z,maxDistance=3){
+function gridNearestValidCell(x,z,maxDistance=GRID_CELL_SIZE*.75){
  let best=null,bestD=maxDistance*maxDistance;
  for(const cell of gridGlobal.cells.values()){
   if(!cell.valid)continue;
-  const d=(cell.wx-(x+.5))**2+(cell.wz-(z+.5))**2;
+  const d=(cell.wx-x)**2+(cell.wz-z)**2;
   if(d<bestD){bestD=d;best=cell}
  }
  return best;
@@ -137,13 +137,13 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
  state.elapsed-=dt;
  const targetX=target.x,targetZ=target.z;
  gridEnsureGlobalRegion(p.x,p.z,targetX,targetZ,records);
- const currentKey=gridCellKey(Math.floor(p.x),Math.floor(p.z));
+ const currentKey=gridCellKey(Math.floor(p.x/GRID_CELL_SIZE),Math.floor(p.z/GRID_CELL_SIZE));
  const needsChoose=state.elapsed<=0||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1||state.revision!==gridGlobal.revision||!state.nextKey;
  if(needsChoose){
   const current=gridGlobal.cells.get(currentKey);
   let start=current;
   if(!start?.valid)start=gridNearestValidCell(p.x,p.z,3);
-  const goalCell=gridGlobal.cells.get(gridCellKey(Math.floor(targetX),Math.floor(targetZ)));
+  const goalCell=gridGlobal.cells.get(gridCellKey(Math.floor(targetX/GRID_CELL_SIZE),Math.floor(targetZ/GRID_CELL_SIZE)));
   state.finishDirect=!!goalCell?.valid;
   if(start?.valid){
    const startKey=gridCellKey(start.x,start.z);
@@ -181,7 +181,7 @@ function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
   return gridBridgeMove(actor,target,speed,Math.max(dt,.001),records,radius,moveStep);
  }
  if(!waypoint){
-  if(state.finishDirect&&Math.floor(targetX)===Math.floor(p.x)&&Math.floor(targetZ)===Math.floor(p.z)){
+  if(state.finishDirect&&Math.floor(targetX/GRID_CELL_SIZE)===Math.floor(p.x/GRID_CELL_SIZE)&&Math.floor(targetZ/GRID_CELL_SIZE)===Math.floor(p.z/GRID_CELL_SIZE)){
    const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);
    if(d>.06){moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));return true}
   }
