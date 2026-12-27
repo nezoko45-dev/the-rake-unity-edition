@@ -26,222 +26,164 @@ function moveXZ(x,z,dx,dz,r){let nx=x+dx,nz=z+dz;if(clearAt(nx,nz,r))return [nx,
 
 
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep);
-}
-const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=100;
-const sampleDown=new THREE.Vector3(0,-1,0);
-let sampleBridgeDebugGroup=null;
-const sampleNetwork={nodes:new Map(),edges:new Map(),world:null,worldAt:0,nextId:1,lastBuild:0};
-function sampleSceneMeshes(){
- const floors=[],obstacles=[],seen=new Set();
- scene.updateMatrixWorld(true);
- scene.traverse(o=>{
-  if(!o.isMesh||!o.geometry)return;
-  if(o.geometry.type==='PlaneGeometry'||o.userData?.walkableFloor||o.userData?.floorSurface)floors.push(o);
-  if(o.userData?.navObstacle||o.userData?.rayObstacle||o.userData?.locustObstacle){if(!seen.has(o)){seen.add(o);obstacles.push(o)}}
- });
- for(const list of [typeof navObstacleMeshes!=='undefined'?navObstacleMeshes:null,typeof rayObstacleMeshes!=='undefined'?rayObstacleMeshes:null,typeof colliders!=='undefined'?colliders:null]){
-  if(Array.isArray(list))for(const o of list)if(o?.isMesh&&!seen.has(o)){seen.add(o);obstacles.push(o)}
- }
- return {floors,obstacles};
-}
-function sampleNodeKey(x,z){return Math.round(x/2)+':'+Math.round(z/2)}
-function sampleRecordBlocks(x,z,records){
- for(const o of records||[]){
-  if(!o)continue;
-  const raw=o.bounds||(o.key&&typeof o.key==='object'?o.key:null);
-  if(raw&&Number.isFinite(raw.minX)&&Number.isFinite(raw.maxX)&&Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ)){
-   if(x>=raw.minX-.35&&x<=raw.maxX+.35&&z>=raw.minZ-.35&&z<=raw.maxZ+.35)return true;
-  }else if(raw&&Number.isFinite(raw.hx)&&Number.isFinite(raw.hz)){
-   if(Math.abs(x-raw.x)<raw.hx+.35&&Math.abs(z-raw.z)<raw.hz+.35)return true;
-  }else if(Math.hypot(x-o.x,z-o.z)<Math.max(0,o.r||0)+.35)return true;
- }
- return false;
-}
-function sampleCreate(x,z,fallbackY,records){
- const key=sampleNodeKey(x,z),existing=sampleNetwork.nodes.get(key),now=performance.now();
- if(existing&&now-existing.checkedAt<5000)return existing;
- if(!sampleNetwork.world||now-sampleNetwork.worldAt>3000){sampleNetwork.world=sampleSceneMeshes();sampleNetwork.worldAt=now}
- const world=sampleNetwork.world;
- const floorRay=sampleNetwork.floorRay||(sampleNetwork.floorRay=new THREE.Raycaster());
- floorRay.set(new THREE.Vector3(x,fallbackY+2,z),sampleDown);floorRay.far=5;
- const hits=world.floors.length?floorRay.intersectObjects(world.floors,false):[];
- let y=fallbackY,valid=true;
- if(hits.length){const hit=hits.find(h=>h.point.y<=fallbackY+1.25&&h.point.y>=fallbackY-2.5);if(hit)y=hit.point.y;else valid=false}
- if(sampleRecordBlocks(x,z,records))valid=false;
- if(existing){existing.y=y;existing.valid=valid;existing.checkedAt=now;return existing}
- const node={id:sampleNetwork.nextId++,key,x,z,y,valid,links:new Set(),checkedAt:now};
- sampleNetwork.nodes.set(key,node);
- return node;
-}
-function sampleConnect(a,b){
- if(!a||!b||a===b||!a.valid||!b.valid)return false;
- const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
- if(len<.05||len>SAMPLE_LINK_RANGE)return false;
- const edgeKey=a.id<b.id?a.id+'|'+b.id:b.id+'|'+a.id;
- const old=sampleNetwork.edges.get(edgeKey);
- if(old&&performance.now()-old.checkedAt<5000)return old.clear;
- if(Math.abs(a.y-b.y)>.65){sampleNetwork.edges.set(edgeKey,{a,b,clear:false,checkedAt:performance.now()});a.links.delete(b.key);b.links.delete(a.key);return false}
- const world=sampleNetwork.world,ray=sampleNetwork.edgeRay||(sampleNetwork.edgeRay=new THREE.Raycaster());
- ray.set(new THREE.Vector3(a.x,a.y+.72,a.z),new THREE.Vector3(dx/len,0,dz/len));ray.far=len;
- const hits=world?.obstacles?.length?ray.intersectObjects(world.obstacles,false):[];
- const clear=!(hits.length&&hits[0].distance<len-.18);
- sampleNetwork.edges.set(edgeKey,{a,b,clear,checkedAt:performance.now()});
- if(clear){a.links.add(b.key);b.links.add(a.key)}else{a.links.delete(b.key);b.links.delete(a.key)}
- return clear;
-}
-function sampleBuildAround(x,z,y,records){
- const now=performance.now();
- if(now-sampleNetwork.lastBuild<SAMPLE_REFRESH_MS)return;
- sampleNetwork.lastBuild=now;
- const anchors=[[x,z]];
- const targetPoint=arguments[4];
- if(Array.isArray(targetPoint))anchors.push(targetPoint);
- const points=[];
- if(anchors.length>1){
-  const [ax,az]=anchors[0],[bx,bz]=anchors[1],vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz),steps=Math.ceil(len/SAMPLE_SPACING),px=len>0?-vz/len:0,pz=len>0?vx/len:0,offsets=[0,5,-5,10,-10];
-  for(let i=0;i<=steps;i++){
-   const t=steps?i/steps:0,cx=ax+vx*t,cz=az+vz*t;
-   for(const off of offsets)points.push([cx+px*off,cz+pz*off]);
-  }
- }
- for(const [ax,az] of anchors){
-  points.push([ax,az]);
-  for(let ring=1;ring<=2;ring++){
-   const count=Math.round(2*Math.PI*ring*SAMPLE_SPACING/SAMPLE_SPACING);
-   for(let i=0;i<count;i++){
-    const angle=(i/count)*Math.PI*2+ring*.173;
-    points.push([ax+Math.cos(angle)*ring*SAMPLE_SPACING,az+Math.sin(angle)*ring*SAMPLE_SPACING]);
-   }
-  }
- }
- const fresh=[];
- for(const [px,pz] of points){const n=sampleCreate(px,pz,y,records);if(n.valid)fresh.push(n)}
- const candidates=new Set(fresh);
- for(const n of fresh){
-  let nearby=[];
-  for(const other of sampleNetwork.nodes.values()){
-   if(other===n||!other.valid)continue;
-   const d=Math.hypot(other.x-n.x,other.z-n.z);
-   if(d<=SAMPLE_LINK_RANGE)nearby.push({other,d});
-  }
-  nearby.sort((a,b)=>a.d-b.d);
-  for(const item of nearby.slice(0,8)){candidates.add(item.other);sampleConnect(n,item.other)}
- }
- for(const n of candidates){
-  if(!n.valid)continue;
-  for(const key of [...n.links]){
-   const other=sampleNetwork.nodes.get(key);
-   if(!other||!other.valid)n.links.delete(key);
-  }
- }
-}
-function sampleNearest(x,z,maxDistance=6){
- let best=null,bestD=maxDistance*maxDistance;
- for(const node of sampleNetwork.nodes.values()){
-  if(!node.valid)continue;
-  const d=(node.x-x)**2+(node.z-z)**2;
-  if(d<bestD){bestD=d;best=node}
- }
- return best;
-}
-function sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0)return false;
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
- let state=ud._sampleBridgeState;
- if(!state)state=ud._sampleBridgeState={next:null,previous:null,goalX:NaN,goalZ:NaN,elapsed:0,visited:[],stuck:0,lastX:p.x,lastZ:p.z};
- state.elapsed-=dt;
- const goalMoved=Math.abs(target.x-state.goalX)>1.5||Math.abs(target.z-state.goalZ)>1.5;
- if(state.elapsed<=0||goalMoved||!state.next){
-  sampleBuildAround(p.x,p.z,p.y,records,[target.x,target.z]);
-  const start=sampleNearest(p.x,p.z,9);
-  const goal=sampleNearest(target.x,target.z,9);
-  const targetDistance=(n)=>Math.hypot(n.x-target.x,n.z-target.z);
-  let best=null,bestScore=Infinity;
-  if(start){
-   const candidates=[];
-   for(const key of start.links){const n=sampleNetwork.nodes.get(key);if(n?.valid)candidates.push(n)}
-   const currentD=targetDistance(start);
-   for(const n of candidates){
-    const d=targetDistance(n);
-    let onward=Infinity;
-    for(const key of n.links){
-     if(key===start.key)continue;
-     const next=sampleNetwork.nodes.get(key);
-     if(!next?.valid)continue;
-     const nd=targetDistance(next);
-     if(nd<onward)onward=nd;
-    }
-    const back=n.key===state.previous,visited=state.visited.includes(n.key);
-    const progress=Math.min(d,onward+.35);
-    const score=progress+(back?7:0)+(visited?3:0)+(d>=currentD-.15?2.5:0);
-    if(score<bestScore){bestScore=score;best=n}
-   }
-   if(!best||bestScore>=currentD+1.25){
-    const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1,fx=dx/len,fz=dz/len,px=-fz,pz=fx;
-    const offsets=[[fx*8,fz*8],[fx*8+px*8,fz*8+pz*8],[fx*8-px*8,fz*8-pz*8],[px*8,pz*8],[-px*8,-pz*8],[fx*4+px*10,fz*4+pz*10],[fx*4-px*10,fz*4-pz*10]];
-    const detours=[];
-    for(const [ox,oz] of offsets){
-     const n=sampleCreate(p.x+ox,p.z+oz,p.y,records);
-     if(!n?.valid)continue;
-     sampleConnect(start,n);
-     for(const key of n.links){const linked=sampleNetwork.nodes.get(key);if(linked?.valid)sampleConnect(n,linked)}
-     if(n.links.size)detours.push(n);
-    }
-    for(const n of detours){
-     let onward=targetDistance(n);
-     for(const key of n.links){if(key===start.key)continue;const next=sampleNetwork.nodes.get(key);if(next?.valid)onward=Math.min(onward,targetDistance(next)+.25)}
-     const score=onward+(state.visited.includes(n.key)?3:0)+(n.key===state.previous?7:0);
-     if(score<bestScore){bestScore=score;best=n}
-    }
-   }
-   if(best){
-    state.previous=start.key;state.next=best.key;state.waypoint={x:best.x,z:best.z,y:best.y};
-    state.visited.push(start.key);if(state.visited.length>14)state.visited.shift();state.stuck=0;
-   }else if(goal&&start===goal){
-    state.waypoint={x:target.x,z:target.z,y:target.y??p.y};state.next="__target__";
-   }else state.waypoint=null;
-  }else state.waypoint=null;
-  state.goalX=target.x;state.goalZ=target.z;state.elapsed=.12;
-  if(window.__fovShow)drawSampleBridgeDebug();
+ let state=ud._vectorNodeState;
+ if(!state)state=ud._vectorNodeState={nodes:[],index:0,obstacle:null,targetX:NaN,targetZ:NaN,stuck:0,drawAt:0};
+ vectorNodeActors.add(actor);
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.28){state.nodes=[];state.index=0;return false}
+ if(state.nodes.length&&Math.hypot(target.x-state.targetX,target.z-state.targetZ)>6.5){state.nodes=[];state.index=0}
+ if(!state.nodes.length){
+  const blocker=vectorNodeFindBlocker(p,target,records,radius);
+  if(blocker){
+   const route=vectorNodeBuildRoute(p,target,blocker,records,radius);
+   if(route){state.nodes=route;state.index=0;state.obstacle=blocker.identity;state.targetX=target.x;state.targetZ=target.z;state.stuck=0}
+  }
  }
- const waypoint=state.waypoint;
- if(!waypoint)return false;
- const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
- if(d<.3){state.next=null;state.waypoint=null;state.elapsed=0;return false}
- const step=Math.min(d,Math.max(0,speed)*dt),beforeX=p.x,beforeZ=p.z;
- moveStep(dx/d*step,dz/d*step);
+ let waypoint=state.nodes[state.index];
+ if(waypoint){
+  const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wd=Math.hypot(wx,wz);
+  if(wd<Math.max(.32,radius*.55)){
+   state.index++;
+   if(state.index>=state.nodes.length){state.nodes=[];state.index=0;state.obstacle=null}
+   waypoint=state.nodes[state.index];
+  }
+ }
+ if(!waypoint){
+  const blocker=vectorNodeFindBlocker(p,target,records,radius);
+  if(blocker){
+   const route=vectorNodeBuildRoute(p,target,blocker,records,radius);
+   if(route){state.nodes=route;state.index=0;state.obstacle=blocker.identity;state.targetX=target.x;state.targetZ=target.z;waypoint=state.nodes[0]}
+  }
+ }
+ if(!waypoint){
+  const n=Math.min(distance,Math.max(0,speed)*dt);
+  if(n<=0)return false;
+  const bx=p.x,bz=p.z;moveStep(dx/distance*n,dz/distance*n);
+  const moved=Math.hypot(p.x-bx,p.z-bz);
+  if(moved>.0001){state.stuck=0;if(actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz)}
+  return moved>.0001;
+ }
+ const vx=waypoint.x-p.x,vz=waypoint.z-p.z,vd=Math.hypot(vx,vz);
+ if(vd<.001)return false;
+ const step=Math.min(vd,Math.max(0,speed)*dt),beforeX=p.x,beforeZ=p.z;
+ moveStep(vx/vd*step,vz/vd*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(moved<.01){
-  state.stuck=(state.stuck||0)+dt;
-  if(state.stuck>.3){state.next=null;state.waypoint=null;state.elapsed=0;state.visited=state.visited.slice(-4)}
+  state.stuck+=dt;
+  if(state.stuck>.55){state.nodes=[];state.index=0;state.obstacle=null;state.stuck=0}
  }else{
   state.stuck=0;
   if(actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
  }
+ if(window.__fovShow)drawSampleBridgeDebug();
  return moved>.0001;
 }
+const VECTOR_NODE_DETECTION=8;
+const VECTOR_NODE_CLEARANCES=[1,1.25,1.55,1.9];
+const vectorNodeActors=new Set();
+let sampleBridgeDebugGroup=null,vectorNodeDebugAt=0;
+let vectorNodeSphereGeometry=null,vectorNodeMaterials=null;
+function vectorNodeShape(record){
+ if(!record)return null;
+ const raw=record.bounds||(record.key&&typeof record.key==='object'?record.key:record);
+ let x=Number.isFinite(raw?.x)?raw.x:record.x,z=Number.isFinite(raw?.z)?raw.z:record.z;
+ let minX=raw?.minX,maxX=raw?.maxX,minZ=raw?.minZ,maxZ=raw?.maxZ;
+ let hx=Number.isFinite(raw?.hx)?Math.abs(raw.hx):null,hz=Number.isFinite(raw?.hz)?Math.abs(raw.hz):null;
+ if(Number.isFinite(minX)&&Number.isFinite(maxX)&&Number.isFinite(minZ)&&Number.isFinite(maxZ)){
+  x=(minX+maxX)*.5;z=(minZ+maxZ)*.5;hx=(maxX-minX)*.5;hz=(maxZ-minZ)*.5;
+ }else if(hx!==null&&hz!==null){x=Number.isFinite(raw.x)?raw.x:x;z=Number.isFinite(raw.z)?raw.z:z}
+ else{const r=Math.max(0,Number(record.r)||Number(raw?.r)||0);hx=r;hz=r}
+ if(!Number.isFinite(x)||!Number.isFinite(z))return null;
+ return {x,z,hx:Math.max(.05,hx||0),hz:Math.max(.05,hz||0),identity:raw||record,record};
+}
+function vectorNodeShapes(records){const out=[];for(const r of records||[]){const s=vectorNodeShape(r);if(s)out.push(s)}return out}
+function vectorNodePointBlocked(x,z,shapes,padding=0,skip=null){
+ for(const s of shapes){
+  if(s.identity===skip||s.record===skip||s.record.key===skip)continue;
+  if(Math.abs(x-s.x)<s.hx+padding&&Math.abs(z-s.z)<s.hz+padding)return true;
+ }
+ return false;
+}
+function vectorNodeSegmentHits(a,b,s,padding=0){
+ const minX=s.x-s.hx-padding,maxX=s.x+s.hx+padding,minZ=s.z-s.hz-padding,maxZ=s.z+s.hz+padding;
+ const dx=b.x-a.x,dz=b.z-a.z;let lo=0,hi=1;
+ for(const [origin,delta,min,max] of [[a.x,dx,minX,maxX],[a.z,dz,minZ,maxZ]]){
+  if(Math.abs(delta)<1e-8){if(origin<min||origin>max)return false}
+  else{let t1=(min-origin)/delta,t2=(max-origin)/delta;if(t1>t2){const q=t1;t1=t2;t2=q}lo=Math.max(lo,t1);hi=Math.min(hi,t2);if(lo>hi)return false}
+ }
+ return true;
+}
+function vectorNodePathBlocked(a,b,shapes,padding,skip=null){
+ for(const s of shapes){if(s.identity===skip||s.record===skip||s.record.key===skip)continue;if(vectorNodeSegmentHits(a,b,s,padding))return true}
+ return false;
+}
+function vectorNodeFindBlocker(p,target,records,radius){
+ const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz);if(len<.01)return null;
+ const fx=dx/len,fz=dz/len,lx=-fz,lz=fx,shapes=vectorNodeShapes(records);
+ let best=null,bestAlong=Infinity;
+ for(const s of shapes){
+  const rx=s.x-p.x,rz=s.z-p.z,along=rx*fx+rz*fz,side=rx*lx+rz*lz;
+  const halfForward=Math.abs(fx)*s.hx+Math.abs(fz)*s.hz,halfSide=Math.abs(lx)*s.hx+Math.abs(lz)*s.hz;
+  if(along+halfForward<-.15||along-halfForward>VECTOR_NODE_DETECTION+Math.max(.5,radius))continue;
+  if(Math.abs(side)>halfSide+Math.max(.35,radius)+.6)continue;
+  const near=Math.max(0,along-halfForward);
+  if(near<bestAlong){bestAlong=near;best={...s,along,side,halfForward,halfSide,shapes,fx,fz,lx,lz}}
+ }
+ return best;
+}
+function vectorNodeBuildRoute(p,target,obstacle,records,radius){
+ const {fx,fz,lx,lz,along,halfForward,halfSide,shapes}=obstacle;
+ const base=Math.max(.38,Math.max(0,radius)+.28);
+ const candidates=[];
+ for(const multiplier of VECTOR_NODE_CLEARANCES){
+  const margin=base*multiplier;
+  for(const side of [-1,1]){
+   const lateral=side*(halfSide+margin),front=along-halfForward-margin,back=along+halfForward+margin;
+   const nodes=[
+    new THREE.Vector3(p.x+fx*front+lx*lateral,p.y,p.z+fz*front+lz*lateral),
+    new THREE.Vector3(p.x+fx*along+lx*lateral,p.y,p.z+fz*along+lz*lateral),
+    new THREE.Vector3(p.x+fx*back+lx*lateral,p.y,p.z+fz*back+lz*lateral)
+   ];
+   let clear=true,prev=p;
+   for(const n of nodes){
+    if(vectorNodePointBlocked(n.x,n.z,shapes,Math.max(.12,radius*.45),obstacle.identity)||
+       vectorNodePathBlocked(prev,n,shapes,Math.max(.08,radius*.35),obstacle.identity)){clear=false;break}
+    prev=n;
+   }
+   if(clear){
+    const total=Math.hypot(nodes[0].x-p.x,nodes[0].z-p.z)+Math.hypot(nodes[1].x-nodes[0].x,nodes[1].z-nodes[0].z)+Math.hypot(nodes[2].x-nodes[1].x,nodes[2].z-nodes[1].z)+Math.hypot(target.x-nodes[2].x,target.z-nodes[2].z);
+    candidates.push({nodes,total});
+   }
+  }
+  if(candidates.length)break;
+ }
+ candidates.sort((a,b)=>a.total-b.total);
+ return candidates[0]?.nodes||null;
+}
 function drawSampleBridgeDebug(){
- if(!sampleBridgeDebugGroup){sampleBridgeDebugGroup=new THREE.Group();sampleBridgeDebugGroup.name='Global sample ray-bridge network';scene.add(sampleBridgeDebugGroup)}
- for(const child of [...sampleBridgeDebugGroup.children]){sampleBridgeDebugGroup.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose()}
- const good=[],bad=[];
- for(const e of sampleNetwork.edges.values()){
-  const list=e.clear?good:bad;
-  list.push(new THREE.Vector3(e.a.x,e.a.y+.12,e.a.z),new THREE.Vector3(e.b.x,e.b.y+.12,e.b.z));
+ if(!window.__fovShow)return;
+ const now=performance.now();if(now-vectorNodeDebugAt<160)return;vectorNodeDebugAt=now;
+ if(!sampleBridgeDebugGroup){sampleBridgeDebugGroup=new THREE.Group();sampleBridgeDebugGroup.name='Vector3 obstacle detour nodes';scene.add(sampleBridgeDebugGroup)}
+ for(const child of [...sampleBridgeDebugGroup.children]){sampleBridgeDebugGroup.remove(child);if(child.geometry&&child.geometry!==vectorNodeSphereGeometry)child.geometry.dispose();if(child.material&&(!vectorNodeMaterials||!vectorNodeMaterials.includes(child.material)))child.material.dispose()}
+ if(!vectorNodeSphereGeometry)vectorNodeSphereGeometry=new THREE.SphereGeometry(.17,8,6);
+ if(!vectorNodeMaterials)vectorNodeMaterials=[0x46d9ff,0xffc857,0x6dff9a].map(color=>new THREE.MeshBasicMaterial({color,depthTest:false}));
+ for(const actor of vectorNodeActors){
+  const nodes=actor?.userData?._vectorNodeState?.nodes||[];
+  if(!nodes.length)continue;
+  const pts=[actor.position.clone().add(new THREE.Vector3(0,.25,0)),...nodes];
+  const lineGeo=new THREE.BufferGeometry().setFromPoints(pts),lineMat=new THREE.LineBasicMaterial({color:0x75dfff,transparent:true,opacity:.9,depthTest:false});
+  sampleBridgeDebugGroup.add(new THREE.Line(lineGeo,lineMat));
+  nodes.forEach((n,i)=>{const m=new THREE.Mesh(vectorNodeSphereGeometry,vectorNodeMaterials[Math.min(i,2)]);m.position.copy(n);m.position.y+=.25;sampleBridgeDebugGroup.add(m)});
  }
- for(const [pts,color] of [[good,0x39ff88],[bad,0xff5544]]){
-  if(!pts.length)continue;
-  const geo=new THREE.BufferGeometry().setFromPoints(pts),mat=new THREE.LineBasicMaterial({color,transparent:true,opacity:.8,depthWrite:false});
-  sampleBridgeDebugGroup.add(new THREE.LineSegments(geo,mat));
- }
- sampleBridgeDebugGroup.visible=!!window.__fovShow;
+ sampleBridgeDebugGroup.visible=true;
 }
 function setFOVDebug(show){
  window.__fovShow=!!show;
  if(sampleBridgeDebugGroup)sampleBridgeDebugGroup.visible=!!show;
  if(show)drawSampleBridgeDebug();
 }
-
 
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){
