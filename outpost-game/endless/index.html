@@ -47,53 +47,130 @@ function makeFOVSensor(actor,range=2,halfAngle=Math.PI/7.2){
  ud._fovSensor=sensor;return sensor;
 }
 function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
- const sensor=makeFOVSensor(actor),detected=sensor.update(records),p=actor.position;
- if(!target||dt<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return false;
- const tx=dx/dist,tz=dz/dist;
- let avoidX=0,avoidZ=0;
- for(const o of detected){
-  const ox=o.x-p.x,oz=o.z-p.z,od=Math.hypot(ox,oz)||.001;
-  const clearance=od-(o.r||0)-radius;
-  const weight=THREE.MathUtils.clamp((3.2-clearance)/3.2,0,1);
-  // Pure radial repulsion: push directly away from every detected obstacle.
-  avoidX-=ox/od*weight;avoidZ-=oz/od*weight;
+ return gridBridgeMove(actor,target,speed,dt,records,radius,moveStep);
+}
+const GRID_CELL_SIZE=1,GRID_RADIUS=9;
+const gridRaycaster=new THREE.Raycaster(),gridDown=new THREE.Vector3(0,-1,0);
+let gridBridgeDebugGroup=null;
+function gridSceneMeshes(){
+ const floors=[],obstacles=[],seen=new Set();
+ scene.updateMatrixWorld(true);
+ scene.traverse(o=>{
+  if(!o.isMesh||!o.geometry)return;
+  if(o.geometry.type==='PlaneGeometry'||o.userData?.walkableFloor||o.userData?.floorSurface)floors.push(o);
+  if(o.userData?.navObstacle||o.userData?.rayObstacle||o.userData?.locustObstacle){if(!seen.has(o)){seen.add(o);obstacles.push(o)}}
+ });
+ for(const list of [typeof navObstacleMeshes!=='undefined'?navObstacleMeshes:null,typeof rayObstacleMeshes!=='undefined'?rayObstacleMeshes:null,typeof colliders!=='undefined'?colliders:null]){
+  if(Array.isArray(list))for(const o of list)if(o?.isMesh&&!seen.has(o)){seen.add(o);obstacles.push(o)}
  }
- const al=Math.hypot(avoidX,avoidZ);
- const directionData=actor.userData||(actor.userData={});
- // Direction lock: keep the chosen repulsion heading briefly instead of flipping every frame.
- const lock=directionData._fovDirectionLock||(directionData._fovDirectionLock={active:false,x:0,z:0,remaining:0});
- let sx=tx,sz=tz;
- if(detected.length){
-  if(al>.001&&(!lock.active||lock.remaining<=0)){
-   lock.x=avoidX/al;lock.z=avoidZ/al;lock.remaining=.35;lock.active=true;
+ return {floors,obstacles};
+}
+function gridBridgeMove(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor||!target||dt<=0)return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={});
+ let state=ud._gridBridgeState;
+ if(!state)state=ud._gridBridgeState={elapsed:0,path:[],index:1,goalX:NaN,goalZ:NaN,baseX:0,baseZ:0,debugEdges:[]};
+ state.elapsed-=dt;
+ const targetX=target.x,targetZ=target.z;
+ const needsBuild=state.elapsed<=0||!state.path.length||Math.abs(targetX-state.goalX)>1.1||Math.abs(targetZ-state.goalZ)>1.1;
+ if(needsBuild){
+  const size=GRID_RADIUS*2+1,baseX=Math.floor(p.x)-GRID_RADIUS,baseZ=Math.floor(p.z)-GRID_RADIUS;
+  const world=gridSceneMeshes(),floorRay=new THREE.Raycaster(),edgeRay=new THREE.Raycaster();
+  floorRay.far=4;edgeRay.far=1.02;
+  const cells=new Array(size*size),index=(x,z)=>z*size+x;
+  const cellCenter=(x,z)=>({x:baseX+x+.5,z:baseZ+z+.5});
+  for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+   const c=cellCenter(x,z),origin=new THREE.Vector3(c.x,2,c.z);
+   floorRay.set(origin,gridDown);
+   const hits=world.floors.length?floorRay.intersectObjects(world.floors,false):[];
+   let floorY=-.1,hasFloor=true;
+   if(hits.length){const hit=hits.find(h=>h.point.y<=.2&&h.point.y>=-1.5&&(!h.face||h.face.normal.y>.45));if(hit)floorY=hit.point.y;else hasFloor=false}
+   for(const o of records||[]){
+    if(!o)continue;
+    const d=Math.hypot(c.x-o.x,c.z-o.z),rr=Math.max(0,o.r||0);
+    if(d<rr+.38){hasFloor=false;break}
+   }
+   cells[index(x,z)]={x,z,wx:c.x,wz:c.z,y:floorY,valid:hasFloor,edges:[]};
   }
-  if(lock.active){
-   avoidX=lock.x;avoidZ=lock.z;
-   const closest=detected.reduce((m,o)=>Math.min(m,Math.hypot(o.x-p.x,o.z-p.z)-(o.r||0)-radius),Infinity);
-   const repulsion=1.25+THREE.MathUtils.clamp((1.8-closest)/1.8,0,1)*1.15;
-   sx+=avoidX*repulsion;sz+=avoidZ*repulsion;
+  const edgeClear=(a,b)=>{
+   if(!a.valid||!b.valid||Math.abs(a.y-b.y)>.48)return false;
+   const dx=b.wx-a.wx,dz=b.wz-a.wz,len=Math.hypot(dx,dz);
+   if(!len)return false;
+   if(world.obstacles.length){
+    edgeRay.set(new THREE.Vector3(a.wx,a.y+.72,a.wz),new THREE.Vector3(dx/len,0,dz/len));
+    const hits=edgeRay.intersectObjects(world.obstacles,false);
+    if(hits.length&&hits[0].distance<len-.04)return false;
+   }
+   return true;
+  };
+  const debugEdges=[];
+  for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+   const a=cells[index(x,z)];if(!a.valid)continue;
+   for(const [nx,nz] of [[x+1,z],[x,z+1]]){
+    if(nx>=size||nz>=size)continue;
+    const b=cells[index(nx,nz)],ok=edgeClear(a,b);
+    if(ok){a.edges.push(index(nx,nz));b.edges.push(index(x,z))}
+    debugEdges.push({a,b,ok});
+   }
   }
-  lock.remaining=Math.max(0,lock.remaining-dt);
- }else{
-  lock.active=false;lock.remaining=0;
+  const sx=Math.max(0,Math.min(size-1,Math.floor(p.x)-baseX)),sz=Math.max(0,Math.min(size-1,Math.floor(p.z)-baseZ));
+  let gx=Math.max(0,Math.min(size-1,Math.floor(targetX)-baseX)),gz=Math.max(0,Math.min(size-1,Math.floor(targetZ)-baseZ));
+  let goal=index(gx,gz);
+  if(!cells[goal]?.valid){
+   let best=Infinity,bestIndex=-1;
+   for(let i=0;i<cells.length;i++){const c=cells[i];if(!c.valid)continue;const d=(c.wx-targetX)**2+(c.wz-targetZ)**2;if(d<best){best=d;bestIndex=i}}
+   if(bestIndex>=0)goal=bestIndex;
+  }
+  const start=index(sx,sz),prev=new Int32Array(cells.length);prev.fill(-1);
+  const queue=new Int32Array(cells.length);let head=0,tail=0;
+  if(cells[start]?.valid){queue[tail++]=start;prev[start]=start}
+  while(head<tail&&prev[goal]===-1){
+   const at=queue[head++],cell=cells[at];
+   for(const next of cell.edges)if(prev[next]===-1){prev[next]=at;queue[tail++]=next;if(next===goal)break}
+  }
+  const path=[];
+  if(prev[goal]!==-1){let at=goal;while(at!==start){const c=cells[at];path.push({x:c.wx,z:c.wz,y:c.y});at=prev[at];if(at<0)break}path.reverse()}
+  state.path=path;state.index=0;state.goalX=targetX;state.goalZ=targetZ;state.baseX=baseX;state.baseZ=baseZ;state.elapsed=.55;state.debugEdges=debugEdges;
+  if(window.__fovShow)drawGridBridgeDebug(state);
  }
- const sl=Math.hypot(sx,sz);
- if(sl>.001){sx/=sl;sz/=sl}else{sx=0;sz=0}
- const ud=actor.userData||(actor.userData={}),v=ud._fovVelocity||(ud._fovVelocity={x:0,z:0}),blend=Math.min(1,dt*12);
- v.x+=(sx*speed-v.x)*blend;v.z+=(sz*speed-v.z)*blend;
- const beforeX=p.x,beforeZ=p.z;
- moveStep(v.x*dt,v.z*dt);
+ if(!state.path.length){
+  // If the target is in the actor's current cell, finish the short remaining distance.
+  if(Math.floor(targetX)===Math.floor(p.x)&&Math.floor(targetZ)===Math.floor(p.z)){
+   const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);if(d>.06)moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));
+  }
+  return false;
+ }
+ let waypoint=state.path[state.index];
+ while(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.14){state.index++;waypoint=state.path[state.index]}
+ if(!waypoint){
+  const dx=targetX-p.x,dz=targetZ-p.z,d=Math.hypot(dx,dz);
+  if(d>.08){moveStep(dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));if(Math.hypot(dx,dz)>0)actor.rotation.y=Math.atan2(dx,dz);return true}
+  return false;
+ }
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.001)return false;
+ const step=Math.min(d,speed*dt),beforeX=p.x,beforeZ=p.z;
+ moveStep(dx/d*step,dz/d*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- // No tangent probes or side-stepping: let radial repulsion choose the escape direction.
- if(moved<.0005){v.x=0;v.z=0}
  if(moved>.0001)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
  return moved>.0001;
 }
+function drawGridBridgeDebug(state){
+ if(!gridBridgeDebugGroup){gridBridgeDebugGroup=new THREE.Group();gridBridgeDebugGroup.name='Grid bridge ray gizmos';scene.add(gridBridgeDebugGroup)}
+ gridBridgeDebugGroup.clear();
+ const good=[],bad=[];
+ for(const e of state.debugEdges||[]){const arr=e.ok?good:bad;arr.push(new THREE.Vector3(e.a.wx,e.a.y+.12,e.a.wz),new THREE.Vector3(e.b.wx,e.b.y+.12,e.b.wz))}
+ for(const [pts,color] of [[good,0x39ff88],[bad,0xff5544]]){
+  if(!pts.length)continue;
+  const geo=new THREE.BufferGeometry().setFromPoints(pts),mat=new THREE.LineBasicMaterial({color,transparent:true,opacity:.8,depthWrite:false});
+  gridBridgeDebugGroup.add(new THREE.LineSegments(geo,mat));
+ }
+ gridBridgeDebugGroup.visible=!!window.__fovShow;
+}
 function setFOVDebug(show){
  window.__fovShow=!!show;
- for(const root of scene.children){root.traverse?.(o=>{if(o.userData?._fovSensor)o.userData._fovSensor.group.visible=show})}
+ if(gridBridgeDebugGroup)gridBridgeDebugGroup.visible=!!show;
+ if(show){let found=null;scene.traverse(o=>{if(!found&&o.userData?._gridBridgeState)found=o.userData._gridBridgeState});if(found)drawGridBridgeDebug(found)}
 }
 
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
