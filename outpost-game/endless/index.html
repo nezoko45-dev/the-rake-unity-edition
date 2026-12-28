@@ -361,8 +361,9 @@ function vector3SampleNavMeshWaypoint(field,actor,target,records,radius){
   if(blocker&&lock){
    const side=(n.x-blocker.x)*(blocker.lx||0)+(n.z-blocker.z)*(blocker.lz||0);
    if(side*lock.side<-.15)score+=5;
-   if(n.kind==='cutout')score-=.35;
   }
+  // When an obstacle blocks the target route, actively prefer its perimeter cutout nodes.
+  if(blocker&&n.kind==='cutout')score-=3.5;
   if(score<bestScore){bestScore=score;best=n}
  }
  if(best)return best;
