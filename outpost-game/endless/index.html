@@ -304,25 +304,36 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithNavmesh(actor,target,speed,dt,radius,moveStep);
 }
-let globalVectorGizmoKey='';
+let globalVectorGizmoKey='',globalVectorGizmoArrows=[];
 function rebuildGlobalVectorGizmos(){
  const f=globalVectorField;if(!f||!debugGroup||!player)return;
- const key=[f.minX,f.minZ,f.cols,f.rows,Math.round(player.x/3),Math.round(player.z/3)].join(':');
- if(key===globalVectorGizmoKey)return;
- globalVectorGizmoKey=key;
+ const key=[f.minX,f.minZ,f.cols,f.rows].join(':');
+ if(key===globalVectorGizmoKey&&globalVectorGizmoArrows.length===f.nodes.length)return;
+ globalVectorGizmoKey=key;globalVectorGizmoArrows=[];
  while(debugGroup.children.length){const c=debugGroup.children.pop();if(c.geometry)c.geometry.dispose();if(c.material){if(Array.isArray(c.material))c.material.forEach(m=>m.dispose());else c.material.dispose()}}
- const target={x:player.x,y:0,z:player.z};
  for(const node of f.nodes){
-  const v=vectorAtGlobalNode(node,target),origin=new THREE.Vector3(node.x,.12,node.z),dir=new THREE.Vector3(v.x,0,v.z);
+  const v=vectorAtGlobalNode(node,player),origin=new THREE.Vector3(node.x,.12,node.z),dir=new THREE.Vector3(v.x,0,v.z);
   const color=node.obstacle?0xffb347:0x35e6ff;
   const arrow=new THREE.ArrowHelper(dir,origin,f.spacing*.68,color,.55,.28);
-  debugGroup.add(arrow);
+  arrow.userData.fieldNode=node;debugGroup.add(arrow);globalVectorGizmoArrows.push(arrow);
+ }
+}
+function updateGlobalVectorGizmos(){
+ const f=globalVectorField;if(!f||!player)return;
+ rebuildGlobalVectorGizmos();
+ for(let i=0;i<globalVectorGizmoArrows.length;i++){
+  const arrow=globalVectorGizmoArrows[i],node=f.nodes[i];if(!arrow||!node)continue;
+  const v=vectorAtGlobalNode(node,player),dir=new THREE.Vector3(v.x,0,v.z);
+  arrow.setDirection(dir);
+  arrow.setLength(f.spacing*.68,.55,.28);
+  const color=node.obstacle?0xffb347:0x35e6ff;
+  arrow.setColor(color);
  }
 }
 function drawSampleBridgeDebug(){
  const visible=!!window.__fovShow;
  if(navmesh?.material)navmesh.material.opacity=visible?0.3:0;
- if(visible)rebuildGlobalVectorGizmos();
+ if(visible)updateGlobalVectorGizmos();
  debugGroup.visible=visible;
 }
 function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
