@@ -404,6 +404,7 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  let sumX=0,sumZ=0,totalWeight=0,activeNodes=0,orangeNodes=0;
  const influenceRadius=8.5,shapes=field.shapes||[];
  for(const n of field.nodes){
+  const baseX=target.x-n.x,baseZ=target.z-n.z,baseLen=Math.hypot(baseX,baseZ)||1;n.dx=baseX/baseLen;n.dz=baseZ/baseLen;
   const ax=n.x-p.x,az=n.z-p.z,d=Math.hypot(ax,az);
   if(d>influenceRadius||d<.08)continue;
   let vx=directX,vz=directZ,weight=Math.max(.08,1-d/influenceRadius);
@@ -426,6 +427,7 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
    vx=nx/nl;vz=nz/nl;
    if(n.kind==='destination')weight*=1.35;
   }
+  n.dx=vx;n.dz=vz;
   // Nearby node vectors contribute to one resultant steering direction; node positions are not waypoints.
   sumX+=vx*weight;sumZ+=vz*weight;totalWeight+=weight;activeNodes++;
  }
@@ -506,12 +508,24 @@ function updateGlobalVectorGizmos(){
 }
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
- const now=performance.now();if(now-(window.__sampleNavDebugAt||0)<180)return;window.__sampleNavDebugAt=now;
  let group=window.__sampleBridgeDebugGroup;
- if(!group){group=new THREE.Group();group.name='Vector3 sampled navmesh nodes';scene.add(group);window.__sampleBridgeDebugGroup=group}
- while(group.children.length)group.remove(group.children[group.children.length-1]);
- const assets=window.__sampleNavDebugAssets||(window.__sampleNavDebugAssets={geometry:new THREE.SphereGeometry(.13,7,5),floor:new THREE.MeshBasicMaterial({color:0x43d9ff}),cutout:new THREE.MeshBasicMaterial({color:0xffb347}),goal:new THREE.MeshBasicMaterial({color:0x8cff78})});
- for(const actor of (window.__sampleNavActors||[])){const field=actor?.userData?._vectorNodeField;if(!field?.nodes?.length)continue;for(const n of field.nodes){const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;const dot=new THREE.Mesh(assets.geometry,mat);dot.position.copy(n.position);group.add(dot)}}
+ if(!group){group=new THREE.Group();group.name='Live Vector3 node direction gizmos';scene.add(group);window.__sampleBridgeDebugGroup=group}
+ while(group.children.length){const child=group.children[group.children.length-1];group.remove(child);if(child.geometry&&child.geometry!==window.__sampleNavDebugAssets?.geometry)child.geometry.dispose();if(child.material&&![window.__sampleNavDebugAssets?.floor,window.__sampleNavDebugAssets?.cutout,window.__sampleNavDebugAssets?.goal].includes(child.material))child.material.dispose()}
+ const assets=window.__sampleNavDebugAssets||(window.__sampleNavDebugAssets={geometry:new THREE.SphereGeometry(.11,7,5),floor:new THREE.MeshBasicMaterial({color:0x43d9ff}),cutout:new THREE.MeshBasicMaterial({color:0xffb347}),goal:new THREE.MeshBasicMaterial({color:0x8cff78})});
+ const actors=window.__vectorNodeActors||window.__sampleNavActors||[];
+ for(const actor of actors){
+  const field=actor?.userData?._vectorNodeField;if(!field?.nodes?.length)continue;
+  for(const n of field.nodes){
+   const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;
+   const dot=new THREE.Mesh(assets.geometry,mat);dot.position.copy(n.position);group.add(dot);
+   const dx=Number(n.dx)||0,dz=Number(n.dz)||0,len=Math.hypot(dx,dz);
+   if(len>.001){
+    const origin=new THREE.Vector3(n.x,n.y+.2,n.z),direction=new THREE.Vector3(dx/len,0,dz/len);
+    const arrow=new THREE.ArrowHelper(direction,origin,1.35,n.kind==='cutout'?0xffb347:n.kind==='destination'?0x8cff78:0x43d9ff,.34,.2);
+    arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;arrow.renderOrder=20;group.add(arrow);
+   }
+  }
+ }
  group.visible=true;
 }
 function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
@@ -544,6 +558,7 @@ function chooseTarget(){const list=[{x:player.x,y:player.y,z:player.z,type:'play
 function updateRake(dt){if(!rake||!nightPhase||!rake.visible)return;$('threat').textContent='ACTIVE';if(!rakeSpawned){const spawn=findRakeSpawn(player.x,player.z);if(!spawn)return;rake.position.set(spawn.x,rake.userData.groundOffset||0,spawn.z);rakeSpawned=true;rakeLastSeen=elapsed}rakeTarget=chooseTarget();if(!rakeTarget)return;const dx=rakeTarget.x-rake.position.x,dz=rakeTarget.z-rake.position.z,d=Math.hypot(dx,dz);if(d<38)rakeLastSeen=elapsed;const speed=elapsed-rakeLastSeen<18?5.3:2.1;const rakeGoal=new THREE.Vector3(rakeTarget.x,rakeTarget.y??0,rakeTarget.z);moveAIOnSamples(rake,rakeGoal,speed,.8,dt);playRake(d<3?'attack':speed>3?'run':'walk');rakeAttack-=dt;if(d<2.1&&rakeAttack<=0){rakeAttack=1.5;if(rakeTarget.type==='player'){player.hp-=28;$('health').textContent=Math.max(0,player.hp);notice('THE RAKE HIT YOU');if(player.hp<=0){player.hp=100;const spawn=randomSpawnNear(player.x,player.z,22,42,.38,allies.filter(a=>a.alive).map(a=>a.group.position));if(spawn){player.x=spawn.x;player.z=spawn.z;updateChunks(player);notice('YOU WOKE UP SOMEWHERE ELSE IN THE FOREST')}else notice('NO SAFE RESPAWN FOUND — TRYING AGAIN')}updateHUD()}else{const a=rakeTarget.obj;a.hp-=30;if(a.hp<=0)eliminateSurvivor(a)}}}
 function updatePlayer(dt){const f=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),r=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),v=new THREE.Vector3();if(keys.KeyW)v.add(f);if(keys.KeyS)v.sub(f);if(keys.KeyD)v.add(r);if(keys.KeyA)v.sub(r);if(v.lengthSq()){v.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;[player.x,player.z]=moveXZ(player.x,player.z,v.x*speed*dt,v.z*speed*dt,.38)}applyActorGravity(player,dt);camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0);camera.position.set(player.x,player.y+1.7,player.z);updateAudioListener()}
 function updateHUD(){$('survivors').textContent=allies.filter(a=>a.alive).length+' / '+allies.length}
+ if(window.__fovShow)drawSampleBridgeDebug();
 let last=performance.now();function tick(){requestAnimationFrame(tick);const now=performance.now();if(now-last<1000/45)return;last=now;const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks(player);updateDayNight();updatePlayer(dt);for(const a of allies)if(a.alive)a.group.visible=true;updateSurvivors(dt);updateRake(dt);if(window.__fovShow)updateGlobalVectorGizmos();for(const a of allies)if(a.alive)applyActorGravity(a.group,dt);if(rake)applyActorGravity(rake,dt,rake.userData.groundOffset||0);if(rakeMixer)rakeMixer.update(dt);if(noticeTimer>0){noticeTimer-=dt;if(noticeTimer<=0)$('notice').style.display='none'}if(!nightPhase)$('threat').textContent='DORMANT';updateHUD()}renderer.render(scene,camera)}
 updateChunks(player);camera.position.set(0,1.7,14);tick();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
