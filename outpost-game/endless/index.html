@@ -228,7 +228,7 @@ function ensureObjectAudioSource(obstacle){
  analyser.fftSize=256;analyser.smoothingTimeConstant=.18;
  panner.panningModel='HRTF';panner.distanceModel='linear';panner.refDistance=1;panner.maxDistance=24;panner.rolloffFactor=1;panner.coneInnerAngle=360;panner.coneOuterAngle=360;
  source.connect(analyser);analyser.connect(panner);panner.connect(objectAudioContext.destination);
- obstacle._objectAudio={audio,source,analyser,panner,lastPulse:0,lastAudibleAt:0,level:0,samples:new Uint8Array(analyser.fftSize)};return obstacle._objectAudio;
+ obstacle._objectAudio={audio,source,analyser,panner,lastPulse:0,lastAudibleAt:0,lastAnalysisAt:0,envelope:0,level:0,samples:new Uint8Array(analyser.fftSize)};return obstacle._objectAudio;
 }
 function disposeObjectAudio(obstacle){
  const a=obstacle?._objectAudio;if(!a)return;
@@ -255,21 +255,29 @@ function moveWithObjectAudio(actor,target,speed,dt,records,radius,moveStep){
    source.analyser.getByteTimeDomainData(source.samples);
    let sum=0;for(let i=0;i<source.samples.length;i++){const sample=(source.samples[i]-128)/128;sum+=sample*sample}
    const rms=Math.sqrt(sum/source.samples.length);
-   const threshold=.012;
-   source.level=rms>threshold?Math.min(1,(rms-threshold)/.055):0;
+   // Analyze the noisy object's loudness envelope: fast attack, slower release.
+   // This dynamics detector only controls how strongly NPCs steer around noisy objects.
+   const analysisDt=source.lastAnalysisAt?Math.min(.1,Math.max(0,(now-source.lastAnalysisAt)/1000)):Math.min(.1,Math.max(0,dt));
+   source.lastAnalysisAt=now;
+   const attackSeconds=.045,releaseSeconds=.38;
+   const timeConstant=rms>source.envelope?attackSeconds:releaseSeconds;
+   const smoothing=1-Math.exp(-analysisDt/Math.max(.001,timeConstant));
+   source.envelope+=(rms-source.envelope)*smoothing;
+   const threshold=.012,fullLevel=.09;
+   source.level=source.envelope>threshold?Math.min(1,(source.envelope-threshold)/(fullLevel-threshold)):0;
    if(source.level>.015)source.lastAudibleAt=now;
   }
   if(dist<=24&&source&&source.level>.015)heard.set(o,{x,z,radius:Math.max(.5,Number(o.r)||.8),time:now,level:source.level});
  }
  for(const [obstacle,event] of heard){
   const ox=event.x-p.x,oz=event.z-p.z,dist=Math.hypot(ox,oz),age=now-event.time;
-  if(age>420||dist>30||event.level<=.015){heard.delete(obstacle);sides.delete(obstacle);continue}
+  if(age>650||dist>30||event.level<=.015){heard.delete(obstacle);sides.delete(obstacle);continue}
   if(dist<.001)continue;
   const forward=ox*gx+oz*gz,lateral=Math.abs(ox*gz-oz*gx),range=event.radius+radius+5;
   if(forward<-.5||forward>range||lateral>event.radius+radius+3)continue;
   const awayX=-ox/dist,awayZ=-oz/dist;let side=sides.get(obstacle);
   if(!side){const tangentX=-awayZ,tangentZ=awayX;side=tangentX*gx+tangentZ*gz>=0?1:-1;sides.set(obstacle,side)}
-  const tangentX=-awayZ*side,tangentZ=awayX*side,proximity=Math.max(0,1-dist/(event.radius+radius+9)),fade=Math.max(0,1-age/420),weight=proximity*event.level*fade;
+  const tangentX=-awayZ*side,tangentZ=awayX*side,proximity=Math.max(0,1-dist/(event.radius+radius+9)),fade=Math.max(0,1-age/650),weight=proximity*event.level*fade;
   gx+=tangentX*1.15*weight+awayX*.22*weight;gz+=tangentZ*1.15*weight+awayZ*.22*weight;avoidance+=weight;
  }
  const length=Math.hypot(gx,gz)||1;gx/=length;gz/=length;
