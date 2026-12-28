@@ -291,6 +291,7 @@ function sampleGlobalSteering(x,z,target){
 }
 
 
+let vector3SampleNavMeshRay,vector3SampleNavMeshRayOrigin,vector3SampleNavMeshDown;
 function vector3SampleNavMeshFloorPoint(x,z,actor,floors){
  const p=actor.position,ray=vector3SampleNavMeshRay||(vector3SampleNavMeshRay=new THREE.Raycaster());
  const origin=vector3SampleNavMeshRayOrigin||(vector3SampleNavMeshRayOrigin=new THREE.Vector3());
