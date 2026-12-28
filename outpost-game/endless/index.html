@@ -256,7 +256,7 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  if(distance<.06){ud._navmeshNavigation={active:false,arrived:true,side:null};return false}
  let fx=dx/distance,fz=dz/distance,sideLock=ud._navmeshSideLock||null;
  const lookAhead=Math.max(1.7,Math.max(.1,radius)*2.8+1.1),leftX=-fz,leftZ=fx;
- const centerX=p.x+fx*lookAhead,centerZ=p.z+fz*lookAhead,centerClear=navmeshPointWalkable(centerX,centerZ),baseProbeDistance=lookAhead+Math.max(.7,radius),baseOffset=Math.max(1.5,radius*2.4+1);let leftProbe={x:p.x+fx*baseProbeDistance+leftX*baseOffset,z:p.z+fz*baseProbeDistance+leftZ*baseOffset,hit:false},rightProbe={x:p.x+fx*baseProbeDistance-leftX*baseOffset,z:p.z+fz*baseProbeDistance-leftZ*baseOffset,hit:false};
+ const centerX=p.x+fx*lookAhead,centerZ=p.z+fz*lookAhead,centerClear=navmeshPointWalkable(centerX,centerZ),baseProbeDistance=lookAhead+Math.max(.7,radius),baseOffset=Math.max(1.5,radius*2.4+1);let leftProbe={x:p.x+fx*baseProbeDistance+leftX*baseOffset,z:p.z+fz*baseProbeDistance+leftZ*baseOffset,hit:false},rightProbe={x:p.x+fx*baseProbeDistance-leftX*baseOffset,z:p.z+fz*baseProbeDistance-leftZ*baseOffset,hit:false};leftProbe.hit=navmeshPointWalkable(leftProbe.x,leftProbe.z);rightProbe.hit=navmeshPointWalkable(rightProbe.x,rightProbe.z);
  if(sideLock){
   if(centerClear)sideLock.clearFrames=(sideLock.clearFrames||0)+1;else sideLock.clearFrames=0;
   if(sideLock.clearFrames>=3){sideLock=null;delete ud._navmeshSideLock}
