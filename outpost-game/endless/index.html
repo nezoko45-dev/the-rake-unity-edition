@@ -401,46 +401,41 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  const tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz);
  if(targetDistance<.06){ud._vectorNodeDetour=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'direct-target',nodeCount:field.nodes.length};return false}
  const directX=tx/targetDistance,directZ=tz/targetDistance,directBlocked=vectorNodePathBlocked(p,target,field.shapes,r*.95);
- let waypoint=null,route=ud._vectorNodeDetour,blocker=directBlocked?vectorNodeFindBlocker(p,target,records,r):null;
- // Build a three-stage route from existing sampled floor nodes: before, beside, and beyond the blocker.
- if(!directBlocked){route=null;ud._vectorNodeDetour=null}
- if(directBlocked&&blocker&&field.nodes.length){
+ let route=ud._vectorNodeDetour,waypoint=null,blocker=directBlocked?vectorNodeFindBlocker(p,target,records,r):null;
+ // Keep an active three-node route until its finish node is reached, even if the target briefly becomes visible.
+ if(route&&route.index>=3){route=null;ud._vectorNodeDetour=null}
+ if(!route&&directBlocked&&blocker&&field.nodes.length){
   const lock=ud._vectorNodeSideLocks?.get(blocker.identity),side=lock?.side??(blocker.side>=0?-1:1);
-  if(!route||route.identity!==blocker.identity||route.side!==side||route.targetX!==target.x||route.targetZ!==target.z){
-   const nodes=field.nodes,near=blocker.along-blocker.halfForward,far=blocker.along+blocker.halfForward;
-   const project=n=>({along:(n.x-p.x)*blocker.fx+(n.z-p.z)*blocker.fz,lateral:(n.x-p.x)*blocker.lx+(n.z-p.z)*blocker.lz});
-   const usable=nodes.filter(n=>Math.hypot(n.x-p.x,n.z-p.z)<=8.5&&!vectorNodePathBlocked(p,n.position,field.shapes,r*.95));
-   const starts=usable.filter(n=>{const q=project(n);return q.along<near-.15&&q.along>-.8&&q.lateral*side>-.1});
-   const middles=usable.filter(n=>{const q=project(n);return q.along>=near-.5&&q.along<=far+.5&&q.lateral*side>blocker.halfSide+r*.5});
-   const finishes=usable.filter(n=>{const q=project(n);return q.along>far+.15&&q.along<far+8.5&&q.lateral*side>-.1});
-   let best=null,bestCost=Infinity;
-   for(const a of starts)for(const b of middles){
-    if(vectorNodePathBlocked(a.position,b.position,field.shapes,r*.95))continue;
-    for(const c of finishes){
-     if(vectorNodePathBlocked(b.position,c.position,field.shapes,r*.95))continue;
-     const cost=Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(b.x-a.x,b.z-a.z)+Math.hypot(c.x-b.x,c.z-b.z)+Math.hypot(target.x-c.x,target.z-c.z)*.35;
-     if(cost<bestCost){bestCost=cost;best=[a,b,c]}
-    }
+  const near=blocker.along-blocker.halfForward,far=blocker.along+blocker.halfForward;
+  const project=n=>({along:(n.x-p.x)*blocker.fx+(n.z-p.z)*blocker.fz,lateral:(n.x-p.x)*blocker.lx+(n.z-p.z)*blocker.lz});
+  const usable=field.nodes.filter(n=>Math.hypot(n.x-p.x,n.z-p.z)<=8.5&&!vectorNodePathBlocked(p,n.position,field.shapes,r*.95));
+  const starts=usable.filter(n=>project(n).along<near-.08);
+  const middles=usable.filter(n=>{const q=project(n);return q.lateral*side>blocker.halfSide+r*.25&&q.along>near-2.5&&q.along<far+2.5});
+  const finishes=usable.filter(n=>project(n).along>far+.08);
+  let best=null,bestCost=Infinity;
+  for(const a of starts)for(const b of middles){
+   if(vectorNodePathBlocked(a.position,b.position,field.shapes,r*.9))continue;
+   for(const c of finishes){
+    if(vectorNodePathBlocked(b.position,c.position,field.shapes,r*.9))continue;
+    const endBlocked=vectorNodePathBlocked(c.position,target,field.shapes,r*.9);
+    const cost=Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(b.x-a.x,b.z-a.z)+Math.hypot(c.x-b.x,c.z-b.z)+Math.hypot(target.x-c.x,target.z-c.z)*.25+(endBlocked?4:0);
+    if(cost<bestCost){bestCost=cost;best=[a,b,c]}
    }
-   route=best?{identity:blocker.identity,side,nodes:best,index:0,targetX:target.x,targetZ:target.z}:null;
-   ud._vectorNodeDetour=route;
   }
-  if(route){
-   while(route.index<route.nodes.length&&Math.hypot(route.nodes[route.index].x-p.x,route.nodes[route.index].z-p.z)<Math.max(.45,r*1.25))route.index++;
-   if(route.index<route.nodes.length)waypoint=route.nodes[route.index].position;
-   else{ud._vectorNodeDetour=null;route=null}
-  }
+  if(best){route={identity:blocker.identity,side,nodes:best,index:0};ud._vectorNodeDetour=route}
+ }
+ if(route){
+  while(route.index<3&&Math.hypot(route.nodes[route.index].x-p.x,route.nodes[route.index].z-p.z)<Math.max(.5,r*1.35))route.index++;
+  if(route.index<3)waypoint=route.nodes[route.index].position;
+  else{ud._vectorNodeDetour=null;route=null}
  }
  let steerX=directX,steerZ=directZ,mode='direct-target';
- if(waypoint){
-  const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wd=Math.hypot(wx,wz)||1;
-  steerX=wx/wd;steerZ=wz/wd;mode='sampled-three-node-detour';
- }
+ if(waypoint){const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wd=Math.hypot(wx,wz)||1;steerX=wx/wd;steerZ=wz/wd;mode='sampled-three-node-detour'}
  const step=Math.min(Math.max(0,speed)*dt,targetDistance),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(steerX*step,steerZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._vectorNodeNavigation={active:moved>.001,mode,directBlocked,nodeCount:field.nodes.length,detourIndex:route?.index??0,detourNodes:route?.nodes?.length??0,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
+ ud._vectorNodeNavigation={active:moved>.001,mode,directBlocked,nodeCount:field.nodes.length,detourIndex:route?.index??3,detourNodes:route?.nodes?.length??0,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
  return moved>.001;
 }
 
