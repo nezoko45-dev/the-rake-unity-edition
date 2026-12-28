@@ -242,7 +242,7 @@ function updateAudioListener(){
 }
 function rebuildContinuousNavmesh(){
  const shape=new THREE.Shape(),half=50000;shape.moveTo(-half,-half);shape.lineTo(half,-half);shape.lineTo(half,half);shape.lineTo(-half,half);shape.closePath();
- const merged=[];for(const o of obstacles){const r=o.r+(o.yMax>3.5?1.8:1.15);let circle={x:o.x,y:-o.z,r},again=true;while(again){again=false;for(let i=merged.length-1;i>=0;i--){const m=merged[i],dx=circle.x-m.x,dy=circle.y-m.y,d=Math.hypot(dx,dy);if(d<circle.r+m.r){const nr=(d+circle.r+m.r)*.5;if(d>.0001){const shift=(nr-m.r)/d;circle={x:m.x+dx*shift,y:m.y+dy*shift,r:nr}}else circle={x:m.x,y:m.y,r:Math.max(m.r,circle.r)};merged.splice(i,1);again=true;break}}}merged.push(circle)}for(const c of merged){const hole=new THREE.Path();for(let j=0;j<16;j++){const q=-j*Math.PI*2/16,x=c.x+Math.cos(q)*c.r,y=c.y+Math.sin(q)*c.r;if(j===0)hole.moveTo(x,y);else hole.lineTo(x,y)}hole.closePath();shape.holes.push(hole)}
+ const merged=[];for(const o of obstacles){const r=o.r+(o.yMax>3.5?.25:.12);let circle={x:o.x,y:-o.z,r},again=true;while(again){again=false;for(let i=merged.length-1;i>=0;i--){const m=merged[i],dx=circle.x-m.x,dy=circle.y-m.y,d=Math.hypot(dx,dy);if(d<circle.r+m.r){const nr=(d+circle.r+m.r)*.5;if(d>.0001){const shift=(nr-m.r)/d;circle={x:m.x+dx*shift,y:m.y+dy*shift,r:nr}}else circle={x:m.x,y:m.y,r:Math.max(m.r,circle.r)};merged.splice(i,1);again=true;break}}}merged.push(circle)}for(const c of merged){const hole=new THREE.Path();for(let j=0;j<16;j++){const q=-j*Math.PI*2/16,x=c.x+Math.cos(q)*c.r,y=c.y+Math.sin(q)*c.r;if(j===0)hole.moveTo(x,y);else hole.lineTo(x,y)}hole.closePath();shape.holes.push(hole)}
  const geometry=new THREE.ShapeGeometry(shape,2);
  if(navmesh){navmesh.geometry.dispose();navmesh.geometry=geometry}else{navmesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168dff,transparent:true,opacity:window.__fovShow ? .3 : 0,depthWrite:false,side:THREE.DoubleSide}));navmesh.rotation.x=-Math.PI/2;navmesh.position.y=-.045;navmesh.userData.navmesh=true;scene.add(navmesh)}
  navmesh.updateMatrixWorld(true);navmeshDirty=false;
@@ -254,7 +254,7 @@ function registerNavmeshObjects(root,owner=root){
   const bounds=new THREE.Box3().setFromObject(obj);if(bounds.isEmpty())return;
   const size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
   if(size.x<.05&&size.z<.05)return;
-  const obstacle={x:center.x,z:center.z,r:Math.max(.35,Math.hypot(size.x*.5,size.z*.5)+.2),yMin:bounds.min.y,yMax:bounds.max.y,object:obj};
+  const obstacle={x:center.x,z:center.z,r:Math.max(.22,Math.hypot(size.x*.5,size.z*.5)+.08),yMin:bounds.min.y,yMax:bounds.max.y,object:obj};
   obj.userData.navigationObstacle=obstacle;obj.userData.rayObstacle=true;obj.userData.recastObstacle=true;
   obstacles.push(obstacle);owner.userData.obstacles.push(obstacle);rayObstacleMeshes.push(obj);owner.userData.rayObstacles.push(obj);
  });
