@@ -397,9 +397,9 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
  vectorNodeUpdateSideLocks(actor,p,target,records,r);
  const old=ud._vectorNodeField,tx=target.x-(old?.targetX??Infinity),tz=target.z-(old?.targetZ??Infinity);
- const sequence=ud._vectorNodeSequence,sequenceDone=sequence&&sequence.index>=sequence.nodes.length;
- const targetChanged=old&&Math.hypot(tx,tz)>.7;
- if(!old||sequenceDone||targetChanged||old.obstacleCount!==(records||[]).length){
+ const sequence=ud._vectorNodeSequence;
+ const targetChanged=old&&Math.hypot(tx,tz)>1.5;
+ if(!old||targetChanged||old.obstacleCount!==(records||[]).length){
   ud._vectorNodeField=vector3SampleNavMeshBuild(actor,target,records,r);
   ud._vectorNodeField.originX=p.x;ud._vectorNodeField.originZ=p.z;
   ud._vectorNodeSequence={nodes:vector3SampleNavMeshBuildSequence(ud._vectorNodeField,actor),index:0};
