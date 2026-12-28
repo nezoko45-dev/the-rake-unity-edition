@@ -396,56 +396,83 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
  vectorNodeUpdateSideLocks(actor,p,target,records,r);
- if(!ud._vectorNodeField){ud._vectorNodeField=vector3SampleNavMeshBuild(actor,target,records,r);ud._vectorNodeField.originX=p.x;ud._vectorNodeField.originZ=p.z}
- const field=ud._vectorNodeField;field.shapes=vectorNodeShapes(records);field.obstacleCount=(records||[]).length;
+ let field=ud._vectorNodeField;
+ if(!field||Math.hypot(p.x-(field.originX??p.x),p.z-(field.originZ??p.z))>2.25||field.obstacleCount!==(records||[]).length){
+  field=ud._vectorNodeField=vector3SampleNavMeshBuild(actor,target,records,r);
+  field.originX=p.x;field.originZ=p.z;field.obstacleCount=(records||[]).length;
+ }
+ field.shapes=vectorNodeShapes(records);
  const tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz);
- if(targetDistance<.06){ud._vectorNodeNavigation={active:false,arrived:true,mode:'node-vector-field',nodeCount:field.nodes.length};return false}
+ if(targetDistance<.06){ud._vectorNodeNavigation={active:false,arrived:true,mode:'direct',nodeCount:field.nodes.length};return false}
  const directX=tx/targetDistance,directZ=tz/targetDistance,directBlocked=vectorNodePathBlocked(p,target,field.shapes,r*.95);
- let sumX=0,sumZ=0,totalWeight=0,activeNodes=0,orangeNodes=0;
- const influenceRadius=8.5,shapes=field.shapes||[];
- for(const n of field.nodes){
-  const baseX=target.x-n.x,baseZ=target.z-n.z,baseLen=Math.hypot(baseX,baseZ)||1;n.dx=baseX/baseLen;n.dz=baseZ/baseLen;
-  const ax=n.x-p.x,az=n.z-p.z,d=Math.hypot(ax,az);
-  if(d>influenceRadius||d<.08)continue;
-  let vx=directX,vz=directZ,weight=Math.max(.08,1-d/influenceRadius);
-  if(n.kind==='cutout'){
-   let shape=null,shapeDistance=Infinity;
-   for(const s of shapes){
-    const qx=n.x-s.x,qz=n.z-s.z,sd=Math.hypot(qx,qz);
-    if(sd<shapeDistance){shapeDistance=sd;shape=s}
+ let steerX=directX,steerZ=directZ,activeNodes=0,pathLength=0,nextNode=null,route=[];
+ if(directBlocked){
+  const nodes=field.nodes||[],count=nodes.length;
+  // Build a local visibility graph: edges connect nearby floor samples only when the segment is clear.
+  const adjacency=Array.from({length:count},()=>[]);
+  const edgeLimit=4.25;
+  for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){
+   const a=nodes[i],b=nodes[j],dx=b.x-a.x,dz=b.z-a.z,d=Math.hypot(dx,dz);
+   if(d>.08&&d<=edgeLimit&&!vectorNodePathBlocked(a,b,field.shapes,r*.72)){
+    adjacency[i].push([j,d]);adjacency[j].push([i,d]);
    }
-   if(shape&&shapeDistance<Math.max(shape.hx||shape.r||1,shape.hz||shape.r||1)+2.2){
-    const ox=n.x-shape.x,oz=n.z-shape.z,ol=Math.hypot(ox,oz)||1;
-    let tangentX=-oz/ol,tangentZ=ox/ol;
-    if(tangentX*directX+tangentZ*directZ<0){tangentX=-tangentX;tangentZ=-tangentZ}
-    vx=tangentX;vz=tangentZ;
-    weight*=directBlocked?2.8:1.15;
-    orangeNodes++;
-   }
-  }else{
-   const nx=target.x-n.x,nz=target.z-n.z,nl=Math.hypot(nx,nz)||1;
-   vx=nx/nl;vz=nz/nl;
-   if(n.kind==='destination')weight*=1.35;
   }
-  n.dx=vx;n.dz=vz;
-  // Nearby node vectors contribute to one resultant steering direction; node positions are not waypoints.
-  sumX+=vx*weight;sumZ+=vz*weight;totalWeight+=weight;activeNodes++;
+  let start=-1,startDistance=Infinity;
+  for(let i=0;i<count;i++){
+   const n=nodes[i],d=Math.hypot(n.x-p.x,n.z-p.z);
+   if(d<startDistance&&d<=4.8&&!vectorNodePathBlocked(p,n,field.shapes,r*.72)){start=i;startDistance=d}
+  }
+  if(start>=0&&count){
+   const dist=new Array(count).fill(Infinity),prev=new Array(count).fill(-1),used=new Array(count).fill(false);dist[start]=0;
+   for(let pass=0;pass<count;pass++){
+    let u=-1,best=Infinity;
+    for(let i=0;i<count;i++)if(!used[i]&&dist[i]<best){best=dist[i];u=i}
+    if(u<0)break;used[u]=true;
+    for(const [v,cost] of adjacency[u])if(dist[u]+cost<dist[v]){dist[v]=dist[u]+cost;prev[v]=u}
+   }
+   let goal=-1,goalScore=Infinity;
+   for(let i=0;i<count;i++){
+    if(!Number.isFinite(dist[i])||i===start)continue;
+    const n=nodes[i],toTarget=Math.hypot(target.x-n.x,target.z-n.z);
+    const targetClear=!vectorNodePathBlocked(n,target,field.shapes,r*.72);
+    const progress=targetDistance-toTarget;
+    if(progress<=.18)continue;
+    const score=toTarget+(targetClear?-2.5:0)+dist[i]*.025;
+    if(score<goalScore){goalScore=score;goal=i}
+   }
+   if(goal>=0){
+    let cursor=goal,guard=0;while(cursor>=0&&guard++<=count){route.push(cursor);if(cursor===start)break;cursor=prev[cursor]}
+    if(route[route.length-1]===start){
+     route.reverse();pathLength=route.length;
+     let hop=1;while(hop<route.length-1&&Math.hypot(nodes[route[hop]].x-p.x,nodes[route[hop]].z-p.z)<.48)hop++;
+     nextNode=nodes[route[hop]];
+    }
+   }
+  }
+  if(nextNode){
+   const dx=nextNode.x-p.x,dz=nextNode.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;activeNodes=route.length;
+  }else{
+   // If no connected route exists yet, step to the closest reachable sample that makes progress.
+   let best=null,bestScore=Infinity;
+   for(const n of nodes){
+    const d=Math.hypot(n.x-p.x,n.z-p.z),progress=targetDistance-Math.hypot(target.x-n.x,target.z-n.z);
+    if(d<.12||d>4.8||progress<=.18||vectorNodePathBlocked(p,n,field.shapes,r*.72))continue;
+    const score=d-Math.min(progress,4)*.25;if(score<bestScore){bestScore=score;best=n}
+   }
+   if(best){const dx=best.x-p.x,dz=best.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;nextNode=best;activeNodes=1}
+  }
+  if(nextNode){
+   for(const n of field.nodes){const dx=nextNode.x-n.x,dz=nextNode.z-n.z,len=Math.hypot(dx,dz)||1;n.dx=dx/len;n.dz=dz/len}
+  }
  }
- let steerX=directX,steerZ=directZ;
- if(totalWeight>0){
-  const length=Math.hypot(sumX,sumZ);
-  if(length>.0001){steerX=sumX/length;steerZ=sumZ/length}
- }
- // A blocked direct route gives the wall-tangent orange samples stronger influence.
- if(directBlocked&&orangeNodes===0){steerX=directX;steerZ=directZ}
- const step=Math.min(Math.max(0,speed)*dt,targetDistance),beforeX=p.x,beforeZ=p.z;
+ const waypointDistance=nextNode?Math.hypot(nextNode.x-p.x,nextNode.z-p.z):targetDistance;
+ const step=Math.min(Math.max(0,speed)*dt,waypointDistance),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(steerX*step,steerZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._vectorNodeNavigation={active:moved>.001,mode:'node-vector-field',directBlocked,nodeCount:field.nodes.length,activeNodes,orangeNodes,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
+ ud._vectorNodeNavigation={active:moved>.001,mode:directBlocked?'node-to-node':'direct',directBlocked,nodeCount:field.nodes.length,activeNodes,pathLength,nextNode:nextNode?{x:nextNode.x,z:nextNode.z}:null,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
  return moved>.001;
 }
-
 function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  const records=rakeObstacleRecords();
  const actors=window.__sampleNavActors||(window.__sampleNavActors=[]);if(actor&&!actors.includes(actor))actors.push(actor);
