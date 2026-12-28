@@ -256,7 +256,7 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  if(distance<.06){ud._navmeshNavigation={active:false,arrived:true,side:null};return false}
  let fx=dx/distance,fz=dz/distance,sideLock=ud._navmeshSideLock||null;
  const lookAhead=Math.max(1.7,Math.max(.1,radius)*2.8+1.1),leftX=-fz,leftZ=fx;
- const centerX=p.x+fx*lookAhead,centerZ=p.z+fz*lookAhead,centerClear=navmeshPointWalkable(centerX,centerZ);
+ const centerX=p.x+fx*lookAhead,centerZ=p.z+fz*lookAhead,centerClear=navmeshPointWalkable(centerX,centerZ),baseProbeDistance=lookAhead+Math.max(.7,radius),baseOffset=Math.max(1.5,radius*2.4+1);let leftProbe={x:p.x+fx*baseProbeDistance+leftX*baseOffset,z:p.z+fz*baseProbeDistance+leftZ*baseOffset,hit:false},rightProbe={x:p.x+fx*baseProbeDistance-leftX*baseOffset,z:p.z+fz*baseProbeDistance-leftZ*baseOffset,hit:false};
  if(sideLock){
   if(centerClear)sideLock.clearFrames=(sideLock.clearFrames||0)+1;else sideLock.clearFrames=0;
   if(sideLock.clearFrames>=3){sideLock=null;delete ud._navmeshSideLock}
@@ -264,9 +264,9 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  let steerX=fx,steerZ=fz,avoiding=false;
  if(!centerClear&&!sideLock){
   const offset=Math.max(1.5,radius*2.4+1),probeDistance=lookAhead+Math.max(.7,radius);
-  let side=0,chosenOffset=offset,leftProbe={x:0,z:0,hit:false},rightProbe={x:0,z:0,hit:false};
+  let side=0,chosenOffset=offset;
   for(const scale of [1,1.7,2.5,3.5]){
-   const probeOffset=offset*scale,lx=p.x+fx*probeDistance+leftX*probeOffset,lz=p.z+fz*probeDistance+leftZ*probeOffset,rx=p.x+fx*probeDistance-leftX*probeOffset,rz=p.z+fz*probeDistance-leftZ*probeOffset,leftOpen=navmeshPointWalkable(lx,lz),rightOpen=navmeshPointWalkable(rx,rz);leftProbe={x:lx,z:lz,hit:leftOpen};rightProbe={x:rx,z:rz,hit:rightOpen};
+   const probeOffset=offset*scale,lx=p.x+fx*probeDistance+leftX*probeOffset,lz=p.z+fz*probeDistance+leftZ*probeOffset,rx=p.x+fx*probeDistance-leftX*probeOffset,rz=p.z+fz*probeDistance-rightZ*probeOffset,leftOpen=navmeshPointWalkable(lx,lz),rightOpen=navmeshPointWalkable(rx,rz);leftProbe={x:lx,z:lz,hit:leftOpen};rightProbe={x:rx,z:rz,hit:rightOpen};
    if(leftOpen!==rightOpen){side=leftOpen?1:-1;chosenOffset=probeOffset;break}
    if(leftOpen&&rightOpen&&!side){side=((Math.sin((p.x+17.31)*12.9898+(p.z-4.7)*78.233)>=0)?1:-1);chosenOffset=probeOffset}
   }
@@ -294,7 +294,7 @@ function makeNavRayGizmo(){
 function updateNavRayGizmo(line,x,z,topY,hit){
  const p=line.geometry.attributes.position;p.setXYZ(0,x,topY,z);p.setXYZ(1,x,-.015,z);p.needsUpdate=true;line.geometry.computeBoundingSphere();line.material.color.set(hit?0x35ff82:0xff4055);
 }
-function drawSampleBridgeDebug(){const visible=!!window.__fovShow;if(navmesh?.material)navmesh.material.opacity=visible?.3:0;debugGroup.visible=visible}
+function drawSampleBridgeDebug(){const visible=!!window.__fovShow;if(navmesh?.material)navmesh.material.opacity=visible ? 0.3 : 0;debugGroup.visible=visible}
 function updateNavRayGizmos(){
  const actors=[...allies.filter(a=>a.alive).map(a=>a.group),...(rake?[rake]:[])];
  while(navRayGizmos.length<actors.length*3)navRayGizmos.push(makeNavRayGizmo());
