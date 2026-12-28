@@ -305,6 +305,17 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithNavmesh(actor,target,speed,dt,radius,moveStep);
 }
 let globalVectorGizmoKey='',globalVectorGizmoArrows=[];
+function getGlobalVectorTargets(){
+ const targets=[{x:player.x,z:player.z,type:'player'}];
+ for(const a of allies){if(a.alive&&a.group?.visible)targets.push({x:a.group.position.x,z:a.group.position.z,type:'npc'})}
+ if(rake?.visible)targets.push({x:rake.position.x,z:rake.position.z,type:'rake'});
+ return targets;
+}
+function nearestGlobalVectorTarget(node,targets){
+ let best=targets[0],bestD=Infinity;
+ for(const t of targets){const d=(t.x-node.x)**2+(t.z-node.z)**2;if(d<bestD){bestD=d;best=t}}
+ return best;
+}
 function rebuildGlobalVectorGizmos(){
  const f=globalVectorField;if(!f||!debugGroup||!player)return;
  const key=[f.minX,f.minZ,f.cols,f.rows].join(':');
@@ -312,22 +323,21 @@ function rebuildGlobalVectorGizmos(){
  globalVectorGizmoKey=key;globalVectorGizmoArrows=[];
  while(debugGroup.children.length){const c=debugGroup.children.pop();if(c.geometry)c.geometry.dispose();if(c.material){if(Array.isArray(c.material))c.material.forEach(m=>m.dispose());else c.material.dispose()}}
  for(const node of f.nodes){
-  const v=vectorAtGlobalNode(node,player),origin=new THREE.Vector3(node.x,.12,node.z),dir=new THREE.Vector3(v.x,0,v.z);
-  const color=node.obstacle?0xffb347:0x35e6ff;
-  const arrow=new THREE.ArrowHelper(dir,origin,f.spacing*.68,color,.55,.28);
+  const target=nearestGlobalVectorTarget(node,getGlobalVectorTargets()),v=vectorAtGlobalNode(node,target);
+  const arrow=new THREE.ArrowHelper(new THREE.Vector3(v.x,0,v.z),new THREE.Vector3(node.x,.12,node.z),f.spacing*.68,0x35e6ff,.55,.28);
   arrow.userData.fieldNode=node;debugGroup.add(arrow);globalVectorGizmoArrows.push(arrow);
  }
 }
 function updateGlobalVectorGizmos(){
  const f=globalVectorField;if(!f||!player)return;
  rebuildGlobalVectorGizmos();
+ const targets=getGlobalVectorTargets();
  for(let i=0;i<globalVectorGizmoArrows.length;i++){
   const arrow=globalVectorGizmoArrows[i],node=f.nodes[i];if(!arrow||!node)continue;
-  const v=vectorAtGlobalNode(node,player),dir=new THREE.Vector3(v.x,0,v.z);
-  arrow.setDirection(dir);
+  const target=nearestGlobalVectorTarget(node,targets),v=vectorAtGlobalNode(node,target);
+  arrow.setDirection(new THREE.Vector3(v.x,0,v.z));
   arrow.setLength(f.spacing*.68,.55,.28);
-  const color=node.obstacle?0xffb347:0x35e6ff;
-  arrow.setColor(color);
+  arrow.setColor(node.obstacle?0xffb347:target.type==='npc'?0x7dff79:target.type==='rake'?0xff5577:0x35e6ff);
  }
 }
 function drawSampleBridgeDebug(){
