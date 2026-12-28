@@ -315,35 +315,42 @@ function getGlobalVectorGizmoActors(){
  if(rake?.visible&&rakeTarget)actors.push({actor:rake,target:{x:rakeTarget.x,z:rakeTarget.z},type:'rake'});
  return actors;
 }
-function getGlobalVectorGizmoNodes(position){
- const f=globalVectorField;if(!f||f.cols<2||f.rows<2)return [];
- const gx=(position.x-f.minX)/f.spacing,gz=(position.z-f.minZ)/f.spacing;
- const ix=Math.max(0,Math.min(f.cols-2,Math.floor(gx))),iz=Math.max(0,Math.min(f.rows-2,Math.floor(gz)));
- return [f.nodes[iz*f.cols+ix],f.nodes[iz*f.cols+ix+1],f.nodes[(iz+1)*f.cols+ix],f.nodes[(iz+1)*f.cols+ix+1]];
+function getGlobalVectorGizmoSpecs(actors){
+ const f=globalVectorField;if(!f)return [];
+ const radius=27,radiusSq=radius*radius,specs=[];
+ for(let actorIndex=0;actorIndex<actors.length;actorIndex++){
+  const entry=actors[actorIndex],p=entry.actor.position;
+  for(let i=0;i<f.nodes.length;i++){
+   const node=f.nodes[i],dx=node.x-p.x,dz=node.z-p.z;
+   if(dx*dx+dz*dz<=radiusSq)specs.push({entry,node,actorIndex,nodeIndex:i});
+  }
+ }
+ return specs;
 }
 function rebuildGlobalVectorGizmos(){
  const f=globalVectorField;if(!f||!debugGroup||!player)return;
- const actors=getGlobalVectorGizmoActors(),specs=actors.flatMap((entry,index)=>getGlobalVectorGizmoNodes(entry.actor.position).map(node=>({entry,node,index})));
- const key=[f.minX,f.minZ,f.cols,f.rows,specs.length,specs.map(q=>q.entry.type).join(',')].join(':');
+ const specs=getGlobalVectorGizmoSpecs(getGlobalVectorGizmoActors());
+ const key=[f.minX,f.minZ,f.cols,f.rows,specs.map(q=>q.actorIndex+':'+q.nodeIndex).join(',')].join('|');
  if(key===globalVectorGizmoKey&&globalVectorGizmoArrows.length===specs.length)return;
  globalVectorGizmoKey=key;globalVectorGizmoArrows=[];
  while(debugGroup.children.length){const c=debugGroup.children.pop();if(c.geometry)c.geometry.dispose();if(c.material){if(Array.isArray(c.material))c.material.forEach(m=>m.dispose());else c.material.dispose()}}
  for(const q of specs){
   const v=vectorAtGlobalNode(q.node,q.entry.target),base=q.entry.type==='rake'?0xff5577:0x7dff79;
-  const arrow=new THREE.ArrowHelper(new THREE.Vector3(v.x,0,v.z),new THREE.Vector3(q.node.x,.22+q.index*.12,q.node.z),f.spacing*.58,q.node.obstacle?0xffb347:base,.48,.24);
-  arrow.userData.fieldNode=q.node;arrow.userData.gizmoType=q.entry.type;arrow.userData.gizmoIndex=q.index;
+  const y=.16+q.actorIndex*.13;
+  const arrow=new THREE.ArrowHelper(new THREE.Vector3(v.x,0,v.z),new THREE.Vector3(q.node.x,y,q.node.z),f.spacing*.58,q.node.obstacle?0xffb347:base,.48,.24);
+  arrow.userData.fieldNode=q.node;arrow.userData.actorIndex=q.actorIndex;arrow.userData.nodeIndex=q.nodeIndex;
   debugGroup.add(arrow);globalVectorGizmoArrows.push(arrow);
  }
 }
 function updateGlobalVectorGizmos(){
  const f=globalVectorField;if(!f||!player)return;
- const actors=getGlobalVectorGizmoActors(),specs=actors.flatMap((entry,index)=>getGlobalVectorGizmoNodes(entry.actor.position).map(node=>({entry,node,index})));
- const key=[f.minX,f.minZ,f.cols,f.rows,specs.length,specs.map(q=>q.entry.type).join(',')].join(':');
+ const actors=getGlobalVectorGizmoActors(),specs=getGlobalVectorGizmoSpecs(actors);
+ const key=[f.minX,f.minZ,f.cols,f.rows,specs.map(q=>q.actorIndex+':'+q.nodeIndex).join(',')].join('|');
  if(key!==globalVectorGizmoKey||globalVectorGizmoArrows.length!==specs.length)rebuildGlobalVectorGizmos();
  for(let i=0;i<specs.length;i++){
-  const {entry,node,index}=specs[i],arrow=globalVectorGizmoArrows[i];if(!arrow)continue;
+  const {entry,node,actorIndex}=specs[i],arrow=globalVectorGizmoArrows[i];if(!arrow)continue;
   const v=vectorAtGlobalNode(node,entry.target);
-  arrow.position.set(node.x,.22+index*.12,node.z);
+  arrow.position.set(node.x,.16+actorIndex*.13,node.z);
   arrow.setDirection(new THREE.Vector3(v.x,0,v.z));
   arrow.setLength(f.spacing*.58,.48,.24);
   arrow.setColor(node.obstacle?0xffb347:entry.type==='rake'?0xff5577:0x7dff79);
