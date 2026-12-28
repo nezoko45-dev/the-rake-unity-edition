@@ -242,7 +242,7 @@ function updateAudioListener(){
 }
 function rebuildContinuousNavmesh(){
  const shape=new THREE.Shape(),half=50000;shape.moveTo(-half,-half);shape.lineTo(half,-half);shape.lineTo(half,half);shape.lineTo(-half,half);shape.closePath();
- for(const o of obstacles){const r=o.r+(o.yMax>3.5?1.8:1.15),hole=new THREE.Path();for(let j=0;j<16;j++){const q=-j*Math.PI*2/16,x=o.x+Math.cos(q)*r,y=-o.z+Math.sin(q)*r;if(j===0)hole.moveTo(x,y);else hole.lineTo(x,y)}hole.closePath();shape.holes.push(hole)}
+ const merged=[];for(const o of obstacles){const r=o.r+(o.yMax>3.5?1.8:1.15);let circle={x:o.x,y:-o.z,r},again=true;while(again){again=false;for(let i=merged.length-1;i>=0;i--){const m=merged[i],dx=circle.x-m.x,dy=circle.y-m.y,d=Math.hypot(dx,dy);if(d<circle.r+m.r){const nr=(d+circle.r+m.r)*.5;if(d>.0001){const shift=(nr-m.r)/d;circle={x:m.x+dx*shift,y:m.y+dy*shift,r:nr}}else circle={x:m.x,y:m.y,r:Math.max(m.r,circle.r)};merged.splice(i,1);again=true;break}}}merged.push(circle)}for(const c of merged){const hole=new THREE.Path();for(let j=0;j<16;j++){const q=-j*Math.PI*2/16,x=c.x+Math.cos(q)*c.r,y=c.y+Math.sin(q)*c.r;if(j===0)hole.moveTo(x,y);else hole.lineTo(x,y)}hole.closePath();shape.holes.push(hole)}
  const geometry=new THREE.ShapeGeometry(shape,2);
  if(navmesh){navmesh.geometry.dispose();navmesh.geometry=geometry}else{navmesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168dff,transparent:true,opacity:window.__fovShow ? .3 : 0,depthWrite:false,side:THREE.DoubleSide}));navmesh.rotation.x=-Math.PI/2;navmesh.position.y=-.045;navmesh.userData.navmesh=true;scene.add(navmesh)}
  navmesh.updateMatrixWorld(true);navmeshDirty=false;
@@ -266,7 +266,7 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
   const offset=Math.max(1.5,radius*2.4+1),probeDistance=lookAhead+Math.max(.7,radius);
   let side=0,chosenOffset=offset;
   for(const scale of [1,1.7,2.5,3.5]){
-   const probeOffset=offset*scale,lx=p.x+fx*probeDistance+leftX*probeOffset,lz=p.z+fz*probeDistance+leftZ*probeOffset,rx=p.x+fx*probeDistance-leftX*probeOffset,rz=p.z+fz*probeDistance-rightZ*probeOffset,leftOpen=navmeshPointWalkable(lx,lz),rightOpen=navmeshPointWalkable(rx,rz);leftProbe={x:lx,z:lz,hit:leftOpen};rightProbe={x:rx,z:rz,hit:rightOpen};
+   const probeOffset=offset*scale,lx=p.x+fx*probeDistance+leftX*probeOffset,lz=p.z+fz*probeDistance+leftZ*probeOffset,rx=p.x+fx*probeDistance-leftX*probeOffset,rz=p.z+fz*probeDistance-leftZ*probeOffset,leftOpen=navmeshPointWalkable(lx,lz),rightOpen=navmeshPointWalkable(rx,rz);leftProbe={x:lx,z:lz,hit:leftOpen};rightProbe={x:rx,z:rz,hit:rightOpen};
    if(leftOpen!==rightOpen){side=leftOpen?1:-1;chosenOffset=probeOffset;break}
    if(leftOpen&&rightOpen&&!side){side=((Math.sin((p.x+17.31)*12.9898+(p.z-4.7)*78.233)>=0)?1:-1);chosenOffset=probeOffset}
   }
