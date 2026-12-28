@@ -320,10 +320,10 @@ function vector3SampleNavMeshBuild(actor,target,records,radius){
   const position=point.clone(),tx=target.x-position.x,tz=target.z-position.z,tl=Math.hypot(tx,tz)||1;
   nodes.push({position,x:position.x,y:position.y,z:position.z,kind,dx:tx/tl,dz:tz/tl});
  };
- // 25 samples distributed over the actual walkable floor, not a square grid.
+ // 45 samples distributed over the actual walkable floor, not a square grid.
  const goldenAngle=Math.PI*(3-Math.sqrt(5)),phase=((Math.round(p.x*17)+Math.round(p.z*31))*0.61803398875%1)*Math.PI*2;
- for(let i=0;i<25;i++){
-  const radial=7.9*Math.sqrt((i+.5)/25),angle=i*goldenAngle+phase;
+ for(let i=0;i<45;i++){
+  const radial=7.9*Math.sqrt((i+.5)/45),angle=i*goldenAngle+phase;
   const point=vector3SampleNavMeshFloorPoint(p.x+Math.cos(angle)*radial,p.z+Math.sin(angle)*radial,actor,floors);
   addPoint(point,'floor');
  }
