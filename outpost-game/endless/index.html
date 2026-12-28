@@ -266,65 +266,38 @@ function navmeshPointWalkable(x,z){
 function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.06){ud._navmeshNavigation={active:false,arrived:true,side:null,rays:[]};return false}
+ if(distance<.06){ud._navmeshNavigation={active:false,arrived:true,side:0,rayHit:true};delete ud._navmeshSideLock;return false}
  const fx=dx/distance,fz=dz/distance,leftX=-fz,leftZ=fx;
- const rayOrigin=new THREE.Vector3(p.x,p.y+1.35,p.z),fanOffsets=[-.78,-.52,-.26,0,.26,.52,.78],rays=[];
- let hitCount=0,leftHits=0,rightHits=0,centerHit=false;
- navmeshRaycaster.near=0;navmeshRaycaster.far=Math.max(8,Math.max(1.7,radius*2.8+1.1)*3.2);
- for(let i=0;i<fanOffsets.length;i++){
-  const offset=fanOffsets[i],direction=new THREE.Vector3(fx+leftX*offset,-.62,fz+leftZ*offset).normalize();
-  navmeshRaycaster.set(rayOrigin,direction);
-  const hit=navmesh?navmeshRaycaster.intersectObject(navmesh,false)[0]||null:null;
-  const point=hit?hit.point:rayOrigin.clone().addScaledVector(direction,navmeshRaycaster.far);
-  if(hit){hitCount++;if(i<3)leftHits++;else if(i>3)rightHits++;if(i===3)centerHit=true}
-  rays.push({x:point.x,y:point.y,z:point.z,originX:rayOrigin.x,originY:rayOrigin.y,originZ:rayOrigin.z,hit:!!hit});
- }
+ const rayOrigin=new THREE.Vector3(p.x,p.y+1.35,p.z);
+ const rayDirection=new THREE.Vector3(fx,-.62,fz).normalize();
+ navmeshRaycaster.set(rayOrigin,rayDirection);navmeshRaycaster.near=0;navmeshRaycaster.far=Math.max(8,Math.max(1.7,radius*2.8+1.1)*3.2);
+ const hit=navmesh?navmeshRaycaster.intersectObject(navmesh,false)[0]||null:null;
  let sideLock=ud._navmeshSideLock||null;
- const coneClear=hitCount>=6&&centerHit;
- if(sideLock){
-  if(coneClear)sideLock.clearFrames=(sideLock.clearFrames||0)+1;else sideLock.clearFrames=0;
-  if(sideLock.clearFrames>=3){sideLock=null;delete ud._navmeshSideLock}
+ if(hit){
+  if(sideLock)sideLock.clearFrames=(sideLock.clearFrames||0)+1;
+  if(sideLock?.clearFrames>=2){delete ud._navmeshSideLock;sideLock=null}
+ }else if(!sideLock){
+  const side=ud._navmeshNextSide===-1?-1:1;
+  ud._navmeshNextSide=-side;
+  sideLock={side,clearFrames:0,anchorX:p.x,anchorZ:p.z,probeX:rayOrigin.x+rayDirection.x*navmeshRaycaster.far,probeY:rayOrigin.y+rayDirection.y*navmeshRaycaster.far,probeZ:rayOrigin.z+rayDirection.z*navmeshRaycaster.far};
+  ud._navmeshSideLock=sideLock;
  }
  let steerX=fx,steerZ=fz,avoiding=false;
- if((!centerHit||hitCount<=5)&&!sideLock){
-  let side;
-  if(leftHits>rightHits)side=1;
-  else if(rightHits>leftHits)side=-1;
-  else side=(Math.sin((p.x+17.31)*12.9898+(p.z-4.7)*78.233)>=0)?1:-1;
-  sideLock={side,clearFrames:0,steerScale:1};ud._navmeshSideLock=sideLock;
- }
- if(sideLock){
-  const side=sideLock.side,missing=fanOffsets.length-hitCount;
-  const sideStrength=(.75+missing*.13)*(sideLock.steerScale||1);
-  steerX=fx+leftX*side*sideStrength;steerZ=fz+leftZ*side*sideStrength;avoiding=true;
+ if(sideLock&&!hit){
+  // Hold forward progress at the miss location; move sideways until this same probe reacquires the blue mask.
+  steerX=leftX*sideLock.side;steerZ=leftZ*sideLock.side;avoiding=true;
  }
  const length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
- const step=Math.min(Math.max(0,speed)*dt,distance);if(step>1e-6)moveStep(steerX*step,steerZ*step);
+ const step=Math.min(Math.max(0,speed)*dt,distance);
+ if(step>1e-6)moveStep(steerX*step,steerZ*step);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,centerClear:centerHit,coneHits:hitCount,directionX:fx,directionZ:fz,rays};
+ ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,rayHit:!!hit,rayOriginX:rayOrigin.x,rayOriginY:rayOrigin.y,rayOriginZ:rayOrigin.z,probeX:hit?.point.x??sideLock?.probeX,probeY:hit?.point.y??sideLock?.probeY,probeZ:hit?.point.z??sideLock?.probeZ,directionX:fx,directionZ:fz};
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithNavmesh(actor,target,speed,dt,radius,moveStep);
 }
-const navRayGizmos=[],navSenseCones=new Map();
-function makeNavSenseCone(){
- const mesh=new THREE.Mesh(new THREE.ConeGeometry(1,1,24,1,true),new THREE.MeshBasicMaterial({color:0x35ff82,transparent:true,opacity:.19,wireframe:false,depthWrite:false,side:THREE.DoubleSide}));
- mesh.frustumCulled=false;mesh.renderOrder=19;mesh.userData.nonCollidingSensor=true;debugGroup.add(mesh);return mesh;
-}
 function drawSampleBridgeDebug(){const visible=!!window.__fovShow;if(navmesh?.material)navmesh.material.opacity=visible?0.3:0;debugGroup.visible=visible}
-function updateNavRayGizmos(){
- const actors=[...allies.filter(a=>a.alive).map(a=>a.group),...(rake?[rake]:[])],active=new Set(actors);
- for(const [actor,cone] of navSenseCones){if(!active.has(actor)){cone.visible=false;continue}
-  const data=actor.userData?._navmeshNavigation;if(!data?.rays?.length){cone.visible=false;continue}
-  const p=actor.position,dx=data.directionX??0,dz=data.directionZ??1,len=Math.hypot(dx,dz)||1;
-  cone.visible=true;const axis=new THREE.Vector3(dx/len,-.62,dz/len).normalize();cone.position.copy(new THREE.Vector3(p.x,p.y+1.35,p.z)).addScaledVector(axis,2.9);
-  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
-  cone.scale.set(2.8,5.8,2.8);
-  cone.material.color.set(data.coneHits>=6?0x35ff82:0xff4055);
- }
- for(const actor of actors)if(!navSenseCones.has(actor))navSenseCones.set(actor,makeNavSenseCone());
-}
 function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){
