@@ -289,15 +289,97 @@ function sampleGlobalSteering(x,z,target){
  for(const q of samples){const v=vectorAtGlobalNode(q.n,target);vx+=v.x*q.w;vz+=v.z*q.w}
  const len=Math.hypot(vx,vz)||1;return {x:vx/len,z:vz/len};
 }
-function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
+
+function vector3SampleNavMeshBuild(actor,target,records,radius){
+ const p=actor.position,shapes=vectorNodeShapes(records),padding=Math.max(.12,(Number(radius)||.4)*.95),nodes=[],seen=new Set();
+ const add=(x,y,z,kind)=>{
+  const key=Math.round(x*100)+':'+Math.round(y*100)+':'+Math.round(z*100);
+  if(seen.has(key)||vectorNodePointBlocked(x,z,shapes,.035))return;
+  seen.add(key);
+  const position=new THREE.Vector3(x,Number.isFinite(y)?y:p.y,z);
+  const tx=target.x-x,tz=target.z-z,tl=Math.hypot(tx,tz)||1;
+  nodes.push({position,x:position.x,y:position.y,z:position.z,kind,dx:tx/tl,dz:tz/tl});
+ };
+ // 25 floor samples cover a 16-by-16-unit patch centered on the NPC.
+ for(let iz=0;iz<5;iz++)for(let ix=0;ix<5;ix++)add(p.x+(ix-2)*4,p.y,p.z+(iz-2)*4,'floor');
+ // Add Vector3 samples around every nearby obstacle's expanded cutout perimeter.
+ for(const s of shapes){
+  if(Math.hypot(s.x-p.x,s.z-p.z)>13)continue;
+  for(let k=0;k<8;k++){
+   const a=k*Math.PI/4,c=Math.cos(a),sn=Math.sin(a);
+   const hx=Math.max(.2,s.hx+padding+.3),hz=Math.max(.2,s.hz+padding+.3);
+   const radial=Math.min(hx/Math.max(.001,Math.abs(c)),hz/Math.max(.001,Math.abs(sn)));
+   add(s.x+c*radial,p.y,s.z+sn*radial,'cutout');
+  }
+ }
+ // A nearby destination is also represented as a terminal sample.
+ const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(targetDistance<=8.5&&!vectorNodePathBlocked(p,target,shapes,padding))add(target.x,Number.isFinite(target.y)?target.y:p.y,target.z,'destination');
+ return {nodes,minX:p.x-8,maxX:p.x+8,minZ:p.z-8,maxZ:p.z+8,targetX:target.x,targetZ:target.z,builtAt:performance.now(),obstacleCount:(records||[]).length,shapes,radius,navigationType:'vector3-sampled-navmesh'};
+}
+function vector3SampleNavMeshWaypoint(field,actor,target,records,radius){
+ if(!field?.nodes?.length)return null;
+ const p=actor.position,shapes=field.shapes||vectorNodeShapes(records),padding=Math.max(.12,(Number(radius)||.4)*.95);
+ const blocker=vectorNodeFindBlocker(p,target,records,radius);
+ const lock=blocker?actor.userData?._vectorNodeSideLocks?.get(blocker.identity):null;
+ const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1,ux=tx/tl,uz=tz/tl;
+ let best=null,bestScore=Infinity;
+ for(const n of field.nodes){
+  const dx=n.x-p.x,dz=n.z-p.z,d=Math.hypot(dx,dz);
+  if(d<.35||d>7.1)continue;
+  if(vectorNodePathBlocked(p,n.position,shapes,padding))continue;
+  const remaining=Math.hypot(target.x-n.x,target.z-n.z);
+  let score=remaining+d*.14;
+  if((dx*ux+dz*uz)<-.1)score+=2.5;
+  if(!vectorNodePathBlocked(n.position,target,shapes,padding))score-=2.2;
+  if(blocker&&lock){
+   const side=(n.x-blocker.x)*(blocker.lx||0)+(n.z-blocker.z)*(blocker.lz||0);
+   if(side*lock.side<-.15)score+=5;
+   if(n.kind==='cutout')score-=.35;
+  }
+  if(score<bestScore){bestScore=score;best=n}
+ }
+ if(best)return best;
+ // If the local grid has no directly reachable sample, choose the closest clear cutout/floor sample.
+ for(const n of field.nodes){
+  const d=Math.hypot(n.x-p.x,n.z-p.z);
+  if(d<.35||d>10||vectorNodePathBlocked(p,n.position,shapes,padding))continue;
+  const score=Math.hypot(target.x-n.x,target.z-n.z)+d*.3;
+  if(score<bestScore){bestScore=score;best=n}
+ }
+ return best;
+}
+function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.06){ud._navmeshNavigation={active:false,arrived:true};delete ud._navmeshSideLock;return false}
- const steer=sampleGlobalSteering(p.x,p.z,target),step=Math.min(Math.max(0,speed)*dt,distance);
- if(step>1e-6)moveStep(steer.x*step,steer.z*step);
- if(actor.rotation)actor.rotation.y=Math.atan2(steer.x,steer.z);
- ud._navmeshNavigation={active:true,arrived:false,avoiding:Math.hypot(steer.x-dx/distance,steer.z-dz/distance)>.12,rayHit:null,rayLocked:false,steerX:steer.x,steerZ:steer.z,field:'global-four-node'};
- return true;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),now=performance.now();
+ const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
+ vectorNodeUpdateSideLocks(actor,p,target,records,r);
+ const old=ud._vectorNodeField,tx=target.x-(old?.targetX??Infinity),tz=target.z-(old?.targetZ??Infinity);
+ const movedFromBuild=old?Math.hypot(p.x-(old.originX??p.x),p.z-(old.originZ??p.z)):Infinity;
+ if(!old||now-old.builtAt>260||Math.hypot(tx,tz)>.7||movedFromBuild>1.35||old.obstacleCount!==(records||[]).length){
+  ud._vectorNodeField=vector3SampleNavMeshBuild(actor,target,records,r);
+  ud._vectorNodeField.originX=p.x;ud._vectorNodeField.originZ=p.z;
+ }
+ const field=ud._vectorNodeField,waypoint=vector3SampleNavMeshWaypoint(field,actor,target,records,r);
+ if(!waypoint)return false;
+ if(window.__fovShow)drawSampleBridgeDebug();
+ const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(targetDistance<.06){ud._vectorNodeNavigation={active:false,arrived:true,mode:'vector3-sampled-navmesh',nodeCount:field.nodes.length};return false}
+ let wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
+ if(targetDistance<1.15&&!vectorNodePathBlocked(p,target,field.shapes,r*.95)){wx=target.x-p.x;wz=target.z-p.z;wl=targetDistance}
+ if(wl<1e-5)return false;
+ const dirX=wx/wl,dirZ=wz/wl,step=Math.min(Math.max(0,speed)*dt,wl),beforeX=p.x,beforeZ=p.z;
+ if(step>1e-6)moveStep(dirX*step,dirZ*step);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(actor.rotation)actor.rotation.y=Math.atan2(dirX,dirZ);
+ ud._vectorNodeNavigation={active:moved>.001,mode:'vector3-sampled-navmesh',nodeCount:field.nodes.length,floorSamples:25,cutoutSamples:field.nodes.filter(n=>n.kind==='cutout').length,waypoint:waypoint.kind,stuck:moved<=.001};
+ return moved>.001;
+}
+
+function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
+ const records=rakeObstacleRecords();
+ const actors=window.__sampleNavActors||(window.__sampleNavActors=[]);if(actor&&!actors.includes(actor))actors.push(actor);
+ return moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep);
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithNavmesh(actor,target,speed,dt,radius,moveStep);
@@ -355,10 +437,14 @@ function updateGlobalVectorGizmos(){
  }
 }
 function drawSampleBridgeDebug(){
- const visible=!!window.__fovShow;
- if(navmesh?.material)navmesh.material.opacity=visible?0.3:0;
- if(visible)updateGlobalVectorGizmos();
- debugGroup.visible=visible;
+ if(!window.__fovShow)return;
+ const now=performance.now();if(now-(window.__sampleNavDebugAt||0)<180)return;window.__sampleNavDebugAt=now;
+ let group=window.__sampleBridgeDebugGroup;
+ if(!group){group=new THREE.Group();group.name='Vector3 sampled navmesh nodes';scene.add(group);window.__sampleBridgeDebugGroup=group}
+ while(group.children.length)group.remove(group.children[group.children.length-1]);
+ const assets=window.__sampleNavDebugAssets||(window.__sampleNavDebugAssets={geometry:new THREE.SphereGeometry(.13,7,5),floor:new THREE.MeshBasicMaterial({color:0x43d9ff}),cutout:new THREE.MeshBasicMaterial({color:0xffb347}),goal:new THREE.MeshBasicMaterial({color:0x8cff78})});
+ for(const actor of (window.__sampleNavActors||[])){const field=actor?.userData?._vectorNodeField;if(!field?.nodes?.length)continue;for(const n of field.nodes){const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;const dot=new THREE.Mesh(assets.geometry,mat);dot.position.copy(n.position);group.add(dot)}}
+ group.visible=true;
 }
 function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
