@@ -322,8 +322,9 @@ function rebuildGlobalVectorGizmos(){
  if(key===globalVectorGizmoKey&&globalVectorGizmoArrows.length===f.nodes.length)return;
  globalVectorGizmoKey=key;globalVectorGizmoArrows=[];
  while(debugGroup.children.length){const c=debugGroup.children.pop();if(c.geometry)c.geometry.dispose();if(c.material){if(Array.isArray(c.material))c.material.forEach(m=>m.dispose());else c.material.dispose()}}
+ const targets=getGlobalVectorTargets();
  for(const node of f.nodes){
-  const target=nearestGlobalVectorTarget(node,getGlobalVectorTargets()),v=vectorAtGlobalNode(node,target);
+  const target=nearestGlobalVectorTarget(node,targets),v=vectorAtGlobalNode(node,target);
   const arrow=new THREE.ArrowHelper(new THREE.Vector3(v.x,0,v.z),new THREE.Vector3(node.x,.12,node.z),f.spacing*.68,0x35e6ff,.55,.28);
   arrow.userData.fieldNode=node;debugGroup.add(arrow);globalVectorGizmoArrows.push(arrow);
  }
