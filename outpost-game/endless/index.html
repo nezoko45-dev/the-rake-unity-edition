@@ -401,7 +401,7 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
   ud._vectorNodeField.originX=p.x;ud._vectorNodeField.originZ=p.z;
  }
  const field=ud._vectorNodeField;
- // Keep every sampled Vector3 fixed in world space; only refresh obstacle collision metadata.
+ // Node positions stay fixed. Refresh only the obstacle data used to validate their directions.
  field.shapes=vectorNodeShapes(records);
  field.obstacleCount=(records||[]).length;
  const tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz);
@@ -412,45 +412,41 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  if(directBlocked&&field.nodes.length){
   const blocker=vectorNodeFindBlocker(p,target,records,r);
   const lock=blocker?ud._vectorNodeSideLocks?.get(blocker.identity):null;
-  const candidates=[];
+  // Every usable node contributes to one resultant steering vector. No waypoint selection.
+  let nodeSumX=0,nodeSumZ=0,totalWeight=0;
   for(const n of field.nodes){
    const dx=n.x-p.x,dz=n.z-p.z,d=Math.hypot(dx,dz);
    if(d<.3||d>8.5||vectorNodePathBlocked(p,n.position,field.shapes,r*.95))continue;
    const alignment=(dx*directX+dz*directZ)/d;
-   if(alignment<-.2)continue;
-   const remaining=Math.hypot(target.x-n.x,target.z-n.z);
-   let score=remaining+d*.16+(1-alignment)*.8;
+   if(alignment<-.35)continue;
    const nodeToTargetBlocked=vectorNodePathBlocked(n.position,target,field.shapes,r*.95);
-   if(nodeToTargetBlocked)score+=1.15;
-   if(n.kind==='cutout')score-=.65;
+   const remaining=Math.hypot(target.x-n.x,target.z-n.z);
+   let weight=(.35+Math.max(0,alignment))*(1/(.75+d*.22))*(1/(1+remaining*.035));
+   if(nodeToTargetBlocked)weight*=.38;
+   if(n.kind==='cutout')weight*=1.65;
    if(blocker&&lock){
     const side=(n.x-blocker.x)*(blocker.lx||0)+(n.z-blocker.z)*(blocker.lz||0);
-    if(side*lock.side<-.15)score+=2.5;
+    if(side*lock.side<-.15)weight*=.2;
    }
-   candidates.push({n,dx:dx/d,dz:dz/d,score,clear:!nodeToTargetBlocked});
+   nodeSumX+=(dx/d)*weight;
+   nodeSumZ+=(dz/d)*weight;
+   totalWeight+=weight;
+   usedNodes++;
   }
-  candidates.sort((a,b)=>a.score-b.score);
-  const chosen=candidates.slice(0,8);
-  let sumX=0,sumZ=0,totalWeight=0;
-  for(const c of chosen){
-   const weight=(c.n.kind==='cutout'?1.3:1)*(c.clear?1.5:.75)/(0.5+c.score);
-   sumX+=c.dx*weight;sumZ+=c.dz*weight;totalWeight+=weight;
-  }
-  if(totalWeight>0){
-   const length=Math.hypot(sumX,sumZ)||1,nodeX=sumX/length,nodeZ=sumZ/length;
-   // Keep target pursuit in the blend while node directions bend the path around obstacles.
-   const blendX=directX*.22+nodeX*.78,blendZ=directZ*.22+nodeZ*.78,blendLength=Math.hypot(blendX,blendZ);
-   if(blendLength>1e-5){steerX=blendX/blendLength;steerZ=blendZ/blendLength;usedNodes=chosen.length}
-  }else{
-   // No usable sample direction: retain the direct pull rather than freezing the actor.
-   steerX=directX;steerZ=directZ;
+  if(totalWeight>1e-6){
+   const nodeLength=Math.hypot(nodeSumX,nodeSumZ)||1;
+   const nodeVectorX=nodeSumX/nodeLength,nodeVectorZ=nodeSumZ/nodeLength;
+   // Blend the single resultant node vector with target attraction.
+   const combinedX=directX*.22+nodeVectorX*.78,combinedZ=directZ*.22+nodeVectorZ*.78;
+   const combinedLength=Math.hypot(combinedX,combinedZ);
+   if(combinedLength>1e-5){steerX=combinedX/combinedLength;steerZ=combinedZ/combinedLength}
   }
  }
  const step=Math.min(Math.max(0,speed)*dt,targetDistance),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(steerX*step,steerZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._vectorNodeNavigation={active:moved>.001,mode:directBlocked?'vector3-blended-steering':'direct-target',directBlocked,nodeCount:field.nodes.length,blendedNodeCount:usedNodes,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
+ ud._vectorNodeNavigation={active:moved>.001,mode:directBlocked?'vector3-resultant-steering':'direct-target',directBlocked,nodeCount:field.nodes.length,contributingNodes:usedNodes,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
  return moved>.001;
 }
 
