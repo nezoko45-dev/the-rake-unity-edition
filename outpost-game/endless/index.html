@@ -398,7 +398,10 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  vectorNodeUpdateSideLocks(actor,p,target,records,r);
  let field=ud._vectorNodeField;
  if(!field||Math.hypot(p.x-(field.originX??p.x),p.z-(field.originZ??p.z))>2.25||field.obstacleCount!==(records||[]).length){
-  field=ud._vectorNodeField=vector3SampleNavMeshBuild(actor,target,records,r);
+  const previous=field?.nodes||[],fresh=vector3SampleNavMeshBuild(actor,target,records,r),kept=[],seen=new Set();
+  for(const n of previous){if(Math.hypot(n.x-p.x,n.z-p.z)>8.05)continue;const key=Math.round(n.x*100)+':'+Math.round(n.y*100)+':'+Math.round(n.z*100);if(!seen.has(key)){seen.add(key);kept.push(n)}}
+  for(const n of fresh.nodes){const key=Math.round(n.x*100)+':'+Math.round(n.y*100)+':'+Math.round(n.z*100);if(!seen.has(key)){seen.add(key);kept.push(n)}}
+  fresh.nodes=kept;field=ud._vectorNodeField=fresh;
   field.originX=p.x;field.originZ=p.z;field.obstacleCount=(records||[]).length;
  }
  field.shapes=vectorNodeShapes(records);
@@ -514,9 +517,7 @@ function rebuildGlobalVectorGizmos(){
  for(const q of specs){
   const v=vectorAtGlobalNode(q.node,q.entry.target),base=q.entry.type==='rake'?0xff5577:0x7dff79;
   const y=.16+q.actorIndex*.13;
-  const arrow=new THREE.ArrowHelper(new THREE.Vector3(v.x,0,v.z),new THREE.Vector3(q.node.x,y,q.node.z),f.spacing*.58,q.node.obstacle?0xffb347:base,.48,.24);
-  arrow.userData.fieldNode=q.node;arrow.userData.actorIndex=q.actorIndex;arrow.userData.nodeIndex=q.nodeIndex;
-  debugGroup.add(arrow);globalVectorGizmoArrows.push(arrow);
+
  }
 }
 function updateGlobalVectorGizmos(){
@@ -545,12 +546,6 @@ function drawSampleBridgeDebug(){
   for(const n of field.nodes){
    const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;
    const dot=new THREE.Mesh(assets.geometry,mat);dot.position.copy(n.position);group.add(dot);
-   const dx=Number(n.dx)||0,dz=Number(n.dz)||0,len=Math.hypot(dx,dz);
-   if(len>.001){
-    const origin=new THREE.Vector3(n.x,n.y+.2,n.z),direction=new THREE.Vector3(dx/len,0,dz/len);
-    const arrow=new THREE.ArrowHelper(direction,origin,1.35,n.kind==='cutout'?0xffb347:n.kind==='destination'?0x8cff78:0x43d9ff,.34,.2);
-    arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;arrow.renderOrder=20;group.add(arrow);
-   }
   }
  }
  group.visible=true;
