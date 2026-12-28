@@ -268,30 +268,46 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  const p=actor.position,ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.06){ud._navmeshNavigation={active:false,arrived:true,side:0,rayHit:true};delete ud._navmeshSideLock;return false}
  const fx=dx/distance,fz=dz/distance,leftX=-fz,leftZ=fx;
- const rayOrigin=new THREE.Vector3(p.x,p.y+1.35,p.z);
- const rayDirection=new THREE.Vector3(fx,-.62,fz).normalize();
- navmeshRaycaster.set(rayOrigin,rayDirection);navmeshRaycaster.near=0;navmeshRaycaster.far=Math.max(8,Math.max(1.7,radius*2.8+1.1)*3.2);
- const hit=navmesh?navmeshRaycaster.intersectObject(navmesh,false)[0]||null:null;
- let sideLock=ud._navmeshSideLock||null;
- if(hit){
-  if(sideLock)sideLock.clearFrames=(sideLock.clearFrames||0)+1;
-  if(sideLock?.clearFrames>=2){delete ud._navmeshSideLock;sideLock=null}
- }else if(!sideLock){
-  const side=ud._navmeshNextSide===-1?-1:1;
-  ud._navmeshNextSide=-side;
-  sideLock={side,clearFrames:0,anchorX:p.x,anchorZ:p.z,probeX:rayOrigin.x+rayDirection.x*navmeshRaycaster.far,probeY:rayOrigin.y+rayDirection.y*navmeshRaycaster.far,probeZ:rayOrigin.z+rayDirection.z*navmeshRaycaster.far};
-  ud._navmeshSideLock=sideLock;
+ let sideLock=ud._navmeshSideLock||null,hit=null,rayOrigin,rayDirection;
+ if(sideLock){
+  // Keep the original missed ray completely stationary throughout this avoidance pass.
+  rayOrigin.set(sideLock.originX,sideLock.originY,sideLock.originZ);
+  rayDirection.set(sideLock.directionX,sideLock.directionY,sideLock.directionZ);
+  navmeshRaycaster.set(rayOrigin,rayDirection);navmeshRaycaster.near=0;navmeshRaycaster.far=sideLock.far;
+  hit=navmesh?navmeshRaycaster.intersectObject(navmesh,false)[0]||null:null;
+ }else{
+  rayOrigin=new THREE.Vector3(p.x,p.y+1.35,p.z);
+  rayDirection=new THREE.Vector3(fx,-.62,fz).normalize();
+  navmeshRaycaster.set(rayOrigin,rayDirection);navmeshRaycaster.near=0;navmeshRaycaster.far=Math.max(8,Math.max(1.7,radius*2.8+1.1)*3.2);
+  hit=navmesh?navmeshRaycaster.intersectObject(navmesh,false)[0]||null:null;
+  if(!hit){
+   const side=ud._navmeshNextSide===-1?-1:1;ud._navmeshNextSide=-side;
+   sideLock={side,originX:rayOrigin.x,originY:rayOrigin.y,originZ:rayOrigin.z,directionX:rayDirection.x,directionY:rayDirection.y,directionZ:rayDirection.z,far:navmeshRaycaster.far,anchorX:p.x,anchorZ:p.z,clearFrames:0};
+   sideLock.probeX=rayOrigin.x+rayDirection.x*sideLock.far;sideLock.probeY=rayOrigin.y+rayDirection.y*sideLock.far;sideLock.probeZ=rayOrigin.z+rayDirection.z*sideLock.far;
+   ud._navmeshSideLock=sideLock;
+  }
  }
  let steerX=fx,steerZ=fz,avoiding=false;
- if(sideLock&&!hit){
-  // Hold forward progress at the miss location; move sideways until this same probe reacquires the blue mask.
-  steerX=leftX*sideLock.side;steerZ=leftZ*sideLock.side;avoiding=true;
+ if(sideLock){
+  const relX=p.x-sideLock.anchorX,relZ=p.z-sideLock.anchorZ;
+  const lateral=(relX*(-sideLock.directionZ)+relZ*sideLock.directionX)*sideLock.side;
+  const forward=relX*sideLock.directionX+relZ*sideLock.directionZ;
+  const sideGoal=Math.max(1.35,Math.max(.2,radius)*1.65);
+  const forwardGoal=Math.max(.9,Math.max(.2,radius)*.9);
+  if(lateral>=sideGoal&&forward>=forwardGoal){
+   delete ud._navmeshSideLock;sideLock=null;
+  }else{
+   // First move out beside the cutout, then advance around it while preserving the chosen side.
+   if(lateral<sideGoal){steerX=-sideLock.directionZ*sideLock.side;steerZ=sideLock.directionX*sideLock.side}
+   else{steerX=sideLock.directionX*.62-sideLock.directionZ*sideLock.side*.78;steerZ=sideLock.directionZ*.62+sideLock.directionX*sideLock.side*.78}
+   avoiding=true;
+  }
  }
  const length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
  const step=Math.min(Math.max(0,speed)*dt,distance);
  if(step>1e-6)moveStep(steerX*step,steerZ*step);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,rayHit:!!hit,rayOriginX:rayOrigin.x,rayOriginY:rayOrigin.y,rayOriginZ:rayOrigin.z,probeX:hit?.point.x??sideLock?.probeX,probeY:hit?.point.y??sideLock?.probeY,probeZ:hit?.point.z??sideLock?.probeZ,directionX:fx,directionZ:fz};
+ ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,rayHit:!!hit,rayLocked:!!sideLock,rayOriginX:sideLock?.originX??rayOrigin.x,rayOriginY:sideLock?.originY??rayOrigin.y,rayOriginZ:sideLock?.originZ??rayOrigin.z,probeX:sideLock?.probeX??hit?.point.x,probeY:sideLock?.probeY??hit?.point.y,probeZ:sideLock?.probeZ??hit?.point.z,directionX:sideLock?.directionX??fx,directionZ:sideLock?.directionZ??fz};
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
