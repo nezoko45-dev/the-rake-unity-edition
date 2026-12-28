@@ -376,30 +376,54 @@ function vector3SampleNavMeshWaypoint(field,actor,target,records,radius){
  }
  return best;
 }
+function vector3SampleNavMeshBuildSequence(field,actor){
+ if(!field?.nodes?.length||!actor?.position)return [];
+ const remaining=field.nodes.slice(),route=[],cursor=actor.position.clone(),shapes=field.shapes||[];
+ while(remaining.length){
+  let bestIndex=-1,bestDistance=Infinity;
+  for(let i=0;i<remaining.length;i++){
+   const n=remaining[i],d=Math.hypot(n.x-cursor.x,n.z-cursor.z);
+   if(d<bestDistance&&!vectorNodePathBlocked(cursor,n.position,shapes,Math.max(.12,(Number(field.radius)||.4)*.95))){bestDistance=d;bestIndex=i}
+  }
+  if(bestIndex<0)break;
+  const [next]=remaining.splice(bestIndex,1);
+  route.push(next);cursor.copy(next.position);
+ }
+ return route;
+}
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),now=performance.now();
  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
  vectorNodeUpdateSideLocks(actor,p,target,records,r);
  const old=ud._vectorNodeField,tx=target.x-(old?.targetX??Infinity),tz=target.z-(old?.targetZ??Infinity);
- const movedFromBuild=old?Math.hypot(p.x-(old.originX??p.x),p.z-(old.originZ??p.z)):Infinity;
- if(!old||now-old.builtAt>260||Math.hypot(tx,tz)>.7||movedFromBuild>1.35||old.obstacleCount!==(records||[]).length){
+ const sequence=ud._vectorNodeSequence,sequenceDone=sequence&&sequence.index>=sequence.nodes.length;
+ const targetChanged=old&&Math.hypot(tx,tz)>.7;
+ if(!old||sequenceDone||targetChanged||old.obstacleCount!==(records||[]).length){
   ud._vectorNodeField=vector3SampleNavMeshBuild(actor,target,records,r);
   ud._vectorNodeField.originX=p.x;ud._vectorNodeField.originZ=p.z;
+  ud._vectorNodeSequence={nodes:vector3SampleNavMeshBuildSequence(ud._vectorNodeField,actor),index:0};
  }
- const field=ud._vectorNodeField,waypoint=vector3SampleNavMeshWaypoint(field,actor,target,records,r);
+ const field=ud._vectorNodeField,route=ud._vectorNodeSequence;
+ let waypoint=null;
+ while(route&&route.index<route.nodes.length){
+  const candidate=route.nodes[route.index];
+  if(Math.hypot(candidate.x-p.x,candidate.z-p.z)>.38){waypoint=candidate;break}
+  route.index++;
+ }
+ if(!waypoint)waypoint=vector3SampleNavMeshWaypoint(field,actor,target,records,r);
  if(!waypoint)return false;
  if(window.__fovShow)drawSampleBridgeDebug();
  const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
  if(targetDistance<.06){ud._vectorNodeNavigation={active:false,arrived:true,mode:'vector3-sampled-navmesh',nodeCount:field.nodes.length};return false}
  let wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
- if(targetDistance<1.15&&!vectorNodePathBlocked(p,target,field.shapes,r*.95)){wx=target.x-p.x;wz=target.z-p.z;wl=targetDistance}
+ if((!route||route.index>=route.nodes.length)&&targetDistance<1.15&&!vectorNodePathBlocked(p,target,field.shapes,r*.95)){wx=target.x-p.x;wz=target.z-p.z;wl=targetDistance}
  if(wl<1e-5)return false;
  const dirX=wx/wl,dirZ=wz/wl,step=Math.min(Math.max(0,speed)*dt,wl),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(dirX*step,dirZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(dirX,dirZ);
- ud._vectorNodeNavigation={active:moved>.001,mode:'vector3-sampled-navmesh',nodeCount:field.nodes.length,floorSamples:25,cutoutSamples:field.nodes.filter(n=>n.kind==='cutout').length,waypoint:waypoint.kind,stuck:moved<=.001};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'vector3-sampled-navmesh',nodeCount:field.nodes.length,floorSamples:25,cutoutSamples:field.nodes.filter(n=>n.kind==='cutout').length,waypoint:waypoint.kind,sequenceIndex:route?.index??0,sequenceLength:route?.nodes?.length??0,stuck:moved<=.001};
  return moved>.001;
 }
 
