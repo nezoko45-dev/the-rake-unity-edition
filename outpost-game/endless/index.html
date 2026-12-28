@@ -318,8 +318,8 @@ function updateNavRayGizmos(){
  for(const [actor,cone] of navSenseCones){if(!active.has(actor)){cone.visible=false;continue}
   const data=actor.userData?._navmeshNavigation;if(!data?.rays?.length){cone.visible=false;continue}
   const p=actor.position,dx=data.directionX??0,dz=data.directionZ??1,len=Math.hypot(dx,dz)||1;
-  cone.visible=true;cone.position.set(p.x+dx/len*3.0,p.y+1.35-2.0,p.z+dz/len*3.0);
-  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(dx/len,-.62,dz/len).normalize());
+  cone.visible=true;const axis=new THREE.Vector3(dx/len,-.62,dz/len).normalize();cone.position.copy(new THREE.Vector3(p.x,p.y+1.35,p.z)).addScaledVector(axis,2.9);
+  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
   cone.scale.set(2.8,5.8,2.8);
   cone.material.color.set(data.coneHits>=6?0x35ff82:0xff4055);
  }
