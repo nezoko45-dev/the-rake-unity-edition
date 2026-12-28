@@ -17,10 +17,10 @@ const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerW
 const hemi=new THREE.HemisphereLight(0xdceeff,0x293525,1.15);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,1.8);sun.position.set(-20,35,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
 const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;scene.add(camera);
 const mats={ground:new THREE.MeshStandardMaterial({color:0x253626,roughness:1}),bark:new THREE.MeshStandardMaterial({color:0x352a20,roughness:1}),leaf:[0x172d20,0x29452d,0x203923].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:1})),rock:new THREE.MeshStandardMaterial({color:0x4a5049,roughness:1}),skin:new THREE.MeshStandardMaterial({color:0xc99c82}),cloth:[0x617b80,0x756c58,0x8c6c56,0x65705e].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:1}))};
-const CHUNK=48,chunks=new Map(),obstacles=[],rayObstacleMeshes=[],navmeshByChunk=new Map(),navmeshRaycaster=new THREE.Raycaster(),navRayOrigin=new THREE.Vector3(),navRayDown=new THREE.Vector3(0,-1,0);function hash(x,z,n=0){const v=Math.sin(x*127.1+z*311.7+n*74.7)*43758.5453;return v-Math.floor(v)}
+const CHUNK=48,chunks=new Map(),obstacles=[],rayObstacleMeshes=[],navmeshRaycaster=new THREE.Raycaster(),navRayOrigin=new THREE.Vector3(),navRayDown=new THREE.Vector3(0,-1,0);let navmesh=null,navmeshDirty=true;function hash(x,z,n=0){const v=Math.sin(x*127.1+z*311.7+n*74.7)*43758.5453;return v-Math.floor(v)}
 function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);trunk.userData.recastObstacle=true;trunk.userData.rayObstacle=true;rayObstacleMeshes.push(trunk);g.userData.rayObstacles.push(trunk);const o={x:g.position.x+x,z:g.position.z+z,r:r+.5,yMin:0,yMax:h+6};trunk.userData.navigationObstacle=o;obstacles.push(o);g.userData.obstacles.push(o);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
-function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);floor.userData.recastWalkable=true;g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock);rock.userData.rayObstacle=true;rock.userData.recastObstacle=true;rayObstacleMeshes.push(rock);g.userData.rayObstacles.push(rock);const o={x:cx*CHUNK+x,z:cz*CHUNK+z,r:1.2,yMin:0,yMax:1.5};rock.userData.navigationObstacle=o;obstacles.push(o);g.userData.obstacles.push(o)}const navShape=new THREE.Shape();navShape.moveTo(-CHUNK/2,-CHUNK/2);navShape.lineTo(CHUNK/2,-CHUNK/2);navShape.lineTo(CHUNK/2,CHUNK/2);navShape.lineTo(-CHUNK/2,CHUNK/2);navShape.closePath();for(const o of g.userData.obstacles){const ox=o.x-g.position.x,oz=o.z-g.position.z,cutRadius=o.r+(o.yMax>3.5?1.8:1.15),hole=new THREE.Path(),segments=16;for(let j=0;j<segments;j++){const a=-j*Math.PI*2/segments,hx=ox-CHUNK/2+Math.cos(a)*cutRadius,hy=-(oz-CHUNK/2)+Math.sin(a)*cutRadius;if(j===0)hole.moveTo(hx,hy);else hole.lineTo(hx,hy)}hole.closePath();navShape.holes.push(hole)}const navGeometry=new THREE.ShapeGeometry(navShape,2),navMaterial=new THREE.MeshBasicMaterial({color:0x168dff,transparent:true,opacity:window.__fovShow ? 0.3 : 0,depthWrite:false,side:THREE.DoubleSide}),navmesh=new THREE.Mesh(navGeometry,navMaterial);navmesh.rotation.x=-Math.PI/2;navmesh.position.set(CHUNK/2,-.045,CHUNK/2);navmesh.userData.navmesh=true;g.add(navmesh);g.userData.navmesh=navmesh;navmeshByChunk.set(key,navmesh);g.updateMatrixWorld(true);chunks.set(key,g);}
-function updateChunks(pos){const cx=Math.floor(pos.x/CHUNK),cz=Math.floor(pos.z/CHUNK);for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)makeChunk(x,z);for(const [k,g] of chunks){const [x,z]=k.split(',').map(Number);if(Math.abs(x-cx)>3||Math.abs(z-cz)>3){scene.remove(g);navmeshByChunk.delete(k);for(const o of g.userData.obstacles){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}for(const mesh of g.userData.rayObstacles||[]){const i=rayObstacleMeshes.indexOf(mesh);if(i>=0)rayObstacleMeshes.splice(i,1)}for(const o of g.userData.obstacles)disposeObjectAudio(o);chunks.delete(k)}}}
+function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);floor.userData.recastWalkable=true;g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock);rock.userData.rayObstacle=true;rock.userData.recastObstacle=true;rayObstacleMeshes.push(rock);g.userData.rayObstacles.push(rock);const o={x:cx*CHUNK+x,z:cz*CHUNK+z,r:1.2,yMin:0,yMax:1.5};rock.userData.navigationObstacle=o;obstacles.push(o);g.userData.obstacles.push(o)}navmeshDirty=true;chunks.set(key,g);}
+function updateChunks(pos){const cx=Math.floor(pos.x/CHUNK),cz=Math.floor(pos.z/CHUNK);for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)makeChunk(x,z);for(const [k,g] of chunks){const [x,z]=k.split(',').map(Number);if(Math.abs(x-cx)>3||Math.abs(z-cz)>3){scene.remove(g);navmeshDirty=true;for(const o of g.userData.obstacles){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}for(const mesh of g.userData.rayObstacles||[]){const i=rayObstacleMeshes.indexOf(mesh);if(i>=0)rayObstacleMeshes.splice(i,1)}for(const o of g.userData.obstacles)disposeObjectAudio(o);chunks.delete(k)}}if(navmeshDirty)rebuildContinuousNavmesh();}
 function clearAt(x,z,r){for(const o of obstacles){if(Math.hypot(x-o.x,z-o.z)<r+o.r)return false}return true}
 function randomSpawnNear(cx,cz,minRadius,maxRadius,r,avoid=[]){const safe=(x,z)=>clearAt(x,z,r)&&!avoid.some(p=>Math.hypot(x-p.x,z-p.z)<4.5);for(let i=0;i<180;i++){const angle=Math.random()*Math.PI*2,dist=minRadius+Math.random()*(maxRadius-minRadius),x=cx+Math.cos(angle)*dist,z=cz+Math.sin(angle)*dist;if(safe(x,z))return {x,z}}for(let ring=minRadius;ring<=maxRadius+8;ring+=2)for(let i=0;i<96;i++){const angle=i*Math.PI*2/96,x=cx+Math.cos(angle)*ring,z=cz+Math.sin(angle)*ring;if(safe(x,z))return {x,z}}return null}
 function findRakeSpawn(cx,cz){for(let i=0;i<320;i++){const a=Math.random()*Math.PI*2,d=30+Math.random()*24,x=cx+Math.cos(a)*d,z=cz+Math.sin(a)*d;if(!clearAt(x,z,.9))continue;let outsideTrees=true;for(const o of obstacles){const tree=o.yMax>3.5,clearance=o.r+(tree?4.8:1.8);if(Math.hypot(x-o.x,z-o.z)<clearance){outsideTrees=false;break}}if(outsideTrees)return {x,z}}for(let ring=30;ring<=58;ring+=2){for(let i=0;i<72;i++){const a=i*Math.PI*2/72,x=cx+Math.cos(a)*ring,z=cz+Math.sin(a)*ring;if(!clearAt(x,z,.9))continue;let outsideTrees=true;for(const o of obstacles){const clearance=o.r+(o.yMax>3.5?4.8:1.8);if(Math.hypot(x-o.x,z-o.z)<clearance){outsideTrees=false;break}}if(outsideTrees)return {x,z}}}return null}
@@ -240,10 +240,15 @@ function updateAudioListener(){
  if(l.positionX){const t=objectAudioContext.currentTime;l.positionX.setValueAtTime(p.x,t);l.positionY.setValueAtTime(p.y,t);l.positionZ.setValueAtTime(p.z,t);l.forwardX.setValueAtTime(fx,t);l.forwardY.setValueAtTime(0,t);l.forwardZ.setValueAtTime(fz,t);l.upX.setValueAtTime(0,t);l.upY.setValueAtTime(1,t);l.upZ.setValueAtTime(0,t)}
  else{l.setPosition(p.x,p.y,p.z);l.setOrientation(fx,0,fz,0,1,0)}
 }
+function rebuildContinuousNavmesh(){
+ const shape=new THREE.Shape(),half=50000;shape.moveTo(-half,-half);shape.lineTo(half,-half);shape.lineTo(half,half);shape.lineTo(-half,half);shape.closePath();
+ for(const o of obstacles){const r=o.r+(o.yMax>3.5?1.8:1.15),hole=new THREE.Path();for(let j=0;j<16;j++){const q=-j*Math.PI*2/16,x=o.x+Math.cos(q)*r,y=-o.z+Math.sin(q)*r;if(j===0)hole.moveTo(x,y);else hole.lineTo(x,y)}hole.closePath();shape.holes.push(hole)}
+ const geometry=new THREE.ShapeGeometry(shape,2);
+ if(navmesh){navmesh.geometry.dispose();navmesh.geometry=geometry}else{navmesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168dff,transparent:true,opacity:window.__fovShow ? .3 : 0,depthWrite:false,side:THREE.DoubleSide}));navmesh.rotation.x=-Math.PI/2;navmesh.position.y=-.045;navmesh.userData.navmesh=true;scene.add(navmesh)}
+ navmesh.updateMatrixWorld(true);navmeshDirty=false;
+}
 function navmeshPointWalkable(x,z){
- const cx=Math.floor(x/CHUNK),cz=Math.floor(z/CHUNK),mesh=navmeshByChunk.get(cx+','+cz);if(!mesh)return false;
- navRayOrigin.set(x,40,z);navmeshRaycaster.set(navRayOrigin,navRayDown);navmeshRaycaster.near=0;navmeshRaycaster.far=45;
- return navmeshRaycaster.intersectObject(mesh,false).length>0;
+ if(!navmesh)return false;navRayOrigin.set(x,40,z);navmeshRaycaster.set(navRayOrigin,navRayDown);navmeshRaycaster.near=0;navmeshRaycaster.far=45;return navmeshRaycaster.intersectObject(navmesh,false).length>0;
 }
 function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
@@ -251,7 +256,7 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  if(distance<.06){ud._navmeshNavigation={active:false,arrived:true,side:null};return false}
  let fx=dx/distance,fz=dz/distance,sideLock=ud._navmeshSideLock||null;
  const lookAhead=Math.max(1.7,Math.max(.1,radius)*2.8+1.1),leftX=-fz,leftZ=fx;
- const centerClear=navmeshPointWalkable(p.x+fx*lookAhead,p.z+fz*lookAhead);
+ const centerX=p.x+fx*lookAhead,centerZ=p.z+fz*lookAhead,centerClear=navmeshPointWalkable(centerX,centerZ);
  if(sideLock){
   if(centerClear)sideLock.clearFrames=(sideLock.clearFrames||0)+1;else sideLock.clearFrames=0;
   if(sideLock.clearFrames>=3){sideLock=null;delete ud._navmeshSideLock}
@@ -259,9 +264,9 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  let steerX=fx,steerZ=fz,avoiding=false;
  if(!centerClear&&!sideLock){
   const offset=Math.max(1.5,radius*2.4+1),probeDistance=lookAhead+Math.max(.7,radius);
-  let side=0,chosenOffset=offset;
+  let side=0,chosenOffset=offset,leftProbe={x:0,z:0,hit:false},rightProbe={x:0,z:0,hit:false};
   for(const scale of [1,1.7,2.5,3.5]){
-   const probeOffset=offset*scale,leftOpen=navmeshPointWalkable(p.x+fx*probeDistance+leftX*probeOffset,p.z+fz*probeDistance+leftZ*probeOffset),rightOpen=navmeshPointWalkable(p.x+fx*probeDistance-leftX*probeOffset,p.z+fz*probeDistance-leftZ*probeOffset);
+   const probeOffset=offset*scale,lx=p.x+fx*probeDistance+leftX*probeOffset,lz=p.z+fz*probeDistance+leftZ*probeOffset,rx=p.x+fx*probeDistance-leftX*probeOffset,rz=p.z+fz*probeDistance-leftZ*probeOffset,leftOpen=navmeshPointWalkable(lx,lz),rightOpen=navmeshPointWalkable(rx,rz);leftProbe={x:lx,z:lz,hit:leftOpen};rightProbe={x:rx,z:rz,hit:rightOpen};
    if(leftOpen!==rightOpen){side=leftOpen?1:-1;chosenOffset=probeOffset;break}
    if(leftOpen&&rightOpen&&!side){side=((Math.sin((p.x+17.31)*12.9898+(p.z-4.7)*78.233)>=0)?1:-1);chosenOffset=probeOffset}
   }
@@ -275,20 +280,27 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  const length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
  const step=Math.min(Math.max(0,speed)*dt,distance);if(step>1e-6)moveStep(steerX*step,steerZ*step);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,centerClear};
+ ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,centerClear,rays:[{x:centerX,z:centerZ,hit:centerClear},leftProbe,rightProbe]};
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithNavmesh(actor,target,speed,dt,radius,moveStep);
 }
-function drawSampleBridgeDebug(){
- const visible=!!window.__fovShow;
- for(const mesh of navmeshByChunk.values())if(mesh.material)mesh.material.opacity=visible ? 0.3 : 0;
+const navRayGizmos=[];
+function makeNavRayGizmo(){
+ const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x35ff82,transparent:true,opacity:.95,depthTest:false}));
+ line.frustumCulled=false;line.renderOrder=20;debugGroup.add(line);return line;
 }
-function setFOVDebug(show){
- window.__fovShow=!!show;
- drawSampleBridgeDebug();
+function updateNavRayGizmo(line,x,z,topY,hit){
+ const p=line.geometry.attributes.position;p.setXYZ(0,x,topY,z);p.setXYZ(1,x,-.015,z);p.needsUpdate=true;line.geometry.computeBoundingSphere();line.material.color.set(hit?0x35ff82:0xff4055);
 }
+function drawSampleBridgeDebug(){const visible=!!window.__fovShow;if(navmesh?.material)navmesh.material.opacity=visible?.3:0;debugGroup.visible=visible}
+function updateNavRayGizmos(){
+ const actors=[...allies.filter(a=>a.alive).map(a=>a.group),...(rake?[rake]:[])];
+ while(navRayGizmos.length<actors.length*3)navRayGizmos.push(makeNavRayGizmo());
+ for(let i=0;i<navRayGizmos.length;i++){const line=navRayGizmos[i],actor=actors[Math.floor(i/3)],slot=i%3;if(!actor){line.visible=false;continue}const ray=actor.userData?._navmeshNavigation?.rays?.[slot];if(!ray){line.visible=false;continue}line.visible=true;updateNavRayGizmo(line,ray.x,ray.z,Math.max(1.8,(actor.position.y||0)+1.8),ray.hit)}
+}
+function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){
  return moveWithNavmesh(actor,target,speed,dt,r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});
@@ -318,6 +330,6 @@ function chooseTarget(){const list=[{x:player.x,y:player.y,z:player.z,type:'play
 function updateRake(dt){if(!rake||!nightPhase||!rake.visible)return;$('threat').textContent='ACTIVE';if(!rakeSpawned){const spawn=findRakeSpawn(player.x,player.z);if(!spawn)return;rake.position.set(spawn.x,rake.userData.groundOffset||0,spawn.z);rakeSpawned=true;rakeLastSeen=elapsed}rakeTarget=chooseTarget();if(!rakeTarget)return;const dx=rakeTarget.x-rake.position.x,dz=rakeTarget.z-rake.position.z,d=Math.hypot(dx,dz);if(d<38)rakeLastSeen=elapsed;const speed=elapsed-rakeLastSeen<18?5.3:2.1;const rakeGoal=new THREE.Vector3(rakeTarget.x,rakeTarget.y??0,rakeTarget.z);moveAIOnSamples(rake,rakeGoal,speed,.8,dt);playRake(d<3?'attack':speed>3?'run':'walk');rakeAttack-=dt;if(d<2.1&&rakeAttack<=0){rakeAttack=1.5;if(rakeTarget.type==='player'){player.hp-=28;$('health').textContent=Math.max(0,player.hp);notice('THE RAKE HIT YOU');if(player.hp<=0){player.hp=100;const spawn=randomSpawnNear(player.x,player.z,22,42,.38,allies.filter(a=>a.alive).map(a=>a.group.position));if(spawn){player.x=spawn.x;player.z=spawn.z;updateChunks(player);notice('YOU WOKE UP SOMEWHERE ELSE IN THE FOREST')}else notice('NO SAFE RESPAWN FOUND — TRYING AGAIN')}updateHUD()}else{const a=rakeTarget.obj;a.hp-=30;if(a.hp<=0)eliminateSurvivor(a)}}}
 function updatePlayer(dt){const f=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),r=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),v=new THREE.Vector3();if(keys.KeyW)v.add(f);if(keys.KeyS)v.sub(f);if(keys.KeyD)v.add(r);if(keys.KeyA)v.sub(r);if(v.lengthSq()){v.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;[player.x,player.z]=moveXZ(player.x,player.z,v.x*speed*dt,v.z*speed*dt,.38)}applyActorGravity(player,dt);camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0);camera.position.set(player.x,player.y+1.7,player.z);updateAudioListener()}
 function updateHUD(){$('survivors').textContent=allies.filter(a=>a.alive).length+' / '+allies.length}
-let last=performance.now();function tick(){requestAnimationFrame(tick);const now=performance.now();if(now-last<1000/45)return;last=now;const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks(player);updateDayNight();updatePlayer(dt);for(const a of allies)if(a.alive)a.group.visible=true;updateSurvivors(dt);updateRake(dt);for(const a of allies)if(a.alive)applyActorGravity(a.group,dt);if(rake)applyActorGravity(rake,dt,rake.userData.groundOffset||0);if(rakeMixer)rakeMixer.update(dt);if(noticeTimer>0){noticeTimer-=dt;if(noticeTimer<=0)$('notice').style.display='none'}if(!nightPhase)$('threat').textContent='DORMANT';updateHUD()}renderer.render(scene,camera)}
+let last=performance.now();function tick(){requestAnimationFrame(tick);const now=performance.now();if(now-last<1000/45)return;last=now;const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks(player);updateDayNight();updatePlayer(dt);for(const a of allies)if(a.alive)a.group.visible=true;updateSurvivors(dt);updateRake(dt);updateNavRayGizmos();for(const a of allies)if(a.alive)applyActorGravity(a.group,dt);if(rake)applyActorGravity(rake,dt,rake.userData.groundOffset||0);if(rakeMixer)rakeMixer.update(dt);if(noticeTimer>0){noticeTimer-=dt;if(noticeTimer<=0)$('notice').style.display='none'}if(!nightPhase)$('threat').textContent='DORMANT';updateHUD()}renderer.render(scene,camera)}
 updateChunks(player);camera.position.set(0,1.7,14);tick();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
