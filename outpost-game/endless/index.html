@@ -410,63 +410,35 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  const directX=tx/targetDistance,directZ=tz/targetDistance,directBlocked=vectorNodePathBlocked(p,target,field.shapes,r*.95);
  let steerX=directX,steerZ=directZ,activeNodes=0,pathLength=0,nextNode=null,route=[];
  if(directBlocked){
-  const nodes=field.nodes||[],count=nodes.length;
-  // Build a local visibility graph: edges connect nearby floor samples only when the segment is clear.
-  const adjacency=Array.from({length:count},()=>[]);
-  const edgeLimit=4.25;
-  for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){
-   const a=nodes[i],b=nodes[j],dx=b.x-a.x,dz=b.z-a.z,d=Math.hypot(dx,dz);
-   if(d>.08&&d<=edgeLimit&&!vectorNodePathBlocked(a,b,field.shapes,r*.72)){
-    adjacency[i].push([j,d]);adjacency[j].push([i,d]);
-   }
-  }
-  let start=-1,startDistance=Infinity;
-  for(let i=0;i<count;i++){
-   const n=nodes[i],d=Math.hypot(n.x-p.x,n.z-p.z);
-   if(d<startDistance&&d<=4.8&&!vectorNodePathBlocked(p,n,field.shapes,r*.72)){start=i;startDistance=d}
-  }
-  if(start>=0&&count){
-   const dist=new Array(count).fill(Infinity),prev=new Array(count).fill(-1),used=new Array(count).fill(false);dist[start]=0;
-   for(let pass=0;pass<count;pass++){
-    let u=-1,best=Infinity;
-    for(let i=0;i<count;i++)if(!used[i]&&dist[i]<best){best=dist[i];u=i}
-    if(u<0)break;used[u]=true;
-    for(const [v,cost] of adjacency[u])if(dist[u]+cost<dist[v]){dist[v]=dist[u]+cost;prev[v]=u}
-   }
-   let goal=-1,goalScore=Infinity;
-   for(let i=0;i<count;i++){
-    if(!Number.isFinite(dist[i])||i===start)continue;
-    const n=nodes[i],toTarget=Math.hypot(target.x-n.x,target.z-n.z);
-    const targetClear=!vectorNodePathBlocked(n,target,field.shapes,r*.72);
-    const progress=targetDistance-toTarget;
-    if(progress<=.18)continue;
-    const score=toTarget+(targetClear?-2.5:0)+dist[i]*.025;
-    if(score<goalScore){goalScore=score;goal=i}
-   }
-   if(goal>=0){
-    let cursor=goal,guard=0;while(cursor>=0&&guard++<=count){route.push(cursor);if(cursor===start)break;cursor=prev[cursor]}
-    if(route[route.length-1]===start){
-     route.reverse();pathLength=route.length;
-     let hop=1;while(hop<route.length-1&&Math.hypot(nodes[route[hop]].x-p.x,nodes[route[hop]].z-p.z)<.48)hop++;
-     nextNode=nodes[route[hop]];
+  const nodes=field.nodes||[],count=nodes.length,now=performance.now();
+  let cache=ud._vectorNodeRouteCache;
+  const targetShift=cache?Math.hypot(target.x-cache.targetX,target.z-cache.targetZ):Infinity;
+  const reached=cache?.nextNode?Math.hypot(cache.nextNode.x-p.x,cache.nextNode.z-p.z)<.55:true;
+  if(!cache||cache.field!==field||now-cache.time>180||targetShift>.7||reached||Math.hypot(p.x-cache.actorX,p.z-cache.actorZ)>1.15){
+   if(!field._vectorNodeAdjacency){
+    const adjacency=Array.from({length:count},()=>[]),edgeLimit=4.25;
+    for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){
+     const a=nodes[i],b=nodes[j],dx=b.x-a.x,dz=b.z-a.z,d=Math.hypot(dx,dz);
+     if(d>.08&&d<=edgeLimit&&!vectorNodePathBlocked(a,b,field.shapes,r*.72)){adjacency[i].push([j,d]);adjacency[j].push([i,d])}
     }
+    field._vectorNodeAdjacency=adjacency;
    }
-  }
-  if(nextNode){
-   const dx=nextNode.x-p.x,dz=nextNode.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;activeNodes=route.length;
-  }else{
-   // If no connected route exists yet, step to the closest reachable sample that makes progress.
-   let best=null,bestScore=Infinity;
-   for(const n of nodes){
-    const d=Math.hypot(n.x-p.x,n.z-p.z),progress=targetDistance-Math.hypot(target.x-n.x,target.z-n.z);
-    if(d<.12||d>4.8||progress<=.18||vectorNodePathBlocked(p,n,field.shapes,r*.72))continue;
-    const score=d-Math.min(progress,4)*.25;if(score<bestScore){bestScore=score;best=n}
+   const adjacency=field._vectorNodeAdjacency;
+   let start=-1,startDistance=Infinity;
+   for(let i=0;i<count;i++){const n=nodes[i],d=Math.hypot(n.x-p.x,n.z-p.z);if(d<startDistance&&d<=4.8&&!vectorNodePathBlocked(p,n.position,field.shapes,r*.72)){start=i;startDistance=d}}
+   let nextNode=null,routeLength=0;
+   if(start>=0&&count){
+    const dist=new Array(count).fill(Infinity),prev=new Array(count).fill(-1),used=new Array(count).fill(false);dist[start]=0;
+    for(let pass=0;pass<count;pass++){let u=-1,best=Infinity;for(let i=0;i<count;i++)if(!used[i]&&dist[i]<best){best=dist[i];u=i}if(u<0)break;used[u]=true;for(const [v,cost] of adjacency[u])if(dist[u]+cost<dist[v]){dist[v]=dist[u]+cost;prev[v]=u}}
+    let goal=-1,goalScore=Infinity;
+    for(let i=0;i<count;i++){if(!Number.isFinite(dist[i])||i===start)continue;const n=nodes[i],toTarget=Math.hypot(target.x-n.x,target.z-n.z),targetClear=!vectorNodePathBlocked(n.position,target,field.shapes,r*.72),progress=targetDistance-toTarget;if(progress<=.18)continue;const score=toTarget+(targetClear?-2.5:0)+dist[i]*.025;if(score<goalScore){goalScore=score;goal=i}}
+    if(goal>=0){const route=[];let cursor=goal,guard=0;while(cursor>=0&&guard++<=count){route.push(cursor);if(cursor===start)break;cursor=prev[cursor]}if(route[route.length-1]===start){route.reverse();routeLength=route.length;let hop=1;while(hop<route.length-1&&Math.hypot(nodes[route[hop]].x-p.x,nodes[route[hop]].z-p.z)<.48)hop++;nextNode=nodes[route[hop]]}}
    }
-   if(best){const dx=best.x-p.x,dz=best.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;nextNode=best;activeNodes=1}
+   if(!nextNode){let best=null,bestScore=Infinity;for(const n of nodes){const d=Math.hypot(n.x-p.x,n.z-p.z),progress=targetDistance-Math.hypot(target.x-n.x,target.z-n.z);if(d<.12||d>4.8||progress<=.18||vectorNodePathBlocked(p,n.position,field.shapes,r*.72))continue;const score=d-Math.min(progress,4)*.25;if(score<bestScore){bestScore=score;best=n}}nextNode=best;routeLength=best?1:0}
+   if(nextNode)for(const n of nodes){const dx=nextNode.x-n.x,dz=nextNode.z-n.z,len=Math.hypot(dx,dz)||1;n.dx=dx/len;n.dz=dz/len}
+   cache=ud._vectorNodeRouteCache={field,time:now,targetX:target.x,targetZ:target.z,actorX:p.x,actorZ:p.z,nextNode,routeLength};
   }
-  if(nextNode){
-   for(const n of field.nodes){const dx=nextNode.x-n.x,dz=nextNode.z-n.z,len=Math.hypot(dx,dz)||1;n.dx=dx/len;n.dz=dz/len}
-  }
+  if(cache?.nextNode){const dx=cache.nextNode.x-p.x,dz=cache.nextNode.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;nextNode=cache.nextNode;activeNodes=cache.routeLength;pathLength=cache.routeLength}
  }
  const waypointDistance=nextNode?Math.hypot(nextNode.x-p.x,nextNode.z-p.z):targetDistance;
  const step=Math.min(Math.max(0,speed)*dt,waypointDistance),beforeX=p.x,beforeZ=p.z;
