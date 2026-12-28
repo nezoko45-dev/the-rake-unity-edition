@@ -294,14 +294,14 @@ function vector3SampleNavMeshBuild(actor,target,records,radius){
  const p=actor.position,shapes=vectorNodeShapes(records),padding=Math.max(.12,(Number(radius)||.4)*.95),nodes=[],seen=new Set();
  const add=(x,y,z,kind)=>{
   const key=Math.round(x*100)+':'+Math.round(y*100)+':'+Math.round(z*100);
-  if(seen.has(key)||vectorNodePointBlocked(x,z,shapes,.035))return;
+  if(seen.has(key)||Math.hypot(x-p.x,z-p.z)>8.05||vectorNodePointBlocked(x,z,shapes,.035))return;
   seen.add(key);
   const position=new THREE.Vector3(x,Number.isFinite(y)?y:p.y,z);
   const tx=target.x-x,tz=target.z-z,tl=Math.hypot(tx,tz)||1;
   nodes.push({position,x:position.x,y:position.y,z:position.z,kind,dx:tx/tl,dz:tz/tl});
  };
  // 25 floor samples cover a 16-by-16-unit patch centered on the NPC.
- for(let iz=0;iz<5;iz++)for(let ix=0;ix<5;ix++)add(p.x+(ix-2)*4,p.y,p.z+(iz-2)*4,'floor');
+ for(let iz=0;iz<5;iz++)for(let ix=0;ix<5;ix++)add(p.x+(ix-2)*2.8,p.y,p.z+(iz-2)*2.8,'floor');
  // Add Vector3 samples around every nearby obstacle's expanded cutout perimeter.
  for(const s of shapes){
   if(Math.hypot(s.x-p.x,s.z-p.z)>13)continue;
