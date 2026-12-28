@@ -260,7 +260,6 @@ function moveWithObjectAudio(actor,target,speed,dt,records,radius,moveStep){
    if(source.level>.015)source.lastAudibleAt=now;
   }
   if(dist<=24&&source&&source.level>.015)heard.set(o,{x,z,radius:Math.max(.5,Number(o.r)||.8),time:now,level:source.level});
-  else if(dist<=24&&source&&heard.has(o)){const prior=heard.get(o);prior.level=Math.max(0,prior.level*(1-(now-prior.time)/420));}
  }
  for(const [obstacle,event] of heard){
   const ox=event.x-p.x,oz=event.z-p.z,dist=Math.hypot(ox,oz),age=now-event.time;
@@ -270,7 +269,7 @@ function moveWithObjectAudio(actor,target,speed,dt,records,radius,moveStep){
   if(forward<-.5||forward>range||lateral>event.radius+radius+3)continue;
   const awayX=-ox/dist,awayZ=-oz/dist;let side=sides.get(obstacle);
   if(!side){const tangentX=-awayZ,tangentZ=awayX;side=tangentX*gx+tangentZ*gz>=0?1:-1;sides.set(obstacle,side)}
-  const tangentX=-awayZ*side,tangentZ=awayX*side,proximity=Math.max(0,1-dist/(event.radius+radius+9)),weight=proximity*event.level;
+  const tangentX=-awayZ*side,tangentZ=awayX*side,proximity=Math.max(0,1-dist/(event.radius+radius+9)),fade=Math.max(0,1-age/420),weight=proximity*event.level*fade;
   gx+=tangentX*1.15*weight+awayX*.22*weight;gz+=tangentZ*1.15*weight+awayZ*.22*weight;avoidance+=weight;
  }
  const length=Math.hypot(gx,gz)||1;gx/=length;gz/=length;
