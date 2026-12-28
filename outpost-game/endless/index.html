@@ -301,31 +301,29 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  const length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
  const step=Math.min(Math.max(0,speed)*dt,distance);if(step>1e-6)moveStep(steerX*step,steerZ*step);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,centerClear:centerHit,coneHits:hitCount,rays};
+ ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,centerClear:centerHit,coneHits:hitCount,directionX:fx,directionZ:fz,rays};
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithNavmesh(actor,target,speed,dt,radius,moveStep);
 }
-const navRayGizmos=[];
-function makeNavRayGizmo(){
- const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x35ff82,transparent:true,opacity:.95,depthTest:false}));
- line.frustumCulled=false;line.renderOrder=20;debugGroup.add(line);return line;
+const navRayGizmos=[],navSenseCones=new Map();
+function makeNavSenseCone(){
+ const mesh=new THREE.Mesh(new THREE.ConeGeometry(1,1,24,1,true),new THREE.MeshBasicMaterial({color:0x35ff82,transparent:true,opacity:.19,wireframe:false,depthWrite:false,side:THREE.DoubleSide}));
+ mesh.frustumCulled=false;mesh.renderOrder=19;mesh.userData.nonCollidingSensor=true;debugGroup.add(mesh);return mesh;
 }
-function updateNavRayGizmo(line,x,z,topY,hit){
- const p=line.geometry.attributes.position;p.setXYZ(0,x,topY,z);p.setXYZ(1,x,-.015,z);p.needsUpdate=true;line.geometry.computeBoundingSphere();line.material.color.set(hit?0x35ff82:0xff4055);
-}
-function drawSampleBridgeDebug(){const visible=!!window.__fovShow;if(navmesh?.material)navmesh.material.opacity=visible ? 0.3 : 0;debugGroup.visible=visible}
+function drawSampleBridgeDebug(){const visible=!!window.__fovShow;if(navmesh?.material)navmesh.material.opacity=visible?0.3:0;debugGroup.visible=visible}
 function updateNavRayGizmos(){
- const actors=[...allies.filter(a=>a.alive).map(a=>a.group),...(rake?[rake]:[])],rayCount=7;
- while(navRayGizmos.length<actors.length*rayCount)navRayGizmos.push(makeNavRayGizmo());
- for(let i=0;i<navRayGizmos.length;i++){
-  const line=navRayGizmos[i],actor=actors[Math.floor(i/rayCount)],rayIndex=i%rayCount,ray=actor?.userData?._navmeshNavigation?.rays?.[rayIndex];
-  if(!ray){line.visible=false;continue}
-  line.visible=true;const p=line.geometry.attributes.position;
-  p.setXYZ(0,ray.originX,ray.originY,ray.originZ);p.setXYZ(1,ray.x,ray.y,ray.z);p.needsUpdate=true;line.geometry.computeBoundingSphere();
-  line.material.color.set(ray.hit?0x35ff82:0xff4055);
+ const actors=[...allies.filter(a=>a.alive).map(a=>a.group),...(rake?[rake]:[])],active=new Set(actors);
+ for(const [actor,cone] of navSenseCones){if(!active.has(actor)){cone.visible=false;continue}
+  const data=actor.userData?._navmeshNavigation;if(!data?.rays?.length){cone.visible=false;continue}
+  const p=actor.position,dx=data.directionX??0,dz=data.directionZ??1,len=Math.hypot(dx,dz)||1;
+  cone.visible=true;cone.position.set(p.x+dx/len*3.0,p.y+1.35-2.0,p.z+dz/len*3.0);
+  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(dx/len,-.62,dz/len).normalize());
+  cone.scale.set(2.8,5.8,2.8);
+  cone.material.color.set(data.coneHits>=6?0x35ff82:0xff4055);
  }
+ for(const actor of actors)if(!navSenseCones.has(actor))navSenseCones.set(actor,makeNavSenseCone());
 }
 function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
