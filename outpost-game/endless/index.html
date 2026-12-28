@@ -396,15 +396,18 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),now=performance.now();
  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
  vectorNodeUpdateSideLocks(actor,p,target,records,r);
- const old=ud._vectorNodeField,tx=target.x-(old?.targetX??Infinity),tz=target.z-(old?.targetZ??Infinity);
- const sequence=ud._vectorNodeSequence;
- const targetChanged=old&&Math.hypot(tx,tz)>1.5;
- if(!old||targetChanged||old.obstacleCount!==(records||[]).length){
+ const old=ud._vectorNodeField;
+ // Build node positions once per actor. Keep their world-space Vector3 coordinates fixed;
+ // moving targets and changing obstacle lists must never drag/reseed the existing nodes.
+ if(!old){
   ud._vectorNodeField=vector3SampleNavMeshBuild(actor,target,records,r);
   ud._vectorNodeField.originX=p.x;ud._vectorNodeField.originZ=p.z;
   ud._vectorNodeSequence={nodes:vector3SampleNavMeshBuildSequence(ud._vectorNodeField,actor),index:0};
  }
  const field=ud._vectorNodeField,route=ud._vectorNodeSequence;
+ // Refresh collision metadata only; the sampled node positions and sequence stay unchanged.
+ field.shapes=vectorNodeShapes(records);
+ field.obstacleCount=(records||[]).length;
  let waypoint=null;
  while(route&&route.index<route.nodes.length){
   const candidate=route.nodes[route.index];
