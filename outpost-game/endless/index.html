@@ -408,6 +408,32 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  // Refresh collision metadata only; the sampled node positions and sequence stay unchanged.
  field.shapes=vectorNodeShapes(records);
  field.obstacleCount=(records||[]).length;
+ const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(targetDistance<.06){ud._vectorNodeNavigation={active:false,arrived:true,mode:'direct-target',nodeCount:field.nodes.length};return false}
+ const directBlocked=vectorNodePathBlocked(p,target,field.shapes,r*.95);
+ if(!directBlocked){
+  // Clear line to target: ignore navigation nodes and pursue the target directly.
+  ud._vectorNodeDetouring=false;
+  const dirX=(target.x-p.x)/targetDistance,dirZ=(target.z-p.z)/targetDistance;
+  const step=Math.min(Math.max(0,speed)*dt,targetDistance),beforeX=p.x,beforeZ=p.z;
+  if(step>1e-6)moveStep(dirX*step,dirZ*step);
+  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+  if(actor.rotation)actor.rotation.y=Math.atan2(dirX,dirZ);
+  ud._vectorNodeNavigation={active:moved>.001,mode:'direct-target',directBlocked:false,nodeCount:field.nodes.length,stuck:moved<=.001};
+  return moved>.001;
+ }
+ // Only enter node-following mode when the direct target path is obstructed.
+ if(!ud._vectorNodeDetouring){
+  ud._vectorNodeDetouring=true;
+  if(route?.nodes?.length){
+   let nearest=0,nearestDistance=Infinity;
+   for(let i=0;i<route.nodes.length;i++){
+    const n=route.nodes[i],d=Math.hypot(n.x-p.x,n.z-p.z);
+    if(d<nearestDistance){nearestDistance=d;nearest=i}
+   }
+   route.index=nearest;
+  }
+ }
  let waypoint=null;
  while(route&&route.index<route.nodes.length){
   const candidate=route.nodes[route.index];
@@ -417,16 +443,13 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  if(!waypoint)waypoint=vector3SampleNavMeshWaypoint(field,actor,target,records,r);
  if(!waypoint)return false;
  if(window.__fovShow)drawSampleBridgeDebug();
- const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
- if(targetDistance<.06){ud._vectorNodeNavigation={active:false,arrived:true,mode:'vector3-sampled-navmesh',nodeCount:field.nodes.length};return false}
  let wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
- if((!route||route.index>=route.nodes.length)&&targetDistance<1.15&&!vectorNodePathBlocked(p,target,field.shapes,r*.95)){wx=target.x-p.x;wz=target.z-p.z;wl=targetDistance}
  if(wl<1e-5)return false;
  const dirX=wx/wl,dirZ=wz/wl,step=Math.min(Math.max(0,speed)*dt,wl),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(dirX*step,dirZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(dirX,dirZ);
- ud._vectorNodeNavigation={active:moved>.001,mode:'vector3-sampled-navmesh',nodeCount:field.nodes.length,floorSamples:25,cutoutSamples:field.nodes.filter(n=>n.kind==='cutout').length,waypoint:waypoint.kind,sequenceIndex:route?.index??0,sequenceLength:route?.nodes?.length??0,stuck:moved<=.001};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'vector3-obstacle-detour',directBlocked:true,nodeCount:field.nodes.length,floorSamples:25,cutoutSamples:field.nodes.filter(n=>n.kind==='cutout').length,waypoint:waypoint.kind,sequenceIndex:route?.index??0,sequenceLength:route?.nodes?.length??0,stuck:moved<=.001};
  return moved>.001;
 }
 
