@@ -267,10 +267,9 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
   }
   if(!side)side=((Math.sin((p.x+17.31)*12.9898+(p.z-4.7)*78.233)>=0)?1:-1);
   sideLock={side,clearFrames:0,steerScale:Math.min(2.1,1+chosenOffset/Math.max(1,offset)*.22)};ud._navmeshSideLock=sideLock;
-  sideLock={side,clearFrames:0};ud._navmeshSideLock=sideLock;
  }
  if(sideLock){
-  const side=sideLock.side,sideStrength=centerClear?.62:1.45;
+  const side=sideLock.side,sideStrength=(centerClear ? 0.62 : 1.45)*(sideLock.steerScale||1);
   steerX=fx+leftX*side*sideStrength;steerZ=fz+leftZ*side*sideStrength;avoiding=true;
  }
  const length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
