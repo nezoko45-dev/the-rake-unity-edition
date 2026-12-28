@@ -450,7 +450,7 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  return moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep);
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return moveWithNavmesh(actor,target,speed,dt,radius,moveStep);
+ return moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep);
 }
 let globalVectorGizmoKey='',globalVectorGizmoArrows=[];
 function getGlobalVectorGizmoActors(){
