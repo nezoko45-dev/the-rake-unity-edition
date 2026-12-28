@@ -224,14 +224,15 @@ function setPannerPosition(panner,x,y,z){
 function ensureObjectAudioSource(obstacle){
  if(!objectAudioContext||!objectSoundUrl||obstacle._objectAudio)return obstacle._objectAudio||null;
  const audio=new Audio(objectSoundUrl);audio.preload='auto';audio.volume=.22;
- const source=objectAudioContext.createMediaElementSource(audio),panner=objectAudioContext.createPanner();
+ const source=objectAudioContext.createMediaElementSource(audio),analyser=objectAudioContext.createAnalyser(),panner=objectAudioContext.createPanner();
+ analyser.fftSize=256;analyser.smoothingTimeConstant=.18;
  panner.panningModel='HRTF';panner.distanceModel='linear';panner.refDistance=1;panner.maxDistance=24;panner.rolloffFactor=1;panner.coneInnerAngle=360;panner.coneOuterAngle=360;
- source.connect(panner);panner.connect(objectAudioContext.destination);
- obstacle._objectAudio={audio,source,panner,lastPulse:0};return obstacle._objectAudio;
+ source.connect(analyser);analyser.connect(panner);panner.connect(objectAudioContext.destination);
+ obstacle._objectAudio={audio,source,analyser,panner,lastPulse:0,lastAudibleAt:0,level:0,samples:new Uint8Array(analyser.fftSize)};return obstacle._objectAudio;
 }
 function disposeObjectAudio(obstacle){
  const a=obstacle?._objectAudio;if(!a)return;
- try{a.audio.pause();a.audio.src='';a.source.disconnect();a.panner.disconnect()}catch{}
+ try{a.audio.pause();a.audio.src='';a.source.disconnect();a.analyser?.disconnect();a.panner.disconnect()}catch{}
  delete obstacle._objectAudio;
 }
 function updateAudioListener(){
@@ -251,18 +252,25 @@ function moveWithObjectAudio(actor,target,speed,dt,records,radius,moveStep){
   if(source){
    setPannerPosition(source.panner,x,1.1,z);
    if(now-source.lastPulse>=1750){source.lastPulse=now;source.audio.currentTime=0;source.audio.play().catch(()=>{})}
+   source.analyser.getByteTimeDomainData(source.samples);
+   let sum=0;for(let i=0;i<source.samples.length;i++){const sample=(source.samples[i]-128)/128;sum+=sample*sample}
+   const rms=Math.sqrt(sum/source.samples.length);
+   const threshold=.012;
+   source.level=rms>threshold?Math.min(1,(rms-threshold)/.055):0;
+   if(source.level>.015)source.lastAudibleAt=now;
   }
-  if(dist<=24&&source&&now-source.lastPulse<2350)heard.set(o,{x,z,radius:Math.max(.5,Number(o.r)||.8),time:source.lastPulse});
+  if(dist<=24&&source&&source.level>.015)heard.set(o,{x,z,radius:Math.max(.5,Number(o.r)||.8),time:now,level:source.level});
+  else if(dist<=24&&source&&heard.has(o)){const prior=heard.get(o);prior.level=Math.max(0,prior.level*(1-(now-prior.time)/420));}
  }
  for(const [obstacle,event] of heard){
   const ox=event.x-p.x,oz=event.z-p.z,dist=Math.hypot(ox,oz),age=now-event.time;
-  if(age>2350||dist>30){heard.delete(obstacle);sides.delete(obstacle);continue}
+  if(age>420||dist>30||event.level<=.015){heard.delete(obstacle);sides.delete(obstacle);continue}
   if(dist<.001)continue;
   const forward=ox*gx+oz*gz,lateral=Math.abs(ox*gz-oz*gx),range=event.radius+radius+5;
   if(forward<-.5||forward>range||lateral>event.radius+radius+3)continue;
   const awayX=-ox/dist,awayZ=-oz/dist;let side=sides.get(obstacle);
   if(!side){const tangentX=-awayZ,tangentZ=awayX;side=tangentX*gx+tangentZ*gz>=0?1:-1;sides.set(obstacle,side)}
-  const tangentX=-awayZ*side,tangentZ=awayX*side,weight=Math.max(.35,1-dist/(event.radius+radius+9));
+  const tangentX=-awayZ*side,tangentZ=awayX*side,proximity=Math.max(0,1-dist/(event.radius+radius+9)),weight=proximity*event.level;
   gx+=tangentX*1.15*weight+awayX*.22*weight;gz+=tangentZ*1.15*weight+awayZ*.22*weight;avoidance+=weight;
  }
  const length=Math.hypot(gx,gz)||1;gx/=length;gz/=length;
