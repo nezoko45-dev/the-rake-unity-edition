@@ -268,28 +268,40 @@ function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  const p=actor.position,ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.06){ud._navmeshNavigation={active:false,arrived:true,side:null,rays:[]};return false}
  const fx=dx/distance,fz=dz/distance,leftX=-fz,leftZ=fx;
- const rayOrigin=new THREE.Vector3(p.x,p.y+1.35,p.z),rayDirection=new THREE.Vector3(fx,-.5,fz).normalize();
- navmeshRaycaster.set(rayOrigin,rayDirection);navmeshRaycaster.near=0;navmeshRaycaster.far=Math.max(8,Math.max(1.7,radius*2.8+1.1)*3.2);
- const hit=navmesh?navmeshRaycaster.intersectObject(navmesh,false)[0]||null:null;
- const rayEnd=hit?hit.point:rayOrigin.clone().addScaledVector(rayDirection,navmeshRaycaster.far);
+ const rayOrigin=new THREE.Vector3(p.x,p.y+1.35,p.z),fanOffsets=[-.78,-.52,-.26,0,.26,.52,.78],rays=[];
+ let hitCount=0,leftHits=0,rightHits=0,centerHit=false;
+ navmeshRaycaster.near=0;navmeshRaycaster.far=Math.max(8,Math.max(1.7,radius*2.8+1.1)*3.2);
+ for(let i=0;i<fanOffsets.length;i++){
+  const offset=fanOffsets[i],direction=new THREE.Vector3(fx+leftX*offset,-.62,fz+leftZ*offset).normalize();
+  navmeshRaycaster.set(rayOrigin,direction);
+  const hit=navmesh?navmeshRaycaster.intersectObject(navmesh,false)[0]||null:null;
+  const point=hit?hit.point:rayOrigin.clone().addScaledVector(direction,navmeshRaycaster.far);
+  if(hit){hitCount++;if(i<3)leftHits++;else if(i>3)rightHits++;if(i===3)centerHit=true}
+  rays.push({x:point.x,y:point.y,z:point.z,originX:rayOrigin.x,originY:rayOrigin.y,originZ:rayOrigin.z,hit:!!hit});
+ }
  let sideLock=ud._navmeshSideLock||null;
+ const coneClear=hitCount>=6&&centerHit;
  if(sideLock){
-  if(hit)sideLock.clearFrames=(sideLock.clearFrames||0)+1;else sideLock.clearFrames=0;
+  if(coneClear)sideLock.clearFrames=(sideLock.clearFrames||0)+1;else sideLock.clearFrames=0;
   if(sideLock.clearFrames>=3){sideLock=null;delete ud._navmeshSideLock}
  }
  let steerX=fx,steerZ=fz,avoiding=false;
- if(!hit&&!sideLock){
-  const side=(Math.sin((p.x+17.31)*12.9898+(p.z-4.7)*78.233)>=0)?1:-1;
+ if((!centerHit||hitCount<=5)&&!sideLock){
+  let side;
+  if(leftHits>rightHits)side=1;
+  else if(rightHits>leftHits)side=-1;
+  else side=(Math.sin((p.x+17.31)*12.9898+(p.z-4.7)*78.233)>=0)?1:-1;
   sideLock={side,clearFrames:0,steerScale:1};ud._navmeshSideLock=sideLock;
  }
  if(sideLock){
-  const side=sideLock.side,sideStrength=(hit?.62:1.45)*(sideLock.steerScale||1);
+  const side=sideLock.side,missing=fanOffsets.length-hitCount;
+  const sideStrength=(.75+missing*.13)*(sideLock.steerScale||1);
   steerX=fx+leftX*side*sideStrength;steerZ=fz+leftZ*side*sideStrength;avoiding=true;
  }
  const length=Math.hypot(steerX,steerZ)||1;steerX/=length;steerZ/=length;
  const step=Math.min(Math.max(0,speed)*dt,distance);if(step>1e-6)moveStep(steerX*step,steerZ*step);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,centerClear:!!hit,rays:[{x:rayEnd.x,y:rayEnd.y,z:rayEnd.z,originX:rayOrigin.x,originY:rayOrigin.y,originZ:rayOrigin.z,hit:!!hit}]};
+ ud._navmeshNavigation={active:true,arrived:false,side:sideLock?.side||0,avoiding,centerClear:centerHit,coneHits:hitCount,rays};
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
@@ -305,9 +317,15 @@ function updateNavRayGizmo(line,x,z,topY,hit){
 }
 function drawSampleBridgeDebug(){const visible=!!window.__fovShow;if(navmesh?.material)navmesh.material.opacity=visible ? 0.3 : 0;debugGroup.visible=visible}
 function updateNavRayGizmos(){
- const actors=[...allies.filter(a=>a.alive).map(a=>a.group),...(rake?[rake]:[])];
- while(navRayGizmos.length<actors.length)navRayGizmos.push(makeNavRayGizmo());
- for(let i=0;i<navRayGizmos.length;i++){const line=navRayGizmos[i],actor=actors[i];if(!actor){line.visible=false;continue}const ray=actor.userData?._navmeshNavigation?.rays?.[0];if(!ray){line.visible=false;continue}line.visible=true;const p=line.geometry.attributes.position;p.setXYZ(0,ray.originX,ray.originY,ray.originZ);p.setXYZ(1,ray.x,ray.y,ray.z);p.needsUpdate=true;line.geometry.computeBoundingSphere();line.material.color.set(ray.hit?0x35ff82:0xff4055)}
+ const actors=[...allies.filter(a=>a.alive).map(a=>a.group),...(rake?[rake]:[])],rayCount=7;
+ while(navRayGizmos.length<actors.length*rayCount)navRayGizmos.push(makeNavRayGizmo());
+ for(let i=0;i<navRayGizmos.length;i++){
+  const line=navRayGizmos[i],actor=actors[Math.floor(i/rayCount)],rayIndex=i%rayCount,ray=actor?.userData?._navmeshNavigation?.rays?.[rayIndex];
+  if(!ray){line.visible=false;continue}
+  line.visible=true;const p=line.geometry.attributes.position;
+  p.setXYZ(0,ray.originX,ray.originY,ray.originZ);p.setXYZ(1,ray.x,ray.y,ray.z);p.needsUpdate=true;line.geometry.computeBoundingSphere();
+  line.material.color.set(ray.hit?0x35ff82:0xff4055);
+ }
 }
 function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
