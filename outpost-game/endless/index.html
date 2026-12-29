@@ -483,7 +483,6 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4);
  const tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
- // Approximate obstacle footprints from the existing collision records.
  const shapes=(records||[]).map(o=>{
   const raw=o?.bounds||o?.key||o;
   const x=Number(raw?.x??o?.x??((raw?.minX+raw?.maxX)*.5));
@@ -519,10 +518,13 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   }
   return true;
  }
- const goal=ud._lastVisibleTargetPosition||{x:tx,y:Number(target.y)||p.y,z:tz};
+ // Keep the last visible point as memory, but route around the currently blocking object
+ // toward the target's registered position so hidden/spawned targets can be reacquired.
+ const goal={x:tx,z:tz};
+ ud._lastVisibleTargetPosition=ud._lastVisibleTargetPosition||{x:tx,y:Number(target.y)||p.y,z:tz};
  const blocker=lineBlocker(p.x,p.z,goal.x,goal.z);
  if(!blocker){
-  ud._lastKnownPositionNav={mode:'holding-last-seen-position',los:false};
+  ud._lastKnownPositionNav={mode:'holding-last-seen-position',los:false,snapshot:ud._lastVisibleTargetPosition};
   return false;
  }
  const obstacleKey=[blocker.x.toFixed(2),blocker.z.toFixed(2),blocker.r.toFixed(2)].join(':');
@@ -547,17 +549,16 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz),step=Math.min(Math.max(0,speed)*dt,d),gx=dx/d,gz=dz/d;
   if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
   if(step>1e-6)moveStep(gx*step,gz*step);
-  ud._lastKnownPositionNav={mode:'locked-side-detour',los:false,side:detour.side,obstacle:obstacleKey,waypoint:detour.index};
+  ud._lastKnownPositionNav={mode:'locked-side-detour',los:false,side:detour.side,obstacle:obstacleKey,waypoint:detour.index,snapshot:ud._lastVisibleTargetPosition};
   return true;
  }
- // The side route is complete; continue toward the frozen last-known position.
  const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
  if(d>.55){
   const step=Math.min(Math.max(0,speed)*dt,d),gx=dx/d,gz=dz/d;
   if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
   if(step>1e-6)moveStep(gx*step,gz*step);
  }
- ud._lastKnownPositionNav={mode:'past-obstacle-side',los:false,side:detour.side};
+ ud._lastKnownPositionNav={mode:'past-obstacle-side',los:false,side:detour.side,snapshot:ud._lastVisibleTargetPosition};
  return d>.55;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
