@@ -471,7 +471,10 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  }
  const length=Math.hypot(gx,gz)||1;gx/=length;gz/=length;
  const step=Math.min(Math.max(0,speed)*dt,distance);
- if(step>1e-6)moveStep(gx*step,gz*step);
+ if(step>1e-6){
+  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
+  moveStep(gx*step,gz*step);
+ }
  ud._soundBusNavigation={mode:'sound-event-steering',active:true,heard:heard.size,avoiding:avoidance>0};
  return true;
 }
