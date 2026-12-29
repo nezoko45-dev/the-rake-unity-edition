@@ -545,7 +545,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   let vx=nx*proximity*.9,vz=nz*proximity*.9;
   if(blocked&&route){
    const side=route.side;
-   const txg=-nz*side,tzg=nx*side;
+   const txg=nz*side,tzg=-nx*side;
    vx=nx*.42+txg*.95;
    vz=nz*.42+tzg*.95;
    signalStrength=Math.max(signalStrength,proximity);
