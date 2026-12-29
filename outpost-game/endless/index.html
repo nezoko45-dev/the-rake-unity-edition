@@ -514,7 +514,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  let route=ud._sideNavRoute;
  if(!blocker){
   route=null;ud._sideNavRoute=null;
- }else if(!route||route.blocker!==blocker.id||route.targetX!==tx||route.targetZ!==tz){
+ }else if(!route||route.blocker!==blocker.id){
   const alongExtent=Math.abs(dir.x)*blocker.hx+Math.abs(dir.z)*blocker.hz+pad+.45;
   const sideExtent=Math.abs(perp.x)*blocker.hx+Math.abs(perp.z)*blocker.hz+pad+.7;
   let best=null;
@@ -522,9 +522,10 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
    const lateral={x:perp.x*side*sideExtent,z:perp.z*side*sideExtent};
    const entry={x:blocker.x-dir.x*alongExtent+lateral.x,z:blocker.z-dir.z*alongExtent+lateral.z};
    const exit={x:blocker.x+dir.x*alongExtent+lateral.x,z:blocker.z+dir.z*alongExtent+lateral.z};
-   const clear=lineClear(p,entry,null)&&lineClear(entry,exit,null)&&lineClear(exit,{x:tx,z:tz},null);
+   const blockedSegments=[lineClear(p,entry,null),lineClear(entry,exit,null),lineClear(exit,{x:tx,z:tz},null)].filter(clear=>!clear).length;
    const cost=Math.hypot(entry.x-p.x,entry.z-p.z)+Math.hypot(exit.x-entry.x,exit.z-entry.z)+Math.hypot(tx-exit.x,tz-exit.z);
-   if(clear&&(!best||cost<best.cost))best={side,entry,exit,cost};
+   const score=cost+blockedSegments*(alongExtent+sideExtent)*5;
+   if(!best||score<best.score)best={side,entry,exit,cost,score};
   }
   if(!best){
    const side=dir.x* (blocker.z-p.z)-dir.z*(blocker.x-p.x)>=0?1:-1;
