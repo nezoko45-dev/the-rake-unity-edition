@@ -501,18 +501,26 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   if(hit)nodes.push({key,x:nx,y:hit.point.y,z:nz,position:hit.point.clone()});
  }
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._floorVectorNav={active:false,arrived:true,nodes:nodes.length};return false}
- const direct=clear(p.x,p.z,target.x,target.z);let waypoint=null;
- if(!direct){
+  if(distance<.65){ud._floorVectorNav={active:false,arrived:true,nodes:nodes.length};return false}
+  // Follow the best reachable floor Vector3 node on every movement step.
+  // Only switch to the target itself when close enough to finish the approach.
+  let waypoint=null,best=Infinity;
   const old=ud._floorVectorWaypoint;
-  if(old&&Math.hypot(old.x-p.x,old.z-p.z)>.65&&Math.hypot(old.x-p.x,old.z-p.z)<=reach&&clear(p.x,p.z,old.x,old.z)&&!blocked(old.x,old.z))waypoint={position:old.clone?old.clone():new THREE.Vector3(old.x,old.y,old.z),x:old.x,y:old.y,z:old.z};
-  if(!waypoint){let best=Infinity;for(const n of nodes){if(!clear(p.x,p.z,n.x,n.z))continue;const remain=Math.hypot(target.x-n.x,target.z-n.z),from=Math.hypot(n.x-p.x,n.z-p.z),score=remain+from*.22+(clear(n.x,n.z,target.x,target.z)?-2.5:0);if(score<best){best=score;waypoint=n}}}
-  if(!waypoint){ud._floorVectorNav={active:false,direct:false,nodes:nodes.length,stuck:true};}
- }
- const goal=direct?target:(waypoint?.position||target);
- // If floor sampling cannot produce a waypoint, keep moving toward the target.
- // The game's moveStep callback still applies its normal collision handling.
- if(!direct&&waypoint)ud._floorVectorWaypoint=waypoint.position.clone();
+  if(old&&Math.hypot(old.x-p.x,old.z-p.z)>.55&&Math.hypot(old.x-p.x,old.z-p.z)<=reach&&clear(p.x,p.z,old.x,old.z)&&!blocked(old.x,old.z)){
+   const remain=Math.hypot(target.x-old.x,target.z-old.z);
+   if(remain<distance-.08)waypoint={position:old.clone?old.clone():new THREE.Vector3(old.x,old.y,old.z),x:old.x,y:old.y,z:old.z};
+  }
+  if(!waypoint){
+   for(const n of nodes){
+    const from=Math.hypot(n.x-p.x,n.z-p.z),remain=Math.hypot(target.x-n.x,target.z-n.z);
+    if(from<.5||from>reach||remain>=distance-.08||blocked(n.x,n.z)||!clear(p.x,p.z,n.x,n.z))continue;
+    const score=remain+from*.16;
+    if(score<best){best=score;waypoint=n}
+   }
+  }
+  const useNode=!!waypoint;
+  const goal=useNode?waypoint.position:target;
+  if(useNode)ud._floorVectorWaypoint=waypoint.position.clone();else ud._floorVectorWaypoint=null;
  const wx=goal.x-p.x,wz=goal.z-p.z,len=Math.hypot(wx,wz)||1,gx=wx/len,gz=wz/len,step=Math.min(Math.max(0,speed)*dt,len);
  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);if(step>1e-6)moveStep(gx*step,gz*step);
  let group=window.__floorVectorDebugGroup;if(!group){group=new THREE.Group();group.name='Persistent 8-unit floor Vector3 nodes';scene.add(group);window.__floorVectorDebugGroup=group}
@@ -522,7 +530,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  while(dots.length<nodes.length){const dot=new THREE.Mesh(geom,mat);group.add(dot);dots.push(dot)}
  while(dots.length>nodes.length){const dot=dots.pop();group.remove(dot)}
  for(let i=0;i<nodes.length;i++){const n=nodes[i],dot=dots[i];dot.position.set(n.x,n.y+.12,n.z);dot.visible=true}
- ud._floorVectorNav={active:true,direct,nodes:nodes.length,waypoint:direct?null:{x:goal.x,y:goal.y,z:goal.z}};
+ ud._floorVectorNav={active:true,direct:!useNode,nodes:nodes.length,followingNode:useNode,waypoint:useNode?{x:goal.x,y:goal.y,z:goal.z}:null};
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
