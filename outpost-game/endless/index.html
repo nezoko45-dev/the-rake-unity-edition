@@ -476,6 +476,11 @@ function drawSampleBridgeDebug(){
    const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;
    const pos=n?.position;if(!pos||!Number.isFinite(pos.x)||!Number.isFinite(pos.y)||!Number.isFinite(pos.z))continue;
    const dot=new THREE.Mesh(assets.geometry,mat);dot.position.set(pos.x,pos.y,pos.z);group.add(dot);
+   if(Number.isFinite(n.dx)&&Number.isFinite(n.dz)&&Math.hypot(n.dx,n.dz)>.001){
+    const direction=new THREE.Vector3(n.dx,0,n.dz).normalize();
+    const arrow=new THREE.ArrowHelper(direction,new THREE.Vector3(pos.x,pos.y+.12,pos.z),2.4,n.kind==='single-wall-guidance'?0xffb347:0x43d9ff,.58,.3);
+    group.add(arrow);
+   }
   }
  }
  group.visible=true;
