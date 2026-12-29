@@ -478,86 +478,99 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  ud._soundBusNavigation={mode:'sound-event-steering',active:true,heard:heard.size,avoiding:avoidance>0};
  return true;
 }
+function vector3SampleNavMeshFloorMeshes(){
+ const cache=window.__vector3FloorMeshCache||(window.__vector3FloorMeshCache={at:0,version:0,meshes:[]});
+ const now=performance.now();
+ if(now-cache.at>1400||!cache.meshes.length){
+  cache.meshes.length=0;
+  scene.traverse(o=>{if(o.isMesh&&(o.userData?.walkableFloor||o.userData?.recastWalkable))cache.meshes.push(o)});
+  cache.at=now;cache.version++;
+ }
+ return cache;
+}
+function vector3SampleNavMeshNodeDirection(position,target,records,radius,sideLocks){
+ const dx=target.x-position.x,dz=target.z-position.z,len=Math.hypot(dx,dz);
+ if(len<.001)return new THREE.Vector3(0,0,0);
+ const directX=dx/len,directZ=dz/len;
+ const blocker=vectorNodeFindBlocker(position,target,records,radius);
+ if(!blocker)return new THREE.Vector3(directX,0,directZ);
+ const key=String(blocker.identity);
+ let side=sideLocks.get(key);
+ let route=vectorNodeBuildRoute(position,target,blocker,radius,side??null);
+ if(route&&!side){side=route.side;sideLocks.set(key,side)}
+ if(route){
+  const progress=(position.x-route.center.x)*route.fx+(position.z-route.center.z)*route.fz;
+  let waypoint=target;
+  for(const point of route.nodes){
+   const pointProgress=(point.x-route.center.x)*route.fx+(point.z-route.center.z)*route.fz;
+   if(pointProgress>progress+.45){waypoint=point;break}
+  }
+  const wx=waypoint.x-position.x,wz=waypoint.z-position.z,wl=Math.hypot(wx,wz);
+  if(wl>.001)return new THREE.Vector3(wx/wl,0,wz/wl);
+ }
+ if(side!==1&&side!==-1){side=blocker.side>=0?-1:1;sideLocks.set(key,side)}
+ let vx=blocker.fx*.28+blocker.lx*side*.96;
+ let vz=blocker.fz*.28+blocker.lz*side*.96;
+ const vl=Math.hypot(vx,vz)||1;
+ return new THREE.Vector3(vx/vl,0,vz/vl);
+}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={});
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
  const tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
- const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.001){actor.path=null;ud._cutoutSteeringState=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
- const targetDir={x:dx/distance,z:dz/distance};
- const pad=Math.max(.15,Number(radius)||.4),now=performance.now();
- const cutouts=[];
- for(const record of records||[]){
-  if(!record)continue;
-  const raw=record.bounds||(record.key&&typeof record.key==='object'?record.key:null)||record;
-  const x=Number.isFinite(raw.x)?raw.x:Number(record.x),z=Number.isFinite(raw.z)?raw.z:Number(record.z);
-  let hx=Number.isFinite(raw.minX)&&Number.isFinite(raw.maxX)?(raw.maxX-raw.minX)*.5:Number.isFinite(raw.hx)?Math.abs(raw.hx):null;
-  let hz=Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ)?(raw.maxZ-raw.minZ)*.5:Number.isFinite(raw.hz)?Math.abs(raw.hz):null;
-  if(!Number.isFinite(x)||!Number.isFinite(z))continue;
-  if(hx===null||hz===null){const r=Math.max(.1,Number(record.r)||Number(raw.r)||.5);hx=r;hz=r;}
-  cutouts.push({x,z,hx:Math.max(.05,hx)+pad,hz:Math.max(.05,hz)+pad,id:record.key||raw});
+ const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz),now=performance.now();
+ if(distance<.06){
+  ud._vector3FloorNavMesh=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'idle',nodeCount:0};
+  actor.path=null;return false;
  }
- const inside=(x,z,c)=>Math.abs(x-c.x)<c.hx&&Math.abs(z-c.z)<c.hz;
- const segmentHits=(a,b,c)=>{
-  const steps=Math.max(4,Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.2));
-  for(let i=1;i<steps;i++){const t=i/steps;if(inside(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t,c))return true;}
-  return false;
- };
- let steerX=targetDir.x,steerZ=targetDir.z,activeCutouts=0,blockingCutouts=0;
- const state=ud._cutoutSteeringState||(ud._cutoutSteeringState={sides:Object.create(null)});
- const influence=Math.max(5,pad*11);
- for(const c of cutouts){
-  const qx=Math.max(c.x-c.hx,Math.min(p.x,c.x+c.hx));
-  const qz=Math.max(c.z-c.hz,Math.min(p.z,c.z+c.hz));
-  let nx=p.x-qx,nz=p.z-qz,n=Math.hypot(nx,nz);
-  const centerDist=Math.hypot(p.x-c.x,p.z-c.z);
-  const edgeDist=Math.max(0,centerDist-Math.hypot(c.hx,c.hz));
-  if(edgeDist>influence)continue;
-  if(n<.001){
-   const edges=[
-    {d:Math.abs(p.x-(c.x-c.hx)),x:-1,z:0},
-    {d:Math.abs((c.x+c.hx)-p.x),x:1,z:0},
-    {d:Math.abs(p.z-(c.z-c.hz)),x:0,z:-1},
-    {d:Math.abs((c.z+c.hz)-p.z),x:0,z:1}
-   ].sort((a,b)=>a.d-b.d);
-   nx=edges[0].x;nz=edges[0].z;n=1;
+ const floors=vector3SampleNavMeshFloorMeshes();
+ const shapes=vectorNodeShapes(records),floorVersion=floors.version;
+ let field=ud._vector3FloorNavMesh;
+ const movedSinceBuild=!field||Math.hypot(p.x-field.originX,p.z-field.originZ)>1.25;
+ const targetChanged=!field||Math.hypot(tx-field.targetX,tz-field.targetZ)>2.25;
+ const rebuild=!field||movedSinceBuild||targetChanged||now-field.builtAt>620||field.obstacleCount!==shapes.length||field.floorVersion!==floorVersion;
+ if(rebuild){
+  const sideLocks=ud._vector3NavSideLocks||(ud._vector3NavSideLocks=new Map());
+  if(field&&targetChanged)sideLocks.clear();
+  const nodes=[],spacing=1.75,extent=4,padding=Math.max(.12,r*.7);
+  for(let iz=-extent;iz<=extent;iz++)for(let ix=-extent;ix<=extent;ix++){
+   const x=p.x+ix*spacing,z=p.z+iz*spacing;
+   const floorPoint=vector3SampleNavMeshFloorPoint(x,z,actor,floors.meshes);
+   if(!floorPoint||vectorNodePointBlocked(floorPoint.x,floorPoint.z,shapes,padding,null,floorPoint.y))continue;
+   const position=floorPoint.clone();
+   const direction=vector3SampleNavMeshNodeDirection(position,target,records,r,sideLocks);
+   if(!Number.isFinite(direction.x)||!Number.isFinite(direction.z))continue;
+   nodes.push({position,x:position.x,y:position.y,z:position.z,direction,dx:direction.x,dy:0,dz:direction.z});
   }
-  nx/=n;nz/=n;
-  const blocked=segmentHits(p,{x:tx,z:tz},c);
-  const proximity=1-Math.min(1,edgeDist/influence);
-  let vx=nx*proximity*.55,vz=nz*proximity*.55;
-  if(blocked){
-   const key=String(c.id);
-   let side=state.sides[key];
-   if(side!==1&&side!==-1){
-    const cross=(tx-c.x)*(p.z-c.z)-(tz-c.z)*(p.x-c.x);
-    side=cross>=0?1:-1;
-    state.sides[key]=side;
-   }
-   const tangent={x:-nz*side,z:nx*side};
-   const tangentWeight=.95*proximity;
-   vx+=tangent.x*tangentWeight;vz+=tangent.z*tangentWeight;
-   blockingCutouts++;
-  }else if(edgeDist>influence*.8){
-   delete state.sides[String(c.id)];
-  }
-  const weight=proximity*proximity;
-  steerX+=vx*weight;steerZ+=vz*weight;activeCutouts++;
+  field=ud._vector3FloorNavMesh={nodes,originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,obstacleCount:shapes.length,floorVersion,radius:r,navigationType:'vector3-floor-sample-blend'};
  }
- const length=Math.hypot(steerX,steerZ);
- if(length>.001){steerX/=length;steerZ/=length;}else{steerX=targetDir.x;steerZ=targetDir.z;}
- const lookAhead=Math.max(1.2,Math.min(3.2,(Number(speed)||0)*.45+1));
- const waypoint={x:p.x+steerX*lookAhead,z:p.z+steerZ*lookAhead};
- const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance);
- const steering=blockingCutouts?'obstacle-cutout-vector':(activeCutouts?'cutout-edge-influence':'direct');
- actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:waypoint.x,y:p.y,z:waypoint.z},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering};
- if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
+ let steerX=0,steerZ=0,total=0;
+ const nearest=[];
+ for(const node of field.nodes){
+  const d2=(node.x-p.x)**2+(node.z-p.z)**2;
+  if(d2>42.25)continue;
+  if(nearest.length<8){nearest.push({node,d2});nearest.sort((a,b)=>b.d2-a.d2)}
+  else if(d2<nearest[0].d2){nearest[0]={node,d2};nearest.sort((a,b)=>b.d2-a.d2)}
+ }
+ for(const item of nearest){
+  const weight=1/(item.d2+.49);
+  steerX+=item.node.direction.x*weight;steerZ+=item.node.direction.z*weight;total+=weight;
+ }
+ if(total>0){steerX/=total;steerZ/=total}
+ let steerLength=Math.hypot(steerX,steerZ);
+ if(!Number.isFinite(steerLength)||steerLength<.001){steerX=dx/distance;steerZ=dz/distance;steerLength=1}
+ steerX/=steerLength;steerZ/=steerLength;
+ const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(steerX*step,steerZ*step);
- ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
- ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:blockingCutouts?'obstacle-cutout-steering':(activeCutouts?'cutout-influence':'direct-chase'),steering,cutoutCount:activeCutouts,blockingCutouts,waypoint};
- return step>1e-6;
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
+ const lookAhead=Math.max(1.1,Math.min(2.8,(Number(speed)||0)*.4+1));
+ actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*lookAhead,y:p.y,z:p.z+steerZ*lookAhead},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'vector3-floor-node-blend'};
+ ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};ud._lastVisibleTargetAt=now;
+ ud._lastKnownPositionNav={mode:'vector3-floor-node-blend',nodeCount:field.nodes.length,blendedNodes:nearest.length,steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'vector3-floor-node-blend',nodeCount:field.nodes.length,blendedNodes:nearest.length,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
+ return moved>.001;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
