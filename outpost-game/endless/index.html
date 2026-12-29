@@ -377,16 +377,18 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  if(directBlocked){
   const blocker=vectorNodeFindBlocker(p,target,records,r);
   if(blocker){
-   const candidates=[],faces=[
-    {x:blocker.x,y:p.y,z:blocker.z-blocker.hz-r-.24,dx:1,dz:0,side:'north'},
-    {x:blocker.x,y:p.y,z:blocker.z+blocker.hz+r+.24,dx:1,dz:0,side:'south'},
-    {x:blocker.x-blocker.hx-r-.24,y:p.y,z:blocker.z,dx:0,dz:1,side:'west'},
-    {x:blocker.x+blocker.hx+r+.24,y:p.y,z:blocker.z,dx:0,dz:1,side:'east'}
+   const candidates=[],ends=[
+    {x:blocker.x-blocker.hx-r-.32,y:p.y,z:blocker.z-blocker.hz-r-.32,side:'north-west-end'},
+    {x:blocker.x+blocker.hx+r+.32,y:p.y,z:blocker.z-blocker.hz-r-.32,side:'north-east-end'},
+    {x:blocker.x-blocker.hx-r-.32,y:p.y,z:blocker.z+blocker.hz+r+.32,side:'south-west-end'},
+    {x:blocker.x+blocker.hx+r+.32,y:p.y,z:blocker.z+blocker.hz+r+.32,side:'south-east-end'}
    ];
-   for(const face of faces){const d=Math.hypot(face.x-p.x,face.z-p.z);if(d>8)continue;
-    for(const sign of [-1,1]){const vx=face.dx*sign,vz=face.dz*sign,probe={x:p.x+vx*1.15,y:p.y,z:p.z+vz*1.15};
+   for(const end of ends){
+    const ex=end.x-p.x,ez=end.z-p.z,d=Math.hypot(ex,ez);if(d>.001&&d<=8){
+     const vx=ex/d,vz=ez/d,probe={x:end.x,y:p.y,z:end.z};
      if(vectorNodePathBlocked(p,probe,field.shapes,padding,blocker.identity))continue;
-     candidates.push({...face,dx:vx,dz:vz,d,score:(vx*directX+vz*directZ)*2-d*.035,identity:blocker.identity});
+     const remaining=Math.hypot(target.x-end.x,target.z-end.z);
+     candidates.push({...end,dx:vx,dz:vz,d,score:(distance-remaining)*2-d*.035,identity:blocker.identity});
     }
    }
    candidates.sort((a,b)=>b.score-a.score);if(candidates.length)guidance=candidates[0];
