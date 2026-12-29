@@ -483,84 +483,50 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4);
  const tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
- const shapes=(records||[]).map(o=>{
-  const raw=o?.bounds||o?.key||o;
-  const x=Number(raw?.x??o?.x??((raw?.minX+raw?.maxX)*.5));
-  const z=Number(raw?.z??o?.z??((raw?.minZ+raw?.maxZ)*.5));
-  let rr=Number(raw?.r??o?.r);
-  if(!Number.isFinite(rr)){
-   if(Number.isFinite(raw?.minX)&&Number.isFinite(raw?.maxX)&&Number.isFinite(raw?.minZ)&&Number.isFinite(raw?.maxZ))rr=Math.hypot((raw.maxX-raw.minX)*.5,(raw.maxZ-raw.minZ)*.5);
-   else rr=Math.hypot(Number(raw?.hx??o?.hx)||.5,Number(raw?.hz??o?.hz)||.5);
+ const dx=tx-p.x,dz=tz-p.z,targetDistance=Math.hypot(dx,dz);
+ if(targetDistance<.001){ud._lastKnownPositionNav={mode:'at-target'};return false;}
+ // Every static obstacle is approximated as an invisible sphere in the horizontal X/Z plane.
+ // Players, survivors, NPCs, and the current target are never treated as obstacles.
+ let sx=dx/targetDistance,sz=dz/targetDistance,repelX=0,repelZ=0,nearby=0;
+ const side=(Number(actor.id)||0)%2===0?1:-1;
+ for(const o of (records||[])){
+  if(!o||o===actor||o===target||o.isPlayer||o.isNPC||o.isTarget||o.userData?.isPlayer||o.userData?.isNPC||o.userData?.isTarget)continue;
+  const raw=o.bounds||o.key||o;
+  if(raw===actor||raw===target||raw?.isPlayer||raw?.isNPC||raw?.isTarget||raw?.userData?.isPlayer||raw?.userData?.isNPC||raw?.userData?.isTarget)continue;
+  const ox=Number(o.x??raw.x??((raw.minX+raw.maxX)*.5));
+  const oz=Number(o.z??raw.z??((raw.minZ+raw.maxZ)*.5));
+  if(!Number.isFinite(ox)||!Number.isFinite(oz))continue;
+  let obstacleRadius=Number(o.r??raw.r);
+  if(!Number.isFinite(obstacleRadius)){
+   if(Number.isFinite(raw.minX)&&Number.isFinite(raw.maxX)&&Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ))obstacleRadius=Math.hypot((raw.maxX-raw.minX)*.5,(raw.maxZ-raw.minZ)*.5);
+   else obstacleRadius=Math.hypot(Number(raw.hx??o.hx)||.5,Number(raw.hz??o.hz)||.5);
   }
-  return{x,z,r:Math.max(.25,rr)+r*.65};
- }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
- const lineBlocker=(ax,az,bx,bz)=>{
-  const dx=bx-ax,dz=bz-az,len2=dx*dx+dz*dz;
-  if(len2<.0001)return null;
-  let hit=null,hitT=Infinity;
-  for(const o of shapes){
-   const t=THREE.MathUtils.clamp(((o.x-ax)*dx+(o.z-az)*dz)/len2,0,1);
-   if(Math.hypot(ax+dx*t-o.x,az+dz*t-o.z)<o.r&&t<hitT){hit=o;hitT=t}
-  }
-  return hit;
- };
- const visible=!lineBlocker(p.x,p.z,tx,tz);
- if(visible){
-  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
-  ud._lastVisibleTargetAt=performance.now();
-  ud._lockedObstacleDetour=null;
-  ud._lastKnownPositionNav={mode:'direct-visible-chase',los:true};
-  const dx=tx-p.x,dz=tz-p.z,d=Math.hypot(dx,dz);
-  if(d>.001){
-   const step=Math.min(Math.max(0,speed)*dt,d),gx=dx/d,gz=dz/d;
-   if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
-   if(step>1e-6)moveStep(gx*step,gz*step);
-  }
-  return true;
+  obstacleRadius=Math.max(.25,obstacleRadius);
+  const vx=p.x-ox,vz=p.z-oz,dist=Math.hypot(vx,vz);
+  const influence=obstacleRadius+r+2.5;
+  if(dist>=influence)continue;
+  nearby++;
+  let ax,az;
+  if(dist>.001){ax=vx/dist;az=vz/dist;}
+  else {ax=-sz*side;az=sx*side;}
+  const falloff=1-dist/influence;
+  const strength=falloff*falloff*2.25;
+  // Add a small deterministic tangent bias so a perfectly head-on approach
+  // bends around the sphere instead of cancelling target attraction and stalling.
+  const tangentX=-az*side,tangentZ=ax*side;
+  repelX+=(ax+ tangentX*.48)*strength;
+  repelZ+=(az+ tangentZ*.48)*strength;
  }
- // Keep the last visible point as memory, but route around the currently blocking object
- // toward the target's registered position so hidden/spawned targets can be reacquired.
- const goal={x:tx,z:tz};
- ud._lastVisibleTargetPosition=ud._lastVisibleTargetPosition||{x:tx,y:Number(target.y)||p.y,z:tz};
- const blocker=lineBlocker(p.x,p.z,goal.x,goal.z);
- if(!blocker){
-  ud._lastKnownPositionNav={mode:'holding-last-seen-position',los:false,snapshot:ud._lastVisibleTargetPosition};
-  return false;
- }
- const obstacleKey=[blocker.x.toFixed(2),blocker.z.toFixed(2),blocker.r.toFixed(2)].join(':');
- let detour=ud._lockedObstacleDetour;
- if(!detour||detour.key!==obstacleKey){
-  const dx=goal.x-p.x,dz=goal.z-p.z,len=Math.hypot(dx,dz)||1;
-  const ux=dx/len,uz=dz/len,px=-uz,pz=ux,offset=blocker.r+r+.3;
-  const candidates=[-1,1].map(side=>{
-   const w1={x:blocker.x-ux*blocker.r*.35+px*side*offset,z:blocker.z-uz*blocker.r*.35+pz*side*offset};
-   const w2={x:blocker.x+ux*blocker.r*.35+px*side*offset,z:blocker.z+uz*blocker.r*.35+pz*side*offset};
-   const blocked=(lineBlocker(p.x,p.z,w1.x,w1.z)?1:0)+(lineBlocker(w1.x,w1.z,w2.x,w2.z)?1:0)+(lineBlocker(w2.x,w2.z,goal.x,goal.z)?1:0);
-   return{side,w1,w2,cost:Math.hypot(w1.x-p.x,w1.z-p.z)+Math.hypot(w2.x-w1.x,w2.z-w1.z)+Math.hypot(goal.x-w2.x,goal.z-w2.z)+blocked*100000};
-  });
-  candidates.sort((a,b)=>a.cost-b.cost);
-  const chosen=candidates[0];
-  detour=ud._lockedObstacleDetour={key:obstacleKey,side:chosen.side,waypoints:[chosen.w1,chosen.w2],index:0};
- }
- let waypoint=detour.waypoints[detour.index];
- while(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.6&&detour.index<detour.waypoints.length-1){
-  detour.index++;waypoint=detour.waypoints[detour.index];
- }
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)>=.6){
-  const dx=waypoint.x-p.x,dz=waypoint.z-p.z,d=Math.hypot(dx,dz),step=Math.min(Math.max(0,speed)*dt,d),gx=dx/d,gz=dz/d;
-  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
-  if(step>1e-6)moveStep(gx*step,gz*step);
-  ud._lastKnownPositionNav={mode:'locked-side-detour',los:false,side:detour.side,obstacle:obstacleKey,waypoint:detour.index,snapshot:ud._lastVisibleTargetPosition};
-  return true;
- }
- const dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
- if(d>.55){
-  const step=Math.min(Math.max(0,speed)*dt,d),gx=dx/d,gz=dz/d;
-  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
-  if(step>1e-6)moveStep(gx*step,gz*step);
- }
- ud._lastKnownPositionNav={mode:'past-obstacle-side',los:false,side:detour.side,snapshot:ud._lastVisibleTargetPosition};
- return d>.55;
+ const steerX=sx+repelX,steerZ=sz+repelZ,steerLength=Math.hypot(steerX,steerZ);
+ if(steerLength>.0001){sx=steerX/steerLength;sz=steerZ/steerLength;}
+ if(actor.rotation)actor.rotation.y=Math.atan2(sx,sz);
+ const step=Math.min(Math.max(0,Number(speed)||0)*dt,targetDistance);
+ if(step>1e-6)moveStep(sx*step,sz*step);
+ ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
+ ud._lastVisibleTargetAt=performance.now();
+ ud._lockedObstacleDetour=null;
+ ud._lastKnownPositionNav={mode:nearby?'sphere-repulsion':'direct-visible-chase',los:nearby===0,nearbyObstacles:nearby,steering:{x:sx,z:sz}};
+ return step>1e-6;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
