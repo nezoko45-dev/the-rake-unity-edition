@@ -598,14 +598,29 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(route.length>1){
   const current=mesh.triangles[route[0]],nextId=route[1];portal=current.portal.get(nextId);
   if(portal){
-   const px=portal.x-p.x,pz=portal.z-p.z,pl=Math.hypot(px,pz)||1;
-   steerX=px/pl;steerZ=pz/pl;blended=1;
-   if(route.length>2){
-    const next=mesh.triangles[route[1]],nextPortal=next.portal.get(route[2]);
-    if(nextPortal&&pl<2.4){
-     const nx=nextPortal.x-portal.x,nz=nextPortal.z-portal.z,nl=Math.hypot(nx,nz)||1,w=Math.max(0,1-pl/2.4)*.28;
-     steerX=steerX*(1-w)+nx/nl*w;steerZ=steerZ*(1-w)+nz/nl*w;const l=Math.hypot(steerX,steerZ)||1;steerX/=l;steerZ/=l;blended=2;
-    }
+   let sumX=0,sumZ=0,totalWeight=0;
+   const nearbyCount=Math.min(route.length,5);
+   for(let i=0;i<nearbyCount;i++){
+    const tri=mesh.triangles[route[i]];
+    let vx=0,vz=0;
+    if(i===0){vx=portal.x-p.x;vz=portal.z-p.z}
+    else if(i<route.length-1){
+     const nextPortal=tri.portal.get(route[i+1]);
+     if(nextPortal){vx=nextPortal.x-tri.center.x;vz=nextPortal.z-tri.center.z}
+    }else{vx=tx-tri.center.x;vz=tz-tri.center.z}
+    const length=Math.hypot(vx,vz);
+    if(length<1e-5)continue;
+    const proximity=Math.hypot(p.x-tri.center.x,p.z-tri.center.z);
+    if(i>0&&proximity>6.5)continue;
+    const routeFalloff=1/Math.pow(1+i*.72,1.35);
+    const distanceWeight=1/(.65+proximity);
+    const weight=routeFalloff*distanceWeight;
+    sumX+=vx/length*weight;sumZ+=vz/length*weight;totalWeight+=weight;blended++;
+   }
+   if(totalWeight>0){
+    const length=Math.hypot(sumX,sumZ);
+    if(length>1e-5){steerX=sumX/length;steerZ=sumZ/length}
+    else{const px=portal.x-p.x,pz=portal.z-p.z,pl=Math.hypot(px,pz)||1;steerX=px/pl;steerZ=pz/pl}
    }
   }
  }
