@@ -514,75 +514,89 @@ function vector3SampleNavMeshNodeDirection(position,target,records,radius,sideLo
  const vl=Math.hypot(vx,vz)||1;
  return new THREE.Vector3(vx/vl,0,vz/vl);
 }
+function vector3BuildTrianglePortalMesh(floors){
+ const cache={triangles:[],at:performance.now(),version:floors.version};
+ const edgeMap=new Map(),quant=v=>Math.round(v*50),edgeKey=(a,b)=>{const x=[quant(a.x),quant(a.y),quant(a.z)].join(','),y=[quant(b.x),quant(b.y),quant(b.z)].join(',');return x<y?x+'|'+y:y+'|'+x};
+ const vA=new THREE.Vector3(),vB=new THREE.Vector3(),vC=new THREE.Vector3();
+ for(const mesh of floors.meshes){
+  const g=mesh.geometry,pos=g?.attributes?.position;if(!pos)continue;
+  mesh.updateWorldMatrix(true,false);const idx=g.index,count=idx?idx.count:pos.count;
+  for(let i=0;i+2<count&&cache.triangles.length<16000;i+=3){
+   const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
+   vA.fromBufferAttribute(pos,ia).applyMatrix4(mesh.matrixWorld);vB.fromBufferAttribute(pos,ib).applyMatrix4(mesh.matrixWorld);vC.fromBufferAttribute(pos,ic).applyMatrix4(mesh.matrixWorld);
+   const area=(vB.x-vA.x)*(vC.z-vA.z)-(vB.z-vA.z)*(vC.x-vA.x);if(Math.abs(area)<.0001)continue;
+   const normal=new THREE.Vector3().subVectors(vB,vA).cross(new THREE.Vector3().subVectors(vC,vA)).normalize();if(Math.abs(normal.y)<.55)continue;
+   const tri={a:vA.clone(),b:vB.clone(),c:vC.clone(),center:new THREE.Vector3((vA.x+vB.x+vC.x)/3,(vA.y+vB.y+vC.y)/3,(vA.z+vB.z+vC.z)/3),neighbors:[],portal:new Map(),next:-1,dir:new THREE.Vector3()};
+   const id=cache.triangles.push(tri)-1;
+   for(const [u,v] of [[tri.a,tri.b],[tri.b,tri.c],[tri.c,tri.a]]){const k=edgeKey(u,v),old=edgeMap.get(k);if(old!==undefined){tri.neighbors.push(old);cache.triangles[old].neighbors.push(id);const mid=new THREE.Vector3((u.x+v.x)/2,(u.y+v.y)/2,(u.z+v.z)/2);tri.portal.set(old,mid);cache.triangles[old].portal.set(id,mid.clone())}else edgeMap.set(k,id)}
+  }
+ }
+ return cache;
+}
+function vector3PointInTriangleXZ(p,t){
+ const ax=t.a.x,az=t.a.z,bx=t.b.x,bz=t.b.z,cx=t.c.x,cz=t.c.z;
+ const d=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);if(Math.abs(d)<1e-8)return false;
+ const u=((bz-cz)*(p.x-cx)+(cx-bx)*(p.z-cz))/d,v=((cz-az)*(p.x-cx)+(ax-cx)*(p.z-cz))/d,w=1-u-v;
+ return u>=-.015&&v>=-.015&&w>=-.015;
+}
+function vector3FindTriangleAt(p,triangles){
+ let best=-1,bestD=Infinity;
+ for(let i=0;i<triangles.length;i++){const t=triangles[i];if(vector3PointInTriangleXZ(p,t))return i;const d=(t.center.x-p.x)**2+(t.center.z-p.z)**2;if(d<bestD){bestD=d;best=i}}
+ return bestD<100?best:-1;
+}
+function vector3BuildTrianglePortalRoute(field,start,target){
+ const tris=field.triangles;if(start<0||target<0)return [];
+ const prev=new Int32Array(tris.length);prev.fill(-2);prev[start]=-1;const queue=[start];
+ for(let qi=0;qi<queue.length&&prev[target]===-2;qi++){const id=queue[qi];for(const n of tris[id].neighbors)if(prev[n]===-2){prev[n]=id;queue.push(n);if(n===target)break}}
+ if(prev[target]===-2)return [];
+ const route=[];for(let id=target;id!==-1;id=prev[id])route.push(id);route.reverse();
+ for(let i=0;i<route.length;i++){const t=tris[route[i]],next=route[i+1];t.next=next??-1;const goal=next!==undefined?t.portal.get(next):target;if(goal){const dx=goal.x-t.center.x,dz=goal.z-t.center.z,l=Math.hypot(dx,dz)||1;t.dir.set(dx/l,0,dz/l)}}
+ return route;
+}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
- const tx=Number(target.x),tz=Number(target.z);
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz),now=performance.now();
- if(distance<.06){
-  ud._vector3FloorNavMesh=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'idle',nodeCount:0};
-  actor.path=null;return false;
- }
+ if(distance<.06){ud._vector3FloorNavMesh=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'idle',triangleCount:0};actor.path=null;return false}
  const floors=vector3SampleNavMeshFloorMeshes();
- const shapes=vectorNodeShapes(records),floorVersion=floors.version;
- const sideLocks=ud._vector3NavSideLocks||(ud._vector3NavSideLocks=new Map());
- let field=ud._vector3FloorNavMesh;
- const movedSinceBuild=!field||Math.hypot(p.x-field.originX,p.z-field.originZ)>1.25;
- const targetChanged=!field||Math.hypot(tx-field.targetX,tz-field.targetZ)>2.25;
- const rebuild=!field||movedSinceBuild||targetChanged||now-field.builtAt>900||field.obstacleCount!==shapes.length||field.floorVersion!==floorVersion;
- if(rebuild){
-  if(field&&targetChanged)sideLocks.clear();
-  const nodes=[],spacing=2,extent=3,padding=Math.max(.12,r*.7);
-  for(let iz=-extent;iz<=extent;iz++)for(let ix=-extent;ix<=extent;ix++){
-   const x=p.x+ix*spacing,z=p.z+iz*spacing;
-   const floorPoint=vector3SampleNavMeshFloorPoint(x,z,actor,floors.meshes);
-   if(!floorPoint||vectorNodePointBlocked(floorPoint.x,floorPoint.z,shapes,padding,null,floorPoint.y))continue;
-   const position=floorPoint.clone();
-   const direction=vector3SampleNavMeshNodeDirection(position,target,records,r,sideLocks);
-   if(!Number.isFinite(direction.x)||!Number.isFinite(direction.z))continue;
-   nodes.push({position,x:position.x,y:position.y,z:position.z,direction,dx:direction.x,dy:0,dz:direction.z});
+ let mesh=window.__trianglePortalMesh;
+ if(!mesh||now-mesh.at>2200||mesh.version!==floors.version)window.__trianglePortalMesh=mesh=vector3BuildTrianglePortalMesh(floors);
+ const targetPos=new THREE.Vector3(tx,Number(target.y)||p.y,tz),startId=vector3FindTriangleAt(p,mesh.triangles),targetId=vector3FindTriangleAt(targetPos,mesh.triangles);
+ const route=vector3BuildTrianglePortalRoute(mesh,startId,targetId);
+ let steerX=0,steerZ=0,total=0,blended=0;
+ if(route.length){
+  const routeSet=new Set(route);
+  for(const id of route){const tri=mesh.triangles[id],d2=(tri.center.x-p.x)**2+(tri.center.z-p.z)**2;if(d2>64)continue;
+   let vx=tri.dir.x,vz=tri.dir.z;
+   if(tri.next<0){vx=dx;vz=dz}
+   const len=Math.hypot(vx,vz);if(len<.001)continue;
+   const w=1/(d2+1.0);steerX+=vx/len*w;steerZ+=vz/len*w;total+=w;blended++;
   }
-  field=ud._vector3FloorNavMesh={nodes,originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,obstacleCount:shapes.length,floorVersion,radius:r,navigationType:'vector3-floor-sample-blend'};
- }
- let steerX=0,steerZ=0,total=0;
- const nearest=[];
- for(const node of field.nodes){
-  const d2=(node.x-p.x)**2+(node.z-p.z)**2;
-  if(d2>30.25)continue;
-  if(nearest.length<8){nearest.push({node,d2});nearest.sort((a,b)=>b.d2-a.d2)}
-  else if(d2<nearest[0].d2){nearest[0]={node,d2};nearest.sort((a,b)=>b.d2-a.d2)}
- }
- for(const item of nearest){
-  const weight=1/(item.d2+.49);
-  steerX+=item.node.direction.x*weight;steerZ+=item.node.direction.z*weight;total+=weight;
  }
  if(total>0){steerX/=total;steerZ/=total}
- let steerLength=Math.hypot(steerX,steerZ);
- if(!Number.isFinite(steerLength)||steerLength<.001){steerX=dx/distance;steerZ=dz/distance;steerLength=1}
- steerX/=steerLength;steerZ/=steerLength;
+ let sl=Math.hypot(steerX,steerZ);
+ if(!Number.isFinite(sl)||sl<.001){steerX=dx/distance;steerZ=dz/distance;sl=1}
+ steerX/=sl;steerZ/=sl;
+ const shapes=vectorNodeShapes(records),padding=Math.max(.1,r*.75);
  const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
- if(step>1e-6)moveStep(steerX*step,steerZ*step);
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- const stuckFrames=ud._vector3StuckFrames=(moved<.001?(ud._vector3StuckFrames||0)+1:0);
- if(stuckFrames>=4&&now-(ud._vector3LastRecoveryAt||0)>1300){
-  const blocker=vectorNodeFindBlocker(p,target,records,r);
-  if(blocker){
-   const key=String(blocker.identity),currentSide=sideLocks.get(key);
-   const nextSide=currentSide===1?-1:1;
-   sideLocks.set(key,nextSide);
-   ud._vector3LastRecoveryAt=now;
-   ud._vector3RecoverySide=nextSide;
-   ud._vector3FloorNavMesh=null;
+ if(step>1e-6){
+  let mx=steerX*step,mz=steerZ*step;
+  if(vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){
+   const leftX=-steerZ,leftZ=steerX,rightX=steerZ,rightZ=-steerX;
+   const leftBlocked=vectorNodePathBlocked(p,{x:p.x+leftX*step,z:p.z+leftZ*step},shapes,padding),rightBlocked=vectorNodePathBlocked(p,{x:p.x+rightX*step,z:p.z+rightZ*step},shapes,padding);
+   if(!leftBlocked){mx=leftX*step;mz=leftZ*step}else if(!rightBlocked){mx=rightX*step;mz=rightZ*step}else{mx=0;mz=0}
   }
-  ud._vector3StuckFrames=0;
+  moveStep(mx,mz);
  }
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ),stuck=ud._vector3StuckFrames=(moved<.001?(ud._vector3StuckFrames||0)+1:0);
+ if(stuck>=5){ud._vector3FloorNavMesh=null;ud._trianglePortalRetryAt=now;ud._vector3StuckFrames=0}
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- const lookAhead=Math.max(1.1,Math.min(2.8,(Number(speed)||0)*.4+1));
- actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*lookAhead,y:p.y,z:p.z+steerZ*lookAhead},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'vector3-floor-node-blend'};
+ actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*2,y:p.y,z:p.z+steerZ*2},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'triangle-portal-blend'};
  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:'vector3-floor-node-blend',nodeCount:field.nodes.length,blendedNodes:nearest.length,steeringX:steerX,steeringZ:steerZ};
- ud._vectorNodeNavigation={active:moved>.001,mode:'vector3-floor-node-blend',nodeCount:field.nodes.length,blendedNodes:nearest.length,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
+ ud._lastKnownPositionNav={mode:'triangle-portal-blend',triangleCount:mesh.triangles.length,routeTriangles:route.length,blendedTriangles:blended,steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'triangle-portal-blend',triangleCount:mesh.triangles.length,routeTriangles:route.length,blendedTriangles:blended,stuck:moved<=.001};
+ ud._vector3FloorNavMesh={nodes:route.map(id=>{const t=mesh.triangles[id];return {position:t.center,x:t.center.x,y:t.center.y,z:t.center.z,direction:t.dir,dx:t.dir.x,dy:0,dz:t.dir.z}}),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'triangle-portal-blend'};
  return moved>.001;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
