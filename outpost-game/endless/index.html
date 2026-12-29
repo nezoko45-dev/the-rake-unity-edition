@@ -381,7 +381,7 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
    const locked=field.guidanceLock;
    // Keep one chosen side and direction for this obstacle. Re-selecting the
    // far corner every frame makes the vector jump between corners and oscillate.
-   if(locked&&locked.identity===blocker.identity){
+   if(locked){
     guidance=locked;
    }else{
     const candidates=[],ends=[
