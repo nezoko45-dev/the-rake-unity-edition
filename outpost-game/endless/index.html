@@ -485,21 +485,16 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
  if(distance<.001){actor.path=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
- // Normal path movement: the path points straight at the target.
- // No obstacle repulsion, force blending, side bias, or detour steering.
+ // Direct chase; the game's movement callback handles collision-aware X/Z sliding.
  const direction={x:dx/distance,y:0,z:dz/distance};
- actor.path={
-  target:{x:tx,y:Number(target.y)||p.y,z:tz},
-  waypoint:{x:tx,y:Number(target.y)||p.y,z:tz},
-  direction,
-  updatedAt:performance.now()
- };
+ const now=performance.now(),targetPoint={x:tx,y:Number(target.y)||p.y,z:tz};
+ actor.path={target:targetPoint,waypoint:targetPoint,direction,updatedAt:now,steering:'direct-with-axis-slide'};
  const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance);
  if(actor.rotation)actor.rotation.y=Math.atan2(direction.x,direction.z);
  if(step>1e-6)moveStep(direction.x*step,direction.z*step);
- ud._lastVisibleTargetPosition=actor.path.target;
- ud._lastVisibleTargetAt=actor.path.updatedAt;
- ud._lastKnownPositionNav={mode:'actor-path-direct',steering:'normal-movement',waypoint:actor.path.waypoint};
+ ud._lastVisibleTargetPosition=targetPoint;
+ ud._lastVisibleTargetAt=now;
+ ud._lastKnownPositionNav={mode:'direct-chase-axis-slide',steering:'x-z-collision-fallback',waypoint:targetPoint};
  return step>1e-6;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
