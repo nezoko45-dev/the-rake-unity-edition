@@ -624,7 +624,7 @@ function drawSampleBridgeDebug(){
   group=new THREE.Group();group.name='Vector3 floor navmesh gizmos';group.visible=false;scene.add(group);window.__vector3FloorNavDebugGroup=group;
  }
  while(group.children.length){
-  const child=group.children.pop();group.remove(child);
+  const child=group.children[group.children.length-1];group.remove(child);
   if(child.geometry)child.geometry.dispose();
   if(child.material&&child.material!==window.__vector3FloorNavDebugMaterials?.nodes&&child.material!==window.__vector3FloorNavDebugMaterials?.arrows&&child.material!==window.__vector3FloorNavDebugMaterials?.target)child.material.dispose();
  }
@@ -663,7 +663,7 @@ function drawSampleBridgeDebug(){
  }
  group.visible=true;
 }
-function setFOVDebug(show){window.__fovShow=!!show;drawSampleBridgeDebug()}
+function setFOVDebug(show){window.__fovShow=!!show;if(window.__vector3FloorNavDebugGroup)window.__vector3FloorNavDebugGroup.visible=!!show;drawSampleBridgeDebug()}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});}
 function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position||!target)return false;return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z})}
