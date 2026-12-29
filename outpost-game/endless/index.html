@@ -478,9 +478,60 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  ud._soundBusNavigation={mode:'sound-event-steering',active:true,heard:heard.size,avoiding:avoidance>0};
  return true;
 }
-function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
-  return moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep);
+function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4),pad=r+.28;
+ const shapes=(records||[]).map(o=>{
+  const x=Number(o.x??((o.minX+o.maxX)*.5)),z=Number(o.z??((o.minZ+o.maxZ)*.5));
+  let rad=Number(o.r);
+  if(!Number.isFinite(rad)){
+   if(Number.isFinite(o.minX)&&Number.isFinite(o.maxX)&&Number.isFinite(o.minZ)&&Number.isFinite(o.maxZ))rad=Math.hypot((o.maxX-o.minX)*.5,(o.maxZ-o.minZ)*.5);
+   else rad=Math.hypot(Number(o.hx)||.5,Number(o.hz)||.5);
+  }
+  return {x,z,r:Math.max(.25,rad)};
+ }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
+ const blockedPoint=(x,z)=>shapes.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+pad);
+ const clearSegment=(ax,az,bx,bz)=>{
+  const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz),steps=Math.max(2,Math.ceil(len/.65));
+  for(let i=1;i<steps;i++){const t=i/steps;if(blockedPoint(ax+dx*t,az+dz*t))return false}
+  return true;
+ };
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.08){ud._floorVectorNav={active:false,arrived:true,nodes:0};return false}
+ if(clearSegment(p.x,p.z,target.x,target.z)){
+  const step=Math.min(Math.max(0,speed)*dt,distance),gx=dx/distance,gz=dz/distance;
+  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
+  if(step>1e-6)moveStep(gx*step,gz*step);
+  ud._floorVectorNav={active:true,direct:true,nodes:0};
+  return true;
  }
+ const spacing=1.65,reach=10.2,nodes=[];
+ for(let z=-reach;z<=reach;z+=spacing)for(let x=-reach;x<=reach;x+=spacing){
+  const nx=p.x+x,nz=p.z+z,d=Math.hypot(x,z);
+  if(d<.8||d>reach||blockedPoint(nx,nz)||!clearSegment(p.x,p.z,nx,nz))continue;
+  nodes.push({position:new THREE.Vector3(nx,p.y,nz),x:nx,y:p.y,z:nz});
+ }
+ let best=null,bestScore=Infinity;
+ for(const node of nodes){
+  const toTarget=Math.hypot(target.x-node.x,target.z-node.z),fromActor=Math.hypot(node.x-p.x,node.z-p.z);
+  const targetClear=clearSegment(node.x,node.z,target.x,target.z);
+  let score=toTarget+fromActor*.12+(targetClear?-4:0);
+  const prev=ud._floorVectorWaypoint;
+  if(prev&&Math.hypot(prev.x-node.x,prev.z-node.z)<spacing*.8)score-=.65;
+  if(score<bestScore){bestScore=score;best=node}
+ }
+ if(!best){ud._floorVectorNav={active:false,direct:false,nodes:nodes.length,stuck:true};return false}
+ ud._floorVectorWaypoint=best.position.clone();
+ const wx=best.x-p.x,wz=best.z-p.z,wl=Math.hypot(wx,wz)||1,gx=wx/wl,gz=wz/wl;
+ const step=Math.min(Math.max(0,speed)*dt,wl);
+ if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
+ if(step>1e-6)moveStep(gx*step,gz*step);
+ ud._floorVectorNav={active:true,direct:false,nodes:nodes.length,waypoint:{x:best.x,y:best.y,z:best.z}};
+ return true;
+}
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+ return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
+}
  if(rake?.visible&&rakeTarget)actors.push({actor:rake,target:{x:rakeTarget.x,z:rakeTarget.z},type:'rake'});
  return actors;
 }
