@@ -504,8 +504,8 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  let waypoint=null;
  if(!direct){
   const old=ud._floorVectorWaypoint;
-  if(old&&Math.hypot(old.x-p.x,old.z-p.z)>.65&&Math.hypot(old.x-p.x,old.z-p.z)<reach&&clear(p.x,p.z,old.x,old.z)&&!blocked(old.x,old.z))waypoint=nodes.find(n=>Math.hypot(n.x-old.x,n.z-old.z)<.4)||null;
-  if(!waypoint){let best=Infinity;for(const n of nodes){const remain=Math.hypot(target.x-n.x,target.z-n.z);if(remain>distance-.25)continue;const score=remain+Math.hypot(n.x-p.x,n.z-p.z)*.08+(clear(n.x,n.z,target.x,target.z)?-2.5:0);if(score<best){best=score;waypoint=n}}}
+  if(old&&Math.hypot(old.x-p.x,old.z-p.z)>.65&&Math.hypot(old.x-p.x,old.z-p.z)<reach&&clear(p.x,p.z,old.x,old.z)&&!blocked(old.x,old.z))waypoint={position:old.clone?old.clone():new THREE.Vector3(old.x,old.y,old.z),x:old.x,y:old.y,z:old.z};
+  if(!waypoint){let best=Infinity;for(const n of nodes){const remain=Math.hypot(target.x-n.x,target.z-n.z),from=Math.hypot(n.x-p.x,n.z-p.z);const score=remain+from*.22+(clear(n.x,n.z,target.x,target.z)?-2.5:0);if(score<best){best=score;waypoint=n}}}
   if(!waypoint){ud._floorVectorNav={active:false,direct:false,nodes:nodes.length,stuck:true};return false}
   ud._floorVectorWaypoint=waypoint.position.clone();
  }
