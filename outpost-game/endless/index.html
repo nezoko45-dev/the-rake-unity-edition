@@ -583,67 +583,78 @@ function vector3BuildTrianglePortalRoute(field,start,target,shapes,padding){
  for(let i=0;i<route.length;i++){const tri=tris[route[i]],next=route[i+1];tri.next=next??-1;tri.dir.set(0,0,0);if(next!==undefined){const portal=tri.portal.get(next),dx=portal.x-tri.center.x,dz=portal.z-tri.center.z,l=Math.hypot(dx,dz)||1;tri.dir.set(dx/l,0,dz/l)}}
  return route;
 }
+function vector3BuildCentroidSteeringField(floors){
+ const cache=window.__centroidSteeringFieldCache||(window.__centroidSteeringFieldCache={version:-1,centroids:[]});
+ if(cache.version===floors.version&&cache.centroids.length)return cache;
+ const out=[];const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+ for(const mesh of floors.meshes){
+  const g=mesh.geometry,pos=g?.attributes?.position;if(!pos)continue;
+  mesh.updateWorldMatrix(true,false);const idx=g.index,count=idx?idx.count:pos.count;
+  for(let i=0;i+2<count&&out.length<24000;i+=3){
+   const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
+   a.fromBufferAttribute(pos,ia).applyMatrix4(mesh.matrixWorld);
+   b.fromBufferAttribute(pos,ib).applyMatrix4(mesh.matrixWorld);
+   c.fromBufferAttribute(pos,ic).applyMatrix4(mesh.matrixWorld);
+   const cross=new THREE.Vector3().subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a));
+   if(cross.y/Math.max(1e-9,cross.length())<.55)continue;
+   if(Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x))<.0001)continue;
+   out.push({x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3,z:(a.z+b.z+c.z)/3});
+  }
+ }
+ cache.version=floors.version;cache.centroids=out;return cache;
+}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz),now=performance.now();
- if(distance<.06){ud._vector3FloorNavMesh=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'idle',triangleCount:0};actor.path=null;return false}
- const floors=vector3SampleNavMeshFloorMeshes(),shapes=vectorNodeShapes(records),padding=Math.max(.12,r*.8);
- let mesh=window.__trianglePortalMesh;
- if(!mesh||now-mesh.at>2200||mesh.version!==floors.version)window.__trianglePortalMesh=mesh=vector3BuildTrianglePortalMesh(floors);
- const targetPos=new THREE.Vector3(tx,Number(target.y)||p.y,tz),startId=vector3FindTriangleAt(p,mesh.triangles),targetId=vector3FindTriangleAt(targetPos,mesh.triangles);
- const route=vector3BuildTrianglePortalRoute(mesh,startId,targetId,shapes,padding);
- let steerX=dx/distance,steerZ=dz/distance,portal=null,blended=0;
- if(route.length>1){
-  const current=mesh.triangles[route[0]],nextId=route[1];portal=current.portal.get(nextId);
-  if(portal){
-   let sumX=0,sumZ=0,totalWeight=0;
-   const nearbyCount=Math.min(route.length,5);
-   for(let i=0;i<nearbyCount;i++){
-    const tri=mesh.triangles[route[i]];
-    let vx=0,vz=0;
-    if(i===0){vx=portal.x-p.x;vz=portal.z-p.z}
-    else if(i<route.length-1){
-     const nextPortal=tri.portal.get(route[i+1]);
-     if(nextPortal){vx=nextPortal.x-tri.center.x;vz=nextPortal.z-tri.center.z}
-    }else{vx=tx-tri.center.x;vz=tz-tri.center.z}
-    const length=Math.hypot(vx,vz);
-    if(length<1e-5)continue;
-    const proximity=Math.hypot(p.x-tri.center.x,p.z-tri.center.z);
-    if(i>0&&proximity>6.5)continue;
-    const routeFalloff=1/Math.pow(1+i*.72,1.35);
-    const distanceWeight=1/(.65+proximity);
-    const weight=routeFalloff*distanceWeight;
-    sumX+=vx/length*weight;sumZ+=vz/length*weight;totalWeight+=weight;blended++;
-   }
-   if(totalWeight>0){
-    const length=Math.hypot(sumX,sumZ);
-    if(length>1e-5){steerX=sumX/length;steerZ=sumZ/length}
-    else{const px=portal.x-p.x,pz=portal.z-p.z,pl=Math.hypot(px,pz)||1;steerX=px/pl;steerZ=pz/pl}
-   }
-  }
+ if(distance<.08){ud._centroidSteeringField=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'centroid-blend',centroidCount:0};actor.path=null;return false}
+ const floors=vector3SampleNavMeshFloorMeshes(),field=vector3BuildCentroidSteeringField(floors);
+ const shapes=vectorNodeShapes(records),padding=Math.max(.12,r*.8),range=9.5,rangeSq=range*range;
+ const candidates=[];
+ for(const c of field.centroids){
+  const cx=c.x-p.x,cz=c.z-p.z,d2=cx*cx+cz*cz;
+  if(d2<.09||d2>rangeSq||cx*dx+cz*dz<=0)continue;
+  if(vectorNodePathBlocked(p,c,shapes,padding))continue;
+  const remaining=Math.hypot(tx-c.x,tz-c.z),progress=distance-remaining;
+  if(progress<-.15)continue;
+  const len=Math.sqrt(d2),weight=Math.max(.05,progress+.2)/Math.pow(.8+len,1.45);
+  candidates.push({c,cx,cz,d2,len,weight,progress});
  }
+ candidates.sort((a,b)=>b.weight-a.weight);
+ const selected=candidates.slice(0,12);
+ let sx=0,sz=0,total=0;
+ for(const q of selected){sx+=q.cx/q.len*q.weight;sz+=q.cz/q.len*q.weight;total+=q.weight}
+ const directClear=!vectorNodePathBlocked(p,{x:tx,z:tz},shapes,padding);
+ if(directClear){sx+=dx/distance*.18;sz+=dz/distance*.18;total+=.18}
+ let steerX=total>0?sx:dx/distance,steerZ=total>0?sz:dz/distance;
+ const sl=Math.hypot(steerX,steerZ);
+ if(sl<1e-5){const best=selected[0];if(best){steerX=best.cx/best.len;steerZ=best.cz/best.len}else{steerX=dx/distance;steerZ=dz/distance}}
+ else{steerX/=sl;steerZ/=sl}
  const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
- if(step>1e-6){
-  let mx=steerX*step,mz=steerZ*step;
-  if(vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){
-   const blocker=vectorNodeFindBlocker(p,target,records,r),detour=blocker?vectorNodeChooseSide(p,target,blocker,r):null;
-   if(detour?.nodes?.length){const waypoint=detour.nodes[0],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;mx=wx/wl*step;mz=wz/wl*step}
-   if(vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){mx=0;mz=0}
+ let mx=steerX*step,mz=steerZ*step;
+ if(step>1e-6&&vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){
+  let best=null,bestScore=-Infinity;
+  for(const q of selected){
+   const ux=q.cx/q.len,uz=q.cz/q.len;
+   if(vectorNodePathBlocked(p,{x:p.x+ux*step,z:p.z+uz*step},shapes,padding))continue;
+   const score=q.progress/(.5+q.len);
+   if(score>bestScore){bestScore=score;best=q}
   }
-  if(Math.hypot(mx,mz)>.0001)moveStep(mx,mz);
+  if(best){steerX=best.cx/best.len;steerZ=best.cz/best.len;mx=steerX*step;mz=steerZ*step}
+  else{mx=0;mz=0}
  }
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ),stuck=ud._vector3StuckFrames=(moved<.001?(ud._vector3StuckFrames||0)+1:0);
- if(stuck>=4){ud._vector3FloorNavMesh=null;ud._trianglePortalRetryAt=now;ud._vector3StuckFrames=0}
+ if(Math.hypot(mx,mz)>.0001)moveStep(mx,mz);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:portal?{x:portal.x,y:p.y,z:portal.z}:{x:tx,y:p.y,z:tz},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'triangle-portal-corridor'};
- ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:'triangle-portal-corridor',triangleCount:mesh.triangles.length,routeTriangles:route.length,blendedPortals:blended,steeringX:steerX,steeringZ:steerZ};
- ud._vectorNodeNavigation={active:moved>.001,mode:'triangle-portal-corridor',triangleCount:mesh.triangles.length,routeTriangles:route.length,blendedPortals:blended,stuck:moved<=.001};
- ud._vector3FloorNavMesh={nodes:route.map(id=>{const t=mesh.triangles[id];return {position:t.center,x:t.center.x,y:t.center.y,z:t.center.z,direction:t.dir,dx:t.dir.x,dy:0,dz:t.dir.z}}),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'triangle-portal-corridor'};
+ ud._centroidSteeringField={nodes:selected.map(q=>({position:new THREE.Vector3(q.c.x,q.c.y,q.c.z),x:q.c.x,y:q.c.y,z:q.c.z,direction:new THREE.Vector3(q.cx/q.len,0,q.cz/q.len),weight:q.weight})),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'nearby-centroid-steering'};
+ ud._vector3FloorNavMesh=ud._centroidSteeringField;
+ ud._vectorNodeNavigation={active:moved>.001,mode:'nearby-centroid-steering',centroidCount:selected.length,stuck:moved<=.001};
+ ud._lastKnownPositionNav={mode:'nearby-centroid-steering',centroidCount:selected.length,steeringX:steerX,steeringZ:steerZ};
+ actor.path=null;
  return moved>.001;
 }
+
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
