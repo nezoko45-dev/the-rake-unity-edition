@@ -484,10 +484,10 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.001){actor.path=null;ud._blendedAvoidanceCache=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
+ if(distance<.001){actor.path=null;ud._cutoutSteeringState=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
  const targetDir={x:dx/distance,z:dz/distance};
  const pad=Math.max(.15,Number(radius)||.4),now=performance.now();
- const shapes=[];
+ const cutouts=[];
  for(const record of records||[]){
   if(!record)continue;
   const raw=record.bounds||(record.key&&typeof record.key==='object'?record.key:null)||record;
@@ -496,66 +496,67 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   let hz=Number.isFinite(raw.minZ)&&Number.isFinite(raw.maxZ)?(raw.maxZ-raw.minZ)*.5:Number.isFinite(raw.hz)?Math.abs(raw.hz):null;
   if(!Number.isFinite(x)||!Number.isFinite(z))continue;
   if(hx===null||hz===null){const r=Math.max(.1,Number(record.r)||Number(raw.r)||.5);hx=r;hz=r;}
-  shapes.push({x,z,hx:Math.max(.05,hx),hz:Math.max(.05,hz),id:record.key||raw});
+  cutouts.push({x,z,hx:Math.max(.05,hx)+pad,hz:Math.max(.05,hz)+pad,id:record.key||raw});
  }
- const inside=(x,z,s,extra=pad)=>Math.abs(x-s.x)<s.hx+extra&&Math.abs(z-s.z)<s.hz+extra;
- const segmentHits=(a,b,s)=>{
-  const length=Math.hypot(b.x-a.x,b.z-a.z),steps=Math.max(3,Math.ceil(length/.22));
-  for(let i=1;i<steps;i++){const t=i/steps;if(inside(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t,s))return true;}
+ const inside=(x,z,c)=>Math.abs(x-c.x)<c.hx&&Math.abs(z-c.z)<c.hz;
+ const segmentHits=(a,b,c)=>{
+  const steps=Math.max(4,Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.2));
+  for(let i=1;i<steps;i++){const t=i/steps;if(inside(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t,c))return true;}
   return false;
  };
- let avoidX=0,avoidZ=0,contributorCount=0,blockingCount=0;
- const influence=Math.max(4.5,pad*9);
- for(const s of shapes){
-  const minX=s.x-s.hx-pad,maxX=s.x+s.hx+pad,minZ=s.z-s.hz-pad,maxZ=s.z+s.hz+pad;
-  const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
-  let nx=p.x-qx,nz=p.z-qz,nd=Math.hypot(nx,nz);
-  if(nd<.001){
-   const faces=[{d:Math.abs(p.x-minX),x:-1,z:0},{d:Math.abs(maxX-p.x),x:1,z:0},{d:Math.abs(p.z-minZ),x:0,z:-1},{d:Math.abs(maxZ-p.z),x:0,z:1}].sort((a,b)=>a.d-b.d);
-   nx=faces[0].x;nz=faces[0].z;nd=1;
+ let steerX=targetDir.x,steerZ=targetDir.z,activeCutouts=0,blockingCutouts=0;
+ const state=ud._cutoutSteeringState||(ud._cutoutSteeringState={sides:Object.create(null)});
+ const influence=Math.max(5,pad*11);
+ for(const c of cutouts){
+  const qx=Math.max(c.x-c.hx,Math.min(p.x,c.x+c.hx));
+  const qz=Math.max(c.z-c.hz,Math.min(p.z,c.z+c.hz));
+  let nx=p.x-qx,nz=p.z-qz,n=Math.hypot(nx,nz);
+  const centerDist=Math.hypot(p.x-c.x,p.z-c.z);
+  const edgeDist=Math.max(0,centerDist-Math.hypot(c.hx,c.hz));
+  if(edgeDist>influence)continue;
+  if(n<.001){
+   const edges=[
+    {d:Math.abs(p.x-(c.x-c.hx)),x:-1,z:0},
+    {d:Math.abs((c.x+c.hx)-p.x),x:1,z:0},
+    {d:Math.abs(p.z-(c.z-c.hz)),x:0,z:-1},
+    {d:Math.abs((c.z+c.hz)-p.z),x:0,z:1}
+   ].sort((a,b)=>a.d-b.d);
+   nx=edges[0].x;nz=edges[0].z;n=1;
   }
-  const centerDistance=Math.hypot(p.x-s.x,p.z-s.z);
-  const edgeDistance=Math.max(0,centerDistance-Math.hypot(s.hx,s.hz));
-  if(edgeDistance>influence)continue;
-  nx/=nd;nz/=nd;
-  const proximity=1-Math.min(1,edgeDistance/influence);
-  const blocked=segmentHits(p,{x:tx,z:tz},s);
-  const weight=proximity*proximity*(blocked?1.35:.42);
-  let vx=nx*weight,vz=nz*weight;
+  nx/=n;nz/=n;
+  const blocked=segmentHits(p,{x:tx,z:tz},c);
+  const proximity=1-Math.min(1,edgeDist/influence);
+  let vx=nx*proximity*.55,vz=nz*proximity*.55;
   if(blocked){
-   const left={x:-nz,z:nx},right={x:nz,z:-nx};
-   const leftScore=left.x*targetDir.x+left.z*targetDir.z;
-   const rightScore=right.x*targetDir.x+right.z*targetDir.z;
-   const tangent=leftScore>=rightScore?left:right;
-   const tangentWeight=.9*proximity;
-   vx+=tangent.x*tangentWeight;
-   vz+=tangent.z*tangentWeight;
-   blockingCount++;
+   const key=String(c.id);
+   let side=state.sides[key];
+   if(side!==1&&side!==-1){
+    const cross=(tx-c.x)*(p.z-c.z)-(tz-c.z)*(p.x-c.x);
+    side=cross>=0?1:-1;
+    state.sides[key]=side;
+   }
+   const tangent={x:-nz*side,z:nx*side};
+   const tangentWeight=.95*proximity;
+   vx+=tangent.x*tangentWeight;vz+=tangent.z*tangentWeight;
+   blockingCutouts++;
+  }else if(edgeDist>influence*.8){
+   delete state.sides[String(c.id)];
   }
-  avoidX+=vx;avoidZ+=vz;contributorCount++;
+  const weight=proximity*proximity;
+  steerX+=vx*weight;steerZ+=vz*weight;activeCutouts++;
  }
- const cooldownMs=450;
- let cache=ud._blendedAvoidanceCache;
- if(contributorCount===0){
-  cache={x:0,z:0,until:now};
-  ud._blendedAvoidanceCache=cache;
- }else if(!cache||now>=cache.until){
-  cache={x:avoidX,z:avoidZ,until:now+cooldownMs};
-  ud._blendedAvoidanceCache=cache;
- }
- const sx0=targetDir.x+(cache?.x||0),sz0=targetDir.z+(cache?.z||0);
- const sl=Math.hypot(sx0,sz0);
- const sx=sl<.001?targetDir.x:sx0/sl,sz=sl<.001?targetDir.z:sz0/sl;
- const steering=blockingCount?'blended-obstacle-vector':(contributorCount?'blended-nearby-obstacles':'direct');
+ const length=Math.hypot(steerX,steerZ);
+ if(length>.001){steerX/=length;steerZ/=length;}else{steerX=targetDir.x;steerZ=targetDir.z;}
  const lookAhead=Math.max(1.2,Math.min(3.2,(Number(speed)||0)*.45+1));
- const waypoint={x:p.x+sx*lookAhead,z:p.z+sz*lookAhead};
+ const waypoint={x:p.x+steerX*lookAhead,z:p.z+steerZ*lookAhead};
  const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance);
- actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:waypoint.x,y:p.y,z:waypoint.z},direction:{x:sx,y:0,z:sz},updatedAt:now,steering};
- if(actor.rotation)actor.rotation.y=Math.atan2(sx,sz);
- if(step>1e-6)moveStep(sx*step,sz*step);
+ const steering=blockingCutouts?'obstacle-cutout-vector':(activeCutouts?'cutout-edge-influence':'direct');
+ actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:waypoint.x,y:p.y,z:waypoint.z},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering};
+ if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
+ if(step>1e-6)moveStep(steerX*step,steerZ*step);
  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
  ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:blockingCount?'blended-obstacle-steering':(contributorCount?'blended-obstacle-influence':'direct-chase'),steering,obstacleCount:contributorCount,blockingCount,cooldownRemaining:Math.max(0,(cache?.until||now)-now),waypoint};
+ ud._lastKnownPositionNav={mode:blockingCutouts?'obstacle-cutout-steering':(activeCutouts?'cutout-influence':'direct-chase'),steering,cutoutCount:activeCutouts,blockingCutouts,waypoint};
  return step>1e-6;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
