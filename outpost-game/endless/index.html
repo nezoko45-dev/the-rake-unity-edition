@@ -484,7 +484,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.001){actor.path=null;ud._objectSignalRoute=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
+ if(distance<.001){actor.path=null;ud._blendedAvoidanceCache=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
  const targetDir={x:dx/distance,z:dz/distance};
  const pad=Math.max(.15,Number(radius)||.4),now=performance.now();
  const shapes=[];
@@ -504,9 +504,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   for(let i=1;i<steps;i++){const t=i/steps;if(inside(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t,s))return true;}
   return false;
  };
- const lineClear=(a,b)=>{for(const s of shapes)if(segmentHits(a,b,s))return false;return true;};
- const directClear=lineClear(p,{x:tx,z:tz});
- let sx=targetDir.x,sz=targetDir.z,contributorCount=0,blockingCount=0;
+ let avoidX=0,avoidZ=0,contributorCount=0,blockingCount=0;
  const influence=Math.max(4.5,pad*9);
  for(const s of shapes){
   const minX=s.x-s.hx-pad,maxX=s.x+s.hx+pad,minZ=s.z-s.hz-pad,maxZ=s.z+s.hz+pad;
@@ -534,10 +532,20 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
    vz+=tangent.z*tangentWeight;
    blockingCount++;
   }
-  sx+=vx;sz+=vz;contributorCount++;
+  avoidX+=vx;avoidZ+=vz;contributorCount++;
  }
- const sl=Math.hypot(sx,sz);
- if(sl<.001){sx=targetDir.x;sz=targetDir.z;}else{sx/=sl;sz/=sl;}
+ const cooldownMs=450;
+ let cache=ud._blendedAvoidanceCache;
+ if(contributorCount===0){
+  cache={x:0,z:0,until:now};
+  ud._blendedAvoidanceCache=cache;
+ }else if(!cache||now>=cache.until){
+  cache={x:avoidX,z:avoidZ,until:now+cooldownMs};
+  ud._blendedAvoidanceCache=cache;
+ }
+ const sx0=targetDir.x+(cache?.x||0),sz0=targetDir.z+(cache?.z||0);
+ const sl=Math.hypot(sx0,sz0);
+ const sx=sl<.001?targetDir.x:sx0/sl,sz=sl<.001?targetDir.z:sz0/sl;
  const steering=blockingCount?'blended-obstacle-vector':(contributorCount?'blended-nearby-obstacles':'direct');
  const lookAhead=Math.max(1.2,Math.min(3.2,(Number(speed)||0)*.45+1));
  const waypoint={x:p.x+sx*lookAhead,z:p.z+sz*lookAhead};
@@ -547,7 +555,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(step>1e-6)moveStep(sx*step,sz*step);
  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
  ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:blockingCount?'blended-obstacle-steering':(contributorCount?'blended-obstacle-influence':'direct-chase'),steering,obstacleCount:contributorCount,blockingCount,waypoint};
+ ud._lastKnownPositionNav={mode:blockingCount?'blended-obstacle-steering':(contributorCount?'blended-obstacle-influence':'direct-chase'),steering,obstacleCount:contributorCount,blockingCount,cooldownRemaining:Math.max(0,(cache?.until||now)-now),waypoint};
  return step>1e-6;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
