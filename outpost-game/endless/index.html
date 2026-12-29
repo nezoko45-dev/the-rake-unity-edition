@@ -385,13 +385,18 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
    ];
    for(const end of ends){
     const ex=end.x-p.x,ez=end.z-p.z,d=Math.hypot(ex,ez);if(d>.001&&d<=8){
-     const vx=ex/d,vz=ez/d,probe={x:end.x,y:p.y,z:end.z};
+     const probe={x:end.x,y:p.y,z:end.z};
      if(vectorNodePathBlocked(p,probe,field.shapes,padding,blocker.identity))continue;
-     const remaining=Math.hypot(target.x-end.x,target.z-end.z);
-     candidates.push({...end,dx:vx,dz:vz,d,score:(distance-remaining)*2-d*.035,identity:blocker.identity});
+     // Place the vector at the back end of the obstacle and run its direction
+     // lengthwise along the obstacle, toward the target-facing end.
+     let vx=blocker.hx>=blocker.hz?1:0,vz=blocker.hz>blocker.hx?1:0;
+     const towardX=target.x-end.x,towardZ=target.z-end.z;
+     if(vx*towardX+vz*towardZ<0){vx=-vx;vz=-vz}
+     const progress=vx*towardX+vz*towardZ;
+     candidates.push({...end,dx:vx,dz:vz,d,score:progress-d*.035,identity:blocker.identity});
     }
    }
-   candidates.sort((a,b)=>b.score-a.score);if(candidates.length)guidance=candidates[0];
+   candidates.sort((a,b)=>b.d-a.d||b.score-a.score);if(candidates.length)guidance=candidates[0];
   }
   if(guidance){steerX=guidance.dx;steerZ=guidance.dz}
  }
