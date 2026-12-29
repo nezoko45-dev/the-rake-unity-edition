@@ -94,23 +94,18 @@ function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
   }
  }
  const cx=(minX+maxX)*.5,cz=(minZ+maxZ)*.5,hx=(maxX-minX)*.5,hz=(maxZ-minZ)*.5;
- const {fx,fz,lx,lz}=obstacle;
- const along=(cx-p.x)*fx+(cz-p.z)*fz;
- const halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(lx)*hx+Math.abs(lz)*hz;
- const clearanceBase=Math.max(.65,radius+.4),padding=Math.max(.08,radius*.25);
- const clearances=[clearanceBase,clearanceBase*1.45,clearanceBase*2.1,clearanceBase*3.0],candidates=[];
- for(const clearance of clearances){
-  for(const side of [-1,1]){
-   const lateral=halfSide+clearance,entry=along-halfForward-clearance*.35,exit=along+halfForward+clearance;
-   const a=new THREE.Vector3(p.x+fx*entry+lx*side*lateral,p.y,p.z+fz*entry+lz*side*lateral);
-   const b=new THREE.Vector3(p.x+fx*exit+lx*side*lateral,p.y,p.z+fz*exit+lz*side*lateral);
-   a.y=p.y+(target.y-p.y)*THREE.MathUtils.clamp(entry/Math.max(.001,Math.hypot(target.x-p.x,target.z-p.z)),0,1);b.y=p.y+(target.y-p.y)*THREE.MathUtils.clamp(exit/Math.max(.001,Math.hypot(target.x-p.x,target.z-p.z)),0,1);
-   if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5,null,a.y)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5,null,b.y))continue;
-   if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding))continue;
-    const total=Math.hypot(a.x-p.x,a.y-p.y,a.z-p.z)+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)+Math.hypot(target.x-b.x,target.y-b.y,target.z-b.z);
-   const middle=new THREE.Vector3((a.x+b.x)*.5,(a.y+b.y)*.5,(a.z+b.z)*.5);
-   candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
-  }
+ const {fx,fz,lx,lz}=obstacle,halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(lx)*hx+Math.abs(lz)*hz;
+ const padding=Math.max(.08,radius*.25),clearances=[Math.max(.65,radius+.4),Math.max(.65,radius+.4)*1.45,Math.max(.65,radius+.4)*2.1,Math.max(.65,radius+.4)*3],candidates=[];
+ for(const clearance of clearances)for(const side of [-1,1]){
+  const lateral=halfSide+clearance,entry=-halfForward-clearance*.35,exit=halfForward+clearance;
+  const a=new THREE.Vector3(cx+fx*entry+lx*side*lateral,p.y,cz+fz*entry+lz*side*lateral);
+  const middle=new THREE.Vector3(cx+lx*side*lateral,p.y,cz+lz*side*lateral);
+  const b=new THREE.Vector3(cx+fx*exit+lx*side*lateral,p.y,cz+fz*exit+lz*side*lateral);
+  a.y=p.y+(target.y-p.y)*THREE.MathUtils.clamp(.2,0,1);middle.y=p.y+(target.y-p.y)*.5;b.y=p.y+(target.y-p.y)*THREE.MathUtils.clamp(.8,0,1);
+  if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5,null,a.y)||vectorNodePointBlocked(middle.x,middle.z,shapes,padding*.5,null,middle.y)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5,null,b.y))continue;
+  if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,middle,shapes,padding)||vectorNodePathBlocked(middle,b,shapes,padding)||vectorNodePathBlocked(b,target,shapes,padding))continue;
+  const total=Math.hypot(a.x-p.x,a.y-p.y,a.z-p.z)+Math.hypot(middle.x-a.x,middle.y-a.y,middle.z-a.z)+Math.hypot(b.x-middle.x,b.y-middle.y,b.z-middle.z)+Math.hypot(target.x-b.x,target.y-b.y,target.z-b.z);
+  candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
  }
  if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(!locked.length)return null;candidates.splice(0,candidates.length,...locked)}
  candidates.sort((a,b)=>a.total-b.total);
