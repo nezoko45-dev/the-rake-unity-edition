@@ -535,7 +535,8 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   const candidates=[-1,1].map(side=>{
    const w1={x:blocker.x-ux*blocker.r*.35+px*side*offset,z:blocker.z-uz*blocker.r*.35+pz*side*offset};
    const w2={x:blocker.x+ux*blocker.r*.35+px*side*offset,z:blocker.z+uz*blocker.r*.35+pz*side*offset};
-   return{side,w1,w2,cost:Math.hypot(w1.x-p.x,w1.z-p.z)+Math.hypot(w2.x-w1.x,w2.z-w1.z)+Math.hypot(goal.x-w2.x,goal.z-w2.z)};
+   const blocked=(lineBlocker(p.x,p.z,w1.x,w1.z)?1:0)+(lineBlocker(w1.x,w1.z,w2.x,w2.z)?1:0)+(lineBlocker(w2.x,w2.z,goal.x,goal.z)?1:0);
+   return{side,w1,w2,cost:Math.hypot(w1.x-p.x,w1.z-p.z)+Math.hypot(w2.x-w1.x,w2.z-w1.z)+Math.hypot(goal.x-w2.x,goal.z-w2.z)+blocked*100000};
   });
   candidates.sort((a,b)=>a.cost-b.cost);
   const chosen=candidates[0];
