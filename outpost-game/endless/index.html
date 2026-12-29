@@ -526,12 +526,12 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  }
  const floors=vector3SampleNavMeshFloorMeshes();
  const shapes=vectorNodeShapes(records),floorVersion=floors.version;
+ const sideLocks=ud._vector3NavSideLocks||(ud._vector3NavSideLocks=new Map());
  let field=ud._vector3FloorNavMesh;
  const movedSinceBuild=!field||Math.hypot(p.x-field.originX,p.z-field.originZ)>1.25;
  const targetChanged=!field||Math.hypot(tx-field.targetX,tz-field.targetZ)>2.25;
  const rebuild=!field||movedSinceBuild||targetChanged||now-field.builtAt>900||field.obstacleCount!==shapes.length||field.floorVersion!==floorVersion;
  if(rebuild){
-  const sideLocks=ud._vector3NavSideLocks||(ud._vector3NavSideLocks=new Map());
   if(field&&targetChanged)sideLocks.clear();
   const nodes=[],spacing=2,extent=3,padding=Math.max(.12,r*.7);
   for(let iz=-extent;iz<=extent;iz++)for(let ix=-extent;ix<=extent;ix++){
@@ -564,6 +564,19 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(steerX*step,steerZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ const stuckFrames=ud._vector3StuckFrames=(moved<.001?(ud._vector3StuckFrames||0)+1:0);
+ if(stuckFrames>=4&&now-(ud._vector3LastRecoveryAt||0)>1300){
+  const blocker=vectorNodeFindBlocker(p,target,records,r);
+  if(blocker){
+   const key=String(blocker.identity),currentSide=sideLocks.get(key);
+   const nextSide=currentSide===1?-1:1;
+   sideLocks.set(key,nextSide);
+   ud._vector3LastRecoveryAt=now;
+   ud._vector3RecoverySide=nextSide;
+   ud._vector3FloorNavMesh=null;
+  }
+  ud._vector3StuckFrames=0;
+ }
  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
  const lookAhead=Math.max(1.1,Math.min(2.8,(Number(speed)||0)*.4+1));
  actor.path={target:{x:tx,y:Number(target.y)||p.y,z:tz},waypoint:{x:p.x+steerX*lookAhead,y:p.y,z:p.z+steerZ*lookAhead},direction:{x:steerX,y:0,z:steerZ},updatedAt:now,steering:'vector3-floor-node-blend'};
