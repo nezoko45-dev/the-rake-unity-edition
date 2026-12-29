@@ -502,7 +502,8 @@ function drawSampleBridgeDebug(){
   const field=actor?.userData?._vectorNodeField;if(!field?.nodes?.length)continue;
   for(const n of field.nodes){
    const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;
-   const dot=new THREE.Mesh(assets.geometry,mat);dot.position.copy(n.position);group.add(dot);
+   const pos=n?.position;if(!pos||!Number.isFinite(pos.x)||!Number.isFinite(pos.y)||!Number.isFinite(pos.z))continue;
+   const dot=new THREE.Mesh(assets.geometry,mat);dot.position.set(pos.x,pos.y,pos.z);group.add(dot);
   }
  }
  group.visible=true;
