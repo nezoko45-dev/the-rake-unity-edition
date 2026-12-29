@@ -476,15 +476,13 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep);
-}
-let globalVectorGizmoKey='',globalVectorGizmoArrows=[];
-function getGlobalVectorGizmoActors(){
- const actors=[];
- for(const a of allies){
-  if(!a.alive||!a.group?.visible)continue;
-  const ud=a.group.userData||{},target=ud.fleeGoal||a.goal;
-  if(target&&Number.isFinite(target.x)&&Number.isFinite(target.z))actors.push({actor:a.group,target,type:'npc'});
+  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
+  const p=actor.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+  if(distance<.06)return false;
+  const step=Math.min(Math.max(0,speed)*dt,distance),gx=dx/distance,gz=dz/distance;
+  if(step>1e-6)moveStep(gx*step,gz*step);
+  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
+  return true;
  }
  if(rake?.visible&&rakeTarget)actors.push({actor:rake,target:{x:rakeTarget.x,z:rakeTarget.z},type:'rake'});
  return actors;
