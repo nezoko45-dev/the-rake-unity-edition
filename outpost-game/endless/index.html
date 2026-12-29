@@ -478,60 +478,52 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  ud._soundBusNavigation={mode:'sound-event-steering',active:true,heard:heard.size,avoiding:avoidance>0};
  return true;
 }
-function setRollingSphereDebug(show){window.__rollingSphereDebug=!!show;scene.traverse(o=>{if(o.userData?.isNavigationGuide)o.visible=!!show})}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4),guideRadius=Math.max(2.8,r*4.5);
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4);
+ const tx=Number(target.x),tz=Number(target.z);
+ if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
+ // LOS is tested against existing obstacle bounds; the target is never treated as an obstacle.
  const shapes=(records||[]).map(o=>{
   const raw=o?.bounds||o?.key||o;
-  let x=Number(raw?.x??o?.x??((raw?.minX+raw?.maxX)*.5));
-  let z=Number(raw?.z??o?.z??((raw?.minZ+raw?.maxZ)*.5));
-  let obstacleRadius=Number(raw?.r??o?.r);
-  if(!Number.isFinite(obstacleRadius)){
-   if(Number.isFinite(raw?.minX)&&Number.isFinite(raw?.maxX)&&Number.isFinite(raw?.minZ)&&Number.isFinite(raw?.maxZ))obstacleRadius=Math.hypot((raw.maxX-raw.minX)*.5,(raw.maxZ-raw.minZ)*.5);
-   else obstacleRadius=Math.hypot(Number(raw?.hx??o?.hx)||.5,Number(raw?.hz??o?.hz)||.5);
+  const x=Number(raw?.x??o?.x??((raw?.minX+raw?.maxX)*.5));
+  const z=Number(raw?.z??o?.z??((raw?.minZ+raw?.maxZ)*.5));
+  let rr=Number(raw?.r??o?.r);
+  if(!Number.isFinite(rr)){
+   if(Number.isFinite(raw?.minX)&&Number.isFinite(raw?.maxX)&&Number.isFinite(raw?.minZ)&&Number.isFinite(raw?.maxZ))rr=Math.hypot((raw.maxX-raw.minX)*.5,(raw.maxZ-raw.minZ)*.5);
+   else rr=Math.hypot(Number(raw?.hx??o?.hx)||.5,Number(raw?.hz??o?.hz)||.5);
   }
-  return{x,z,r:Math.max(.25,obstacleRadius),source:o};
+  return{x,z,r:Math.max(.25,rr)+r*.65};
  }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.55){ud._rollingSphereGuide={active:false,contact:null};return false}
- const tx=dx/distance,tz=dz/distance;
- // The sphere is a separate guide object: its rotation never drives the NPC's rotation.
- let guide=ud._rollingSphereMesh;
- if(!guide){
-  guide=new THREE.Mesh(new THREE.SphereGeometry(guideRadius,20,14),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.08,depthWrite:false}));
-  guide.name='NPC rolling wall-guide sphere';guide.userData.isNavigationGuide=true;guide.visible=!!window.__rollingSphereDebug;scene.add(guide);ud._rollingSphereMesh=guide;
+ const lineClear=(ax,az,bx,bz)=>{
+  const dx=bx-ax,dz=bz-az,len2=dx*dx+dz*dz;
+  if(len2<.0001)return true;
+  for(const o of shapes){
+   const t=THREE.MathUtils.clamp(((o.x-ax)*dx+(o.z-az)*dz)/len2,0,1);
+   if(Math.hypot(ax+dx*t-o.x,az+dz*t-o.z)<o.r)return false;
+  }
+  return true;
+ };
+ const visible=lineClear(p.x,p.z,tx,tz);
+ if(visible){
+  // Refresh the snapshot only while LOS is clear. It remains frozen behind obstacles.
+  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
+  ud._lastVisibleTargetAt=performance.now();
  }
- guide.scale.setScalar(guideRadius/Math.max(.001,guide.geometry.parameters?.radius||1));
- guide.position.set(p.x,p.y,p.z);
- const nearby=shapes.map(o=>{const ox=p.x-o.x,oz=p.z-o.z,d=Math.hypot(ox,oz)||.001;return{...o,dx:ox/d,dz:oz/d,distance:d,gap:d-o.r-r}}).filter(o=>o.distance<=guideRadius+o.r).sort((a,b)=>a.gap-b.gap);
- let gx=tx,gz=tz,contact=null,rolling=false;
- // Snap the guide to the nearest detected obstacle and roll along its tangent.
- if(nearby.length){
-  const hit=nearby[0],nx=hit.dx,nz=hit.dz;
-  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
-  const scoreA=tangentA.x*tx+tangentA.z*tz,scoreB=tangentB.x*tx+tangentB.z*tz;
-  const tangent=scoreA>=scoreB?tangentA:tangentB;
-  const surfaceGap=Math.max(0,hit.distance-hit.r);
-  const influence=THREE.MathUtils.clamp(1-surfaceGap/guideRadius,.15,1);
-  gx=tx*(1-influence)+tangent.x*influence+nx*.12*influence;
-  gz=tz*(1-influence)+tangent.z*influence+nz*.12*influence;
-  const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
-  // Place the guide's contact point on the obstacle boundary, without moving or rotating the NPC.
-  guide.position.set(hit.x+nx*(hit.r+guideRadius*.08),p.y,hit.z+nz*(hit.r+guideRadius*.08));
-  contact={x:hit.x+nx*hit.r,z:hit.z+nz*hit.r};
-  rolling=true;
+ let goal=visible?{x:tx,z:tz}:ud._lastVisibleTargetPosition;
+ if(!goal)goal=ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),arrived=distance<.55;
+ if(arrived&&!visible){
+  ud._lastKnownPositionNav={mode:'holding-last-seen-position',los:false,snapshot:{x:goal.x,z:goal.z}};
+  return false;
  }
- const step=Math.min(Math.max(0,speed)*dt,distance);
- if(step>1e-6){
-  // Roll the sphere mesh around an axis perpendicular to the horizontal travel direction.
-  const axis=new THREE.Vector3(gz,0,-gx).normalize();
-  if(axis.lengthSq()>.5){const q=new THREE.Quaternion().setFromAxisAngle(axis,step/guideRadius);guide.quaternion.premultiply(q)}
+ if(distance>.001){
+  const gx=dx/distance,gz=dz/distance,step=Math.min(Math.max(0,speed)*dt,distance);
   if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
-  moveStep(gx*step,gz*step);
+  if(step>1e-6)moveStep(gx*step,gz*step);
  }
- ud._rollingSphereGuide={active:rolling,contact,nearby:nearby.length,direction:{x:gx,z:gz},sphereRadius:guideRadius};
- return true;
+ ud._lastKnownPositionNav={mode:visible?'direct-visible-chase':'move-to-last-visible-position',los:visible,snapshot:{x:goal.x,z:goal.z},arrived};
+ return !arrived;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
@@ -619,7 +611,7 @@ function notice(s){$('notice').textContent=s;$('notice').style.display='block';n
 function setMusic(){const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url)),night=new Audio(new URL('../../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url)),hunt=new Audio(new URL('../../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));for(const a of [day,night,hunt]){a.loop=true;a.volume=.34;a.preload='none'}return {day,night,hunt,current:null}}const music=setMusic();function musicPlay(which){if(music.current===which)return;for(const a of [music.day,music.night,music.hunt]){if(a!==which){a.pause();a.currentTime=0}}music.current=which;which.play().catch(()=>{})}
 function start(){started=true;$('overlay').style.display='none';const playerSpawn=randomSpawnNear(0,14,3,15,.38);if(!playerSpawn){notice('NO SAFE SPAWN FOUND — TRY AGAIN');return}player.x=playerSpawn.x;player.z=playerSpawn.z;yaw=0;pitch=0;for(let i=0;i<allies.length;i++){const a=allies[i],row=Math.floor(i/2),col=i%2===0?-1:1,px=player.x+col*1.45,pz=player.z-4.5-row*2.2;a.group.position.set(px,0,pz);a.group.visible=true;a.alive=true;a.hp=65;a.respawn=0;a.spawnX=px;a.spawnZ=pz;a.goal=null;a.think=8;a.showcaseUntil=elapsed+8;a.group.rotation.set(0,0,0)}camera.rotation.order='YXZ';camera.rotation.set(0,0,0);updateChunks(player);camera.position.set(player.x,player.y+1.7,player.z);renderer.domElement.requestPointerLock?.();musicPlay(music.day)}
 $('start').onclick=start;renderer.domElement.addEventListener('click',()=>{if(started&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*.0022;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.0016,-.8,.5)});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'&&!e.repeat){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat)setFOVDebug(!window.__fovShow);setRollingSphereDebug(!window.__fovShow)});addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'&&!e.repeat){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat)setFOVDebug(!window.__fovShow);});addEventListener('keyup',e=>keys[e.code]=false);
 let gizmos=false;const debugGroup=new THREE.Group();scene.add(debugGroup);debugGroup.visible=false;
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(rake)rake.visible=isNight;rakeSpawned=false;if(isNight)musicPlay(music.night);else musicPlay(music.day)}const blend=nightPhase?1:0;scene.background.set(nightPhase?0x010306:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?4:55;scene.fog.far=nightPhase?85:190;hemi.intensity=nightPhase?.35:2.1;sun.intensity=nightPhase?0:1.8;moon.intensity=nightPhase?1.05:0;$('phase').textContent=nightPhase?'NIGHT':'DAYBREAK';const remain=nightPhase?NIGHT_LENGTH-(t-DAY_LENGTH):DAY_LENGTH-t;const m=Math.floor(remain/60),s=Math.floor(remain%60);$('clock').textContent=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')}
 function eliminateSurvivor(a){if(!a||!a.alive)return;a.alive=false;a.hp=0;a.respawn=6;a.goal=null;a.think=0;a.group.visible=false;const ud=a.group.userData||(a.group.userData={});ud._objectAudioHeard?.clear();ud._objectAudioSides?.clear();notice('SURVIVOR '+(a.id+1)+' ELIMINATED — RESPAWNING')}
