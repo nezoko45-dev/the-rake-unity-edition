@@ -108,7 +108,7 @@ function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
    if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5,null,a.y)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5,null,b.y))continue;
    if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding))continue;
     const total=Math.hypot(a.x-p.x,a.y-p.y,a.z-p.z)+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)+Math.hypot(target.x-b.x,target.y-b.y,target.z-b.z);
-   candidates.push({nodes:[a,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
+   const middle=new THREE.Vector3((a.x+b.x)*.5,(a.y+b.y)*.5,(a.z+b.z)*.5);\n   candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
   }
  }
  if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(!locked.length)return null;candidates.splice(0,candidates.length,...locked)}
@@ -310,38 +310,13 @@ function vector3SampleNavMeshFloorPoint(x,z,actor,floors){
 }
 
 function vector3SampleNavMeshBuild(actor,target,records,radius){
- const p=actor.position,shapes=vectorNodeShapes(records),padding=Math.max(.12,(Number(radius)||.4)*.95),nodes=[],seen=new Set(),floors=[];
- scene.traverse(o=>{if(o.isMesh&&(o.userData?.walkableFloor||o.userData?.recastWalkable)&&o.visible){o.updateMatrixWorld(true);floors.push(o)}});
- const addPoint=(point,kind)=>{
-  if(!point||Math.hypot(point.x-p.x,point.z-p.z)>8.05)return;
-  const key=Math.round(point.x*100)+':'+Math.round(point.y*100)+':'+Math.round(point.z*100);
-  if(seen.has(key)||vectorNodePointBlocked(point.x,point.z,shapes,.035,null,point.y))return;
-  seen.add(key);
-  const position=point.clone(),tx=target.x-position.x,tz=target.z-position.z,tl=Math.hypot(tx,tz)||1;
-  nodes.push({position,x:position.x,y:position.y,z:position.z,kind,dx:tx/tl,dz:tz/tl});
- };
- // 45 samples distributed over the actual walkable floor, not a square grid.
- const goldenAngle=Math.PI*(3-Math.sqrt(5)),phase=((Math.round(p.x*17)+Math.round(p.z*31))*0.61803398875%1)*Math.PI*2;
- for(let i=0;i<45;i++){
-  const radial=7.9*Math.sqrt((i+.5)/45),angle=i*goldenAngle+phase;
-  const point=vector3SampleNavMeshFloorPoint(p.x+Math.cos(angle)*radial,p.z+Math.sin(angle)*radial,actor,floors);
-  addPoint(point,'floor');
+ const p=actor.position,shapes=vectorNodeShapes(records),blocker=vectorNodeFindBlocker(p,target,records,radius),nodes=[];
+ if(blocker){
+  const lock=actor.userData?._vectorNodeSideLocks?.get(blocker.identity);
+  const route=vectorNodeBuildRoute(p,target,blocker,radius,lock?.side);
+  if(route?.nodes?.length===3)for(let i=0;i<3;i++){const point=route.nodes[i],next=route.nodes[Math.min(2,i+1)];nodes.push({position:point.clone(),x:point.x,y:point.y,z:point.z,kind:["start","middle","finish"][i],dx:next.x-point.x,dz:next.z-point.z})}
  }
- // Sample the real floor just outside each obstacle cutout.
- for(const s of shapes){
-  if(Math.hypot(s.x-p.x,s.z-p.z)>13)continue;
-  for(let k=0;k<12;k++){
-   const a=k*Math.PI/6,c=Math.cos(a),sn=Math.sin(a);
-   const hx=Math.max(.2,s.hx+padding+.3),hz=Math.max(.2,s.hz+padding+.3);
-   const radial=Math.min(hx/Math.max(.001,Math.abs(c)),hz/Math.max(.001,Math.abs(sn)));
-   addPoint(vector3SampleNavMeshFloorPoint(s.x+c*radial,s.z+sn*radial,actor,floors),'cutout');
-  }
- }
- const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
- if(targetDistance<=8.5&&!vectorNodePathBlocked(p,target,shapes,padding)){
-  const point=vector3SampleNavMeshFloorPoint(target.x,target.z,actor,floors);if(point)addPoint(point,'destination');
- }
- return {nodes,minX:p.x-8,maxX:p.x+8,minZ:p.z-8,maxZ:p.z+8,targetX:target.x,targetZ:target.z,builtAt:performance.now(),obstacleCount:(records||[]).length,shapes,radius,navigationType:'vector3-sampled-navmesh'};
+ return {nodes,minX:p.x-8,maxX:p.x+8,minZ:p.z-8,maxZ:p.z+8,targetX:target.x,targetZ:target.z,builtAt:performance.now(),obstacleCount:(records||[]).length,shapes,radius,navigationType:"three-point-detour"};
 }
 function vector3SampleNavMeshWaypoint(field,actor,target,records,radius){
  if(!field?.nodes?.length)return null;
@@ -410,35 +385,18 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  const directX=tx/targetDistance,directZ=tz/targetDistance,directBlocked=vectorNodePathBlocked(p,target,field.shapes,r*.95);
  let steerX=directX,steerZ=directZ,activeNodes=0,pathLength=0,nextNode=null,route=[];
  if(directBlocked){
-  const nodes=field.nodes||[],count=nodes.length,now=performance.now();
-  let cache=ud._vectorNodeRouteCache;
-  const targetShift=cache?Math.hypot(target.x-cache.targetX,target.z-cache.targetZ):Infinity;
-  const reached=cache?.nextNode?Math.hypot(cache.nextNode.x-p.x,cache.nextNode.z-p.z)<.55:true;
-  if(!cache||cache.field!==field||now-cache.time>180||targetShift>.7||reached||Math.hypot(p.x-cache.actorX,p.z-cache.actorZ)>1.15){
-   if(!field._vectorNodeAdjacency){
-    const adjacency=Array.from({length:count},()=>[]),edgeLimit=4.25;
-    for(let i=0;i<count;i++)for(let j=i+1;j<count;j++){
-     const a=nodes[i],b=nodes[j],dx=b.x-a.x,dz=b.z-a.z,d=Math.hypot(dx,dz);
-     if(d>.08&&d<=edgeLimit&&!vectorNodePathBlocked(a,b,field.shapes,r*.72)){adjacency[i].push([j,d]);adjacency[j].push([i,d])}
-    }
-    field._vectorNodeAdjacency=adjacency;
-   }
-   const adjacency=field._vectorNodeAdjacency;
-   let start=-1,startDistance=Infinity;
-   for(let i=0;i<count;i++){const n=nodes[i],d=Math.hypot(n.x-p.x,n.z-p.z);if(d<startDistance&&d<=4.8&&!vectorNodePathBlocked(p,n.position,field.shapes,r*.72)){start=i;startDistance=d}}
-   let nextNode=null,routeLength=0;
-   if(start>=0&&count){
-    const dist=new Array(count).fill(Infinity),prev=new Array(count).fill(-1),used=new Array(count).fill(false);dist[start]=0;
-    for(let pass=0;pass<count;pass++){let u=-1,best=Infinity;for(let i=0;i<count;i++)if(!used[i]&&dist[i]<best){best=dist[i];u=i}if(u<0)break;used[u]=true;for(const [v,cost] of adjacency[u])if(dist[u]+cost<dist[v]){dist[v]=dist[u]+cost;prev[v]=u}}
-    let goal=-1,goalScore=Infinity;
-    for(let i=0;i<count;i++){if(!Number.isFinite(dist[i])||i===start)continue;const n=nodes[i],toTarget=Math.hypot(target.x-n.x,target.z-n.z),targetClear=!vectorNodePathBlocked(n.position,target,field.shapes,r*.72),progress=targetDistance-toTarget;if(progress<=.18)continue;const score=toTarget+(targetClear?-2.5:0)+dist[i]*.025;if(score<goalScore){goalScore=score;goal=i}}
-    if(goal>=0){const route=[];let cursor=goal,guard=0;while(cursor>=0&&guard++<=count){route.push(cursor);if(cursor===start)break;cursor=prev[cursor]}if(route[route.length-1]===start){route.reverse();routeLength=route.length;let hop=1;while(hop<route.length-1&&Math.hypot(nodes[route[hop]].x-p.x,nodes[route[hop]].z-p.z)<.48)hop++;nextNode=nodes[route[hop]]}}
-   }
-   if(!nextNode){let best=null,bestScore=Infinity;for(const n of nodes){const d=Math.hypot(n.x-p.x,n.z-p.z),progress=targetDistance-Math.hypot(target.x-n.x,target.z-n.z);if(d<.12||d>4.8||progress<=.18||vectorNodePathBlocked(p,n.position,field.shapes,r*.72))continue;const score=d-Math.min(progress,4)*.25;if(score<bestScore){bestScore=score;best=n}}nextNode=best;routeLength=best?1:0}
-   if(nextNode)for(const n of nodes){const dx=nextNode.x-n.x,dz=nextNode.z-n.z,len=Math.hypot(dx,dz)||1;n.dx=dx/len;n.dz=dz/len}
-   cache=ud._vectorNodeRouteCache={field,time:now,targetX:target.x,targetZ:target.z,actorX:p.x,actorZ:p.z,nextNode,routeLength};
+  const blocker=vectorNodeFindBlocker(p,target,records,r);
+  const lock=blocker?ud._vectorNodeSideLocks?.get(blocker.identity):null;
+  let route=blocker?vectorNodeBuildRoute(p,target,blocker,r,lock?.side):null;
+  if(!route&&blocker)route=vectorNodeBuildRoute(p,target,blocker,r,null);
+  if(route?.nodes?.length===3){
+   const nodes=route.nodes;let index=0;
+   while(index<2&&Math.hypot(nodes[index].x-p.x,nodes[index].z-p.z)<.55)index++;
+   nextNode=nodes[index];activeNodes=3;pathLength=3;
+   const dx=nextNode.x-p.x,dz=nextNode.z-p.z,len=Math.hypot(dx,dz)||1;
+   steerX=dx/len;steerZ=dz/len;
+   field.nodes=nodes.map((point,i)=>({position:point.clone(),x:point.x,y:point.y,z:point.z,kind:["start","middle","finish"][i],dx:nodes[Math.min(2,i+1)].x-point.x,dz:nodes[Math.min(2,i+1)].z-point.z}));
   }
-  if(cache?.nextNode){const dx=cache.nextNode.x-p.x,dz=cache.nextNode.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;nextNode=cache.nextNode;activeNodes=cache.routeLength;pathLength=cache.routeLength}
  }
  const waypointDistance=nextNode?Math.hypot(nextNode.x-p.x,nextNode.z-p.z):targetDistance;
  const step=Math.min(Math.max(0,speed)*dt,waypointDistance),beforeX=p.x,beforeZ=p.z;
