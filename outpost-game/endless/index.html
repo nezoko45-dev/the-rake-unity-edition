@@ -374,10 +374,8 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  vectorNodeUpdateSideLocks(actor,p,target,records,r);
  let field=ud._vectorNodeField;
  if(!field||Math.hypot(p.x-(field.originX??p.x),p.z-(field.originZ??p.z))>2.25||field.obstacleCount!==(records||[]).length){
-  const previous=field?.nodes||[],fresh=vector3SampleNavMeshBuild(actor,target,records,r),kept=[],seen=new Set();
-  for(const n of previous){if(Math.hypot(n.x-p.x,n.z-p.z)>8.05)continue;const key=Math.round(n.x*100)+':'+Math.round(n.y*100)+':'+Math.round(n.z*100);if(!seen.has(key)){seen.add(key);kept.push(n)}}
-  for(const n of fresh.nodes){const key=Math.round(n.x*100)+':'+Math.round(n.y*100)+':'+Math.round(n.z*100);if(!seen.has(key)){seen.add(key);kept.push(n)}}
-  fresh.nodes=kept;field=ud._vectorNodeField=fresh;
+  const fresh=vector3SampleNavMeshBuild(actor,target,records,r);
+  field=ud._vectorNodeField=fresh;
   field.originX=p.x;field.originZ=p.z;field.obstacleCount=(records||[]).length;
  }
  field.shapes=vectorNodeShapes(records);
