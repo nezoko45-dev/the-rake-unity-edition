@@ -363,76 +363,46 @@ function vector3SampleNavMeshBuildSequence(field,actor){
  return route;
 }
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
-  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
-  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
-  const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
-  let field=ud._vectorNodeField;
-  if(!field)field=ud._vectorNodeField={nodes:[],shapes:[],radius:r};
-  field.shapes=vectorNodeShapes(records);field.radius=r;
-  const tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz);
-  if(targetDistance<.06){field.nodes=[];ud._vectorNodeNavigation={active:false,arrived:true,mode:'direct',nodeCount:0};return false}
-  const directX=tx/targetDistance,directZ=tz/targetDistance;
-  const padding=Math.max(.12,r*.95),directBlocked=vectorNodePathBlocked(p,target,field.shapes,padding);
-  let steerX=directX,steerZ=directZ,activeNodes=0,bestNode=null;
-  if(directBlocked){
-   const nearby=[];
-   for(const s of field.shapes){
-    const cx=s.x-p.x,cz=s.z-p.z,dist=Math.hypot(cx,cz);
-    if(dist>8+Math.max(s.hx,s.hz)||dist<.001)continue;
-    const faces=[
-     {x:s.x,y:p.y,z:s.z-s.hz-r-.22,dx:1,dz:0,side:'north'},
-     {x:s.x,y:p.y,z:s.z+s.hz+r+.22,dx:1,dz:0,side:'south'},
-     {x:s.x-s.hx-r-.22,y:p.y,z:s.z,dx:0,dz:1,side:'west'},
-     {x:s.x+s.hx+r+.22,y:p.y,z:s.z,dx:0,dz:1,side:'east'}
-    ];
-    for(const face of faces){
-     const d=Math.hypot(face.x-p.x,face.z-p.z);
-     if(d>8||vectorNodePointBlocked(face.x,face.z,field.shapes,padding,s.identity))continue;
-     const toward=face.dx*tx+face.dz*tz;
-     const sign=toward>=0?1:-1;
-     const vx=face.dx*sign,vz=face.dz*sign;
-     const probe={x:face.x+vx*.9,y:p.y,z:face.z+vz*.9};
-     if(vectorNodePathBlocked({x:face.x,y:p.y,z:face.z},probe,field.shapes,padding,s.identity))continue;
-     const progress=vx*directX+vz*directZ;
-     nearby.push({...face,dx:vx,dz:vz,d,score:progress*2-d*.035,identity:s.identity});
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
+ const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
+ let field=ud._vectorNodeField;if(!field)field=ud._vectorNodeField={nodes:[],shapes:[],radius:r};
+ field.shapes=vectorNodeShapes(records);field.radius=r;
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+ let velocity=ud._npcMoveVelocity;
+ if(!velocity||!Number.isFinite(velocity.x)||!Number.isFinite(velocity.z))velocity=ud._npcMoveVelocity=new THREE.Vector3(0,0,0);
+ if(distance<.06){field.nodes=[];ud._vectorNodeNavigation={active:false,arrived:true,mode:'idle',nodeCount:0,velocityX:velocity.x,velocityZ:velocity.z};return false}
+ const directX=dx/distance,directZ=dz/distance,padding=Math.max(.12,r*.95),directBlocked=vectorNodePathBlocked(p,target,field.shapes,padding);
+ let steerX=directX,steerZ=directZ,guidance=null;
+ if(directBlocked){
+  const blocker=vectorNodeFindBlocker(p,target,records,r);
+  if(blocker){
+   const candidates=[],faces=[
+    {x:blocker.x,y:p.y,z:blocker.z-blocker.hz-r-.24,dx:1,dz:0,side:'north'},
+    {x:blocker.x,y:p.y,z:blocker.z+blocker.hz+r+.24,dx:1,dz:0,side:'south'},
+    {x:blocker.x-blocker.hx-r-.24,y:p.y,z:blocker.z,dx:0,dz:1,side:'west'},
+    {x:blocker.x+blocker.hx+r+.24,y:p.y,z:blocker.z,dx:0,dz:1,side:'east'}
+   ];
+   for(const face of faces){const d=Math.hypot(face.x-p.x,face.z-p.z);if(d>8)continue;
+    for(const sign of [-1,1]){const vx=face.dx*sign,vz=face.dz*sign,probe={x:p.x+vx*1.15,y:p.y,z:p.z+vz*1.15};
+     if(vectorNodePathBlocked(p,probe,field.shapes,padding,blocker.identity))continue;
+     candidates.push({...face,dx:vx,dz:vz,d,score:(vx*directX+vz*directZ)*2-d*.035,identity:blocker.identity});
     }
    }
-   nearby.sort((a,b)=>b.score-a.score);
-   field.nodes=nearby.slice(0,3).map((v,i)=>({x:v.x,y:v.y,z:v.z,dx:v.dx,dz:v.dz,kind:'wall-vector-'+i,side:v.side,identity:v.identity}));
-   activeNodes=field.nodes.length;
-   let bestScore=-Infinity;
-   const probeLength=Math.max(.65,Math.min(1.4,Math.max(0,speed)*dt*2));
-   for(const node of field.nodes){
-    const probe={x:p.x+node.dx*probeLength,y:p.y,z:p.z+node.dz*probeLength};
-    if(vectorNodePathBlocked(p,probe,field.shapes,padding))continue;
-    const score=node.dx*directX+node.dz*directZ;
-    if(score>bestScore){bestScore=score;bestNode=node}
-   }
-   if(bestNode){steerX=bestNode.dx;steerZ=bestNode.dz}
-   else{
-    const blocker=vectorNodeFindBlocker(p,target,records,r);
-    if(blocker){
-     const options=[{x:-directZ,z:directX},{x:directZ,z:-directX}];
-     let chosen=null,score=-Infinity;
-     for(const v of options){
-      const probe={x:p.x+v.x*probeLength,y:p.y,z:p.z+v.z*probeLength};
-      if(vectorNodePathBlocked(p,probe,field.shapes,padding))continue;
-      const q=v.x*directX+v.z*directZ;
-      if(q>score){score=q;chosen=v}
-     }
-     if(chosen){steerX=chosen.x;steerZ=chosen.z}
-    }
-   }
-  }else{
-   field.nodes=[];
+   candidates.sort((a,b)=>b.score-a.score);if(candidates.length)guidance=candidates[0];
   }
-  const step=Math.min(Math.max(0,speed)*dt,targetDistance),beforeX=p.x,beforeZ=p.z;
-  if(step>1e-6)moveStep(steerX*step,steerZ*step);
-  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
-  if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
-  ud._vectorNodeNavigation={active:moved>.001,mode:directBlocked?'wall-vectors':'direct',directBlocked,nodeCount:field.nodes.length,activeNodes,bestVector:bestNode?{x:bestNode.x,z:bestNode.z,dx:bestNode.dx,dz:bestNode.dz}:null,steeringX:steerX,steeringZ:steerZ,stuck:moved<=.001};
-  return moved>.001;
+  if(guidance){steerX=guidance.dx;steerZ=guidance.dz}
  }
+ field.nodes=guidance?[{position:new THREE.Vector3(guidance.x,guidance.y,guidance.z),dx:steerX,dz:steerZ,kind:'single-wall-guidance',side:guidance.side}]:[];
+ const desiredX=steerX*Math.max(0,speed),desiredZ=steerZ*Math.max(0,speed),turn=Math.min(1,Math.max(.01,dt*7));
+ velocity.x+=(desiredX-velocity.x)*turn;velocity.z+=(desiredZ-velocity.z)*turn;
+ const vlen=Math.hypot(velocity.x,velocity.z);if(vlen>.0001&&vlen>Math.max(0,speed)){velocity.x*=Math.max(0,speed)/vlen;velocity.z*=Math.max(0,speed)/vlen}
+ const step=Math.min(Math.hypot(velocity.x,velocity.z)*dt,distance),beforeX=p.x,beforeZ=p.z;
+ if(step>1e-6){const inv=Math.max(.0001,Math.hypot(velocity.x,velocity.z));moveStep(velocity.x/inv*step,velocity.z/inv*step)}
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);if(actor.rotation&&vlen>.001)actor.rotation.y=Math.atan2(velocity.x,velocity.z);
+ ud._vectorNodeNavigation={active:moved>.001,mode:directBlocked?'single-wall-guidance':'direct-velocity',directBlocked,nodeCount:field.nodes.length,activeNodes:guidance?1:0,guidance:guidance?{x:guidance.x,z:guidance.z,dx:steerX,dz:steerZ,side:guidance.side}:null,steeringX:steerX,steeringZ:steerZ,velocityX:velocity.x,velocityZ:velocity.z,stuck:moved<=.001};
+ return moved>.001;
+}
  function moveWithNavmesh(actor,target,speed,dt,radius,moveStep){
  const records=rakeObstacleRecords();
  const actors=window.__sampleNavActors||(window.__sampleNavActors=[]);if(actor&&!actors.includes(actor))actors.push(actor);
@@ -535,7 +505,7 @@ function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(
 function eliminateSurvivor(a){if(!a||!a.alive)return;a.alive=false;a.hp=0;a.respawn=6;a.goal=null;a.think=0;a.group.visible=false;const ud=a.group.userData||(a.group.userData={});ud._objectAudioHeard?.clear();ud._objectAudioSides?.clear();notice('SURVIVOR '+(a.id+1)+' ELIMINATED — RESPAWNING')}
 function updateSurvivors(dt){for(const a of allies){if(!a.alive){a.respawn-=dt;if(a.respawn<=0){const spawn=randomSpawnNear(player.x,player.z,12,30,.35,allies.filter(b=>b!==a&&b.alive).map(b=>b.group.position));if(!spawn){a.respawn=1;continue}a.group.position.set(spawn.x,0,spawn.z);a.spawnX=spawn.x;a.spawnZ=spawn.z;a.group.visible=true;a.hp=65;a.alive=true;a.goal=null;a.think=0;a.wasFleeing=false;const ud=a.group.userData||(a.group.userData={});ud._objectAudioHeard?.clear();ud._objectAudioSides?.clear();ud.rayAvoidLock=null;ud.rayAvoidStates=null;ud.fleeGoal=null;ud.fleeGoalTimer=0;notice('SURVIVOR '+(a.id+1)+' RESPAWNED')}continue}if(a.showcaseUntil>elapsed){a.group.visible=true;continue}a.think-=dt;const d=rake&&rake.visible?Math.hypot(a.group.position.x-rake.position.x,a.group.position.z-rake.position.z):999;const fleeing=!!(nightPhase&&rake&&rake.visible&&d<34);const ud=a.group.userData||(a.group.userData={});if(fleeing!==!!a.wasFleeing){a.wasFleeing=fleeing;ud.rayAvoidLock=null;ud.rayAvoidStates=null;ud.fleeGoal=null;ud.fleeGoalTimer=0;ud.survivorStuck=0;a.goal=null;a.think=0;if(!fleeing){const angle=Math.random()*Math.PI*2,dist=12+Math.random()*10;a.goal=new THREE.Vector3(a.group.position.x+Math.cos(angle)*dist,0,a.group.position.z+Math.sin(angle)*dist);a.think=3+Math.random()*2} }let moving=false;if(fleeing){const away=new THREE.Vector3(a.group.position.x-rake.position.x,0,a.group.position.z-rake.position.z);if(away.lengthSq()<.001)away.set(Math.random()-.5,0,Math.random()-.5);away.normalize();ud.fleeGoalTimer=(ud.fleeGoalTimer||0)-dt;if(!ud.fleeGoal||ud.fleeGoalTimer<=0){ud.fleeGoal=a.group.position.clone().addScaledVector(away,22);ud.fleeGoalTimer=1.5}moveSurvivorSafely(a.group,ud.fleeGoal,3.6,.35,dt);a.group.rotation.y=Math.atan2(away.x,away.z);moving=true;if(d<2.4&&rakeAttack<=0){a.hp-=30;rakeAttack=1.1;if(a.hp<=0)eliminateSurvivor(a)}}else{ud.fleeGoal=null;ud.fleeGoalTimer=0;if(a.think<=0||!a.goal||Math.hypot(a.goal.x-a.group.position.x,a.goal.z-a.group.position.z)<.8){a.think=2+Math.random()*3;const angle=Math.random()*Math.PI*2,dist=5+Math.random()*12;a.goal=new THREE.Vector3(a.group.position.x+Math.cos(angle)*dist,a.group.position.y,a.group.position.z+Math.sin(angle)*dist)}if(a.goal){const v=a.goal.clone().sub(a.group.position).setY(0);if(v.length()<.8){a.goal=null;a.think=0}else{moveSurvivorSafely(a.group,a.goal,1.7,.35,dt);a.group.rotation.y=Math.atan2(v.x,v.z);moving=true}}}for(let i=0;i<2;i++){a.arms[i].rotation.x=moving?Math.sin(elapsed*7+a.phase+i)*.35:0;a.legs[i].rotation.x=moving?Math.sin(elapsed*7+a.phase+i+Math.PI)*.35:0}}}
 function chooseTarget(){const list=[{x:player.x,y:player.y,z:player.z,type:'player',obj:player},...allies.filter(a=>a.alive).map(a=>({x:a.group.position.x,y:a.group.position.y,z:a.group.position.z,type:'survivor',obj:a}))];list.sort((a,b)=>Math.hypot(a.x-rake.position.x,a.z-rake.position.z)-Math.hypot(b.x-rake.position.x,b.z-rake.position.z));return list[0]}
-function updateRake(dt){if(!rake||!nightPhase||!rake.visible)return;$('threat').textContent='ACTIVE';if(!rakeSpawned){const spawn=findRakeSpawn(player.x,player.z);if(!spawn)return;rake.position.set(spawn.x,rake.userData.groundOffset||0,spawn.z);rakeSpawned=true;rakeLastSeen=elapsed}rakeTarget=chooseTarget();if(!rakeTarget)return;const dx=rakeTarget.x-rake.position.x,dz=rakeTarget.z-rake.position.z,d=Math.hypot(dx,dz);if(d<38)rakeLastSeen=elapsed;const speed=elapsed-rakeLastSeen<18?5.3:2.1;const rakeGoal=new THREE.Vector3(rakeTarget.x,rakeTarget.y??0,rakeTarget.z);moveAIOnSamples(rake,rakeGoal,speed,.8,dt);playRake(d<3?'attack':speed>3?'run':'walk');rakeAttack-=dt;if(d<2.1&&rakeAttack<=0){rakeAttack=1.5;if(rakeTarget.type==='player'){player.hp-=28;$('health').textContent=Math.max(0,player.hp);notice('THE RAKE HIT YOU');if(player.hp<=0){player.hp=100;const spawn=randomSpawnNear(player.x,player.z,22,42,.38,allies.filter(a=>a.alive).map(a=>a.group.position));if(spawn){player.x=spawn.x;player.z=spawn.z;updateChunks(player);notice('YOU WOKE UP SOMEWHERE ELSE IN THE FOREST')}else notice('NO SAFE RESPAWN FOUND — TRYING AGAIN')}updateHUD()}else{const a=rakeTarget.obj;a.hp-=30;if(a.hp<=0)eliminateSurvivor(a)}}}
+function updateRake(dt){if(!rake)return;if(!nightPhase||!rake.visible){const ud=rake.userData||(rake.userData={});ud._npcMoveVelocity||(ud._npcMoveVelocity=new THREE.Vector3());ud._npcMoveVelocity.set(0,0,0);ud._vectorNodeField&&(ud._vectorNodeField.nodes=[]);return;}$('threat').textContent='ACTIVE';if(!rakeSpawned){const spawn=findRakeSpawn(player.x,player.z);if(!spawn)return;rake.position.set(spawn.x,rake.userData.groundOffset||0,spawn.z);rakeSpawned=true;rakeLastSeen=elapsed}rakeTarget=chooseTarget();if(!rakeTarget)return;const dx=rakeTarget.x-rake.position.x,dz=rakeTarget.z-rake.position.z,d=Math.hypot(dx,dz);if(d<38)rakeLastSeen=elapsed;const speed=elapsed-rakeLastSeen<18?5.3:2.1;const rakeGoal=new THREE.Vector3(rakeTarget.x,rakeTarget.y??0,rakeTarget.z);moveAIOnSamples(rake,rakeGoal,speed,.8,dt);playRake(d<3?'attack':speed>3?'run':'walk');rakeAttack-=dt;if(d<2.1&&rakeAttack<=0){rakeAttack=1.5;if(rakeTarget.type==='player'){player.hp-=28;$('health').textContent=Math.max(0,player.hp);notice('THE RAKE HIT YOU');if(player.hp<=0){player.hp=100;const spawn=randomSpawnNear(player.x,player.z,22,42,.38,allies.filter(a=>a.alive).map(a=>a.group.position));if(spawn){player.x=spawn.x;player.z=spawn.z;updateChunks(player);notice('YOU WOKE UP SOMEWHERE ELSE IN THE FOREST')}else notice('NO SAFE RESPAWN FOUND — TRYING AGAIN')}updateHUD()}else{const a=rakeTarget.obj;a.hp-=30;if(a.hp<=0)eliminateSurvivor(a)}}}
 function updatePlayer(dt){const f=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),r=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),v=new THREE.Vector3();if(keys.KeyW)v.add(f);if(keys.KeyS)v.sub(f);if(keys.KeyD)v.add(r);if(keys.KeyA)v.sub(r);if(v.lengthSq()){v.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;[player.x,player.z]=moveXZ(player.x,player.z,v.x*speed*dt,v.z*speed*dt,.38)}applyActorGravity(player,dt);camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0);camera.position.set(player.x,player.y+1.7,player.z);updateAudioListener()}
 function updateHUD(){$('survivors').textContent=allies.filter(a=>a.alive).length+' / '+allies.length}
  if(window.__fovShow)drawSampleBridgeDebug();
