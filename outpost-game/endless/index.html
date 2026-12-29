@@ -619,23 +619,47 @@ function updateGlobalVectorGizmos(){
 }
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
- let group=window.__sampleBridgeDebugGroup;
- if(!group){group=new THREE.Group();group.name='Live Vector3 node direction gizmos';scene.add(group);window.__sampleBridgeDebugGroup=group}
- while(group.children.length){const child=group.children[group.children.length-1];group.remove(child);if(child.geometry&&child.geometry!==window.__sampleNavDebugAssets?.geometry)child.geometry.dispose();if(child.material&&![window.__sampleNavDebugAssets?.floor,window.__sampleNavDebugAssets?.cutout,window.__sampleNavDebugAssets?.goal].includes(child.material))child.material.dispose()}
- const assets=window.__sampleNavDebugAssets||(window.__sampleNavDebugAssets={geometry:new THREE.SphereGeometry(.11,7,5),floor:new THREE.MeshBasicMaterial({color:0x43d9ff}),cutout:new THREE.MeshBasicMaterial({color:0xffb347}),goal:new THREE.MeshBasicMaterial({color:0x8cff78})});
- const actors=window.__vectorNodeActors||window.__sampleNavActors||[];
- for(const actor of actors){
-  const field=actor?.userData?._vectorNodeField;if(!field?.nodes?.length)continue;
-  for(const n of field.nodes){
-   const mat=n.kind==='cutout'?assets.cutout:n.kind==='destination'?assets.goal:assets.floor;
-   const pos=n?.position;if(!pos||!Number.isFinite(pos.x)||!Number.isFinite(pos.y)||!Number.isFinite(pos.z))continue;
-   const dot=new THREE.Mesh(assets.geometry,mat);dot.position.set(pos.x,pos.y,pos.z);group.add(dot);
-   if(Number.isFinite(n.dx)&&Number.isFinite(n.dz)&&Math.hypot(n.dx,n.dz)>.001){
-    const direction=new THREE.Vector3(n.dx,0,n.dz).normalize();
-    const arrow=new THREE.ArrowHelper(direction,new THREE.Vector3(pos.x,pos.y+.12,pos.z),2.4,n.kind==='single-wall-guidance'?0xffb347:0x43d9ff,.58,.3);
-    group.add(arrow);
+ let group=window.__vector3FloorNavDebugGroup;
+ if(!group){
+  group=new THREE.Group();group.name='Vector3 floor navmesh gizmos';group.visible=false;scene.add(group);window.__vector3FloorNavDebugGroup=group;
+ }
+ while(group.children.length){
+  const child=group.children.pop();group.remove(child);
+  if(child.geometry)child.geometry.dispose();
+  if(child.material&&child.material!==window.__vector3FloorNavDebugMaterials?.nodes&&child.material!==window.__vector3FloorNavDebugMaterials?.arrows&&child.material!==window.__vector3FloorNavDebugMaterials?.target)child.material.dispose();
+ }
+ const materials=window.__vector3FloorNavDebugMaterials||(window.__vector3FloorNavDebugMaterials={
+  nodes:new THREE.PointsMaterial({color:0x43d9ff,size:.17,sizeAttenuation:true,depthTest:false}),
+  arrows:new THREE.LineBasicMaterial({color:0x43d9ff,transparent:true,opacity:.8,depthTest:false}),
+  target:new THREE.PointsMaterial({color:0x8cff78,size:.42,sizeAttenuation:true,depthTest:false})
+ });
+ const nodePoints=[],arrowPoints=[],targetPoints=[];
+ scene.traverse(actor=>{
+  if(actor===group||!actor.userData)return;
+  const field=actor.userData._vector3FloorNavMesh;
+  if(!field?.nodes?.length)return;
+  let groundY=0,count=0;
+  for(const node of field.nodes){
+   const p=node.position;
+   if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)||!Number.isFinite(p.z))continue;
+   nodePoints.push(new THREE.Vector3(p.x,p.y+.12,p.z));groundY+=p.y;count++;
+   const d=node.direction;
+   if(d&&Number.isFinite(d.x)&&Number.isFinite(d.z)){
+    const start=new THREE.Vector3(p.x,p.y+.18,p.z);
+    arrowPoints.push(start,new THREE.Vector3(p.x+d.x*.95,p.y+.18,p.z+d.z*.95));
    }
   }
+  if(count&&Number.isFinite(field.targetX)&&Number.isFinite(field.targetZ))
+   targetPoints.push(new THREE.Vector3(field.targetX,groundY/count+.32,field.targetZ));
+ });
+ if(nodePoints.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(nodePoints),points=new THREE.Points(geometry,materials.nodes);points.renderOrder=30;group.add(points);
+ }
+ if(arrowPoints.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(arrowPoints),lines=new THREE.LineSegments(geometry,materials.arrows);lines.renderOrder=31;group.add(lines);
+ }
+ if(targetPoints.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(targetPoints),points=new THREE.Points(geometry,materials.target);points.renderOrder=32;group.add(points);
  }
  group.visible=true;
 }
