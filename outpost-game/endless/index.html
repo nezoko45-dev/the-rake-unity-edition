@@ -476,13 +476,7 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
-  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
-  const p=actor.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
-  if(distance<.06)return false;
-  const step=Math.min(Math.max(0,speed)*dt,distance),gx=dx/distance,gz=dz/distance;
-  if(step>1e-6)moveStep(gx*step,gz*step);
-  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
-  return true;
+  return moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep);
  }
  if(rake?.visible&&rakeTarget)actors.push({actor:rake,target:{x:rakeTarget.x,z:rakeTarget.z},type:'rake'});
  return actors;
