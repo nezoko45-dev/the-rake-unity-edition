@@ -108,7 +108,8 @@ function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
    if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5,null,a.y)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5,null,b.y))continue;
    if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,b,shapes,padding))continue;
     const total=Math.hypot(a.x-p.x,a.y-p.y,a.z-p.z)+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)+Math.hypot(target.x-b.x,target.y-b.y,target.z-b.z);
-   const middle=new THREE.Vector3((a.x+b.x)*.5,(a.y+b.y)*.5,(a.z+b.z)*.5);\n   candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
+   const middle=new THREE.Vector3((a.x+b.x)*.5,(a.y+b.y)*.5,(a.z+b.z)*.5);
+   candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
   }
  }
  if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(!locked.length)return null;candidates.splice(0,candidates.length,...locked)}
