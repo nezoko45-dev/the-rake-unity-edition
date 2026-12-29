@@ -505,11 +505,22 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   ud._floorVectorNav={active:true,direct:true,nodes:0};
   return true;
  }
- const spacing=1.65,reach=10.2,nodes=[];
+ const spacing=1.65,reach=10.2,nodes=[],now=performance.now();
+ if(!window._floorVectorNodeRay)window._floorVectorNodeRay=new THREE.Raycaster();
+ if(!window._floorVectorNodeOrigin)window._floorVectorNodeOrigin=new THREE.Vector3();
+ if(!window._floorVectorNodeFloors||now-(window._floorVectorNodeScan||0)>900){
+  const floors=[];scene.traverse(o=>{if(o.isMesh&&(o.userData.walkableFloor||o.userData.recastWalkable))floors.push(o)});
+  window._floorVectorNodeFloors=floors;window._floorVectorNodeScan=now;
+ }
+ const ray=window._floorVectorNodeRay,origin=window._floorVectorNodeOrigin,down=new THREE.Vector3(0,-1,0);
  for(let z=-reach;z<=reach;z+=spacing)for(let x=-reach;x<=reach;x+=spacing){
   const nx=p.x+x,nz=p.z+z,d=Math.hypot(x,z);
   if(d<.8||d>reach||blockedPoint(nx,nz)||!clearSegment(p.x,p.z,nx,nz))continue;
-  nodes.push({position:new THREE.Vector3(nx,p.y,nz),x:nx,y:p.y,z:nz});
+  origin.set(nx,Math.max(14,p.y+9),nz);ray.set(origin,down);ray.near=0;ray.far=42;
+  const hits=ray.intersectObjects(window._floorVectorNodeFloors,false);
+  const hit=hits.find(h=>h.point.y<=p.y+4&&h.point.y>=p.y-5&&(!h.face||h.face.normal.clone().transformDirection(h.object.matrixWorld).y>.55));
+  if(!hit)continue;
+  nodes.push({position:hit.point.clone(),x:nx,y:hit.point.y,z:nz});
  }
  let best=null,bestScore=Infinity;
  for(const node of nodes){
