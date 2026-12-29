@@ -478,6 +478,7 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
  ud._soundBusNavigation={mode:'sound-event-steering',active:true,heard:heard.size,avoiding:avoidance>0};
  return true;
 }
+function setRollingSphereDebug(show){window.__rollingSphereDebug=!!show;scene.traverse(o=>{if(o.userData?.isNavigationGuide)o.visible=!!show})}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4),guideRadius=Math.max(2.8,r*4.5);
