@@ -484,9 +484,9 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,targetDistance=Math.hypot(dx,dz);
- if(targetDistance<.001){ud._lastKnownPositionNav={mode:'at-target'};return false;}
- // Every static obstacle is approximated as an invisible sphere in the horizontal X/Z plane.
- // Players, survivors, NPCs, and the current target are never treated as obstacles.
+ if(targetDistance<.001){actor.path=null;ud._lastKnownPositionNav={mode:'at-target'};return false;}
+ // Build a short-lived path waypoint from target attraction plus invisible sphere repulsion.
+ // The NPC then moves toward actor.path, rather than applying the raw steering vector directly.
  let sx=dx/targetDistance,sz=dz/targetDistance,repelX=0,repelZ=0,nearby=0;
  const side=(Number(actor.id)||0)%2===0?1:-1;
  for(const o of (records||[])){
@@ -502,31 +502,40 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
    else obstacleRadius=Math.hypot(Number(raw.hx??o.hx)||.5,Number(raw.hz??o.hz)||.5);
   }
   obstacleRadius=Math.max(.25,obstacleRadius);
-  const vx=p.x-ox,vz=p.z-oz,dist=Math.hypot(vx,vz);
-  const influence=obstacleRadius+r+2.5;
+  const vx=p.x-ox,vz=p.z-oz,dist=Math.hypot(vx,vz),influence=obstacleRadius+r+2.5;
   if(dist>=influence)continue;
   nearby++;
   let ax,az;
   if(dist>.001){ax=vx/dist;az=vz/dist;}
   else {ax=-sz*side;az=sx*side;}
-  const falloff=1-dist/influence;
-  const strength=falloff*falloff*2.25;
-  // Add a small deterministic tangent bias so a perfectly head-on approach
-  // bends around the sphere instead of cancelling target attraction and stalling.
+  const falloff=1-dist/influence,strength=falloff*falloff*2.25;
   const tangentX=-az*side,tangentZ=ax*side;
-  repelX+=(ax+ tangentX*.48)*strength;
-  repelZ+=(az+ tangentZ*.48)*strength;
+  repelX+=(ax+tangentX*.48)*strength;
+  repelZ+=(az+tangentZ*.48)*strength;
  }
  const steerX=sx+repelX,steerZ=sz+repelZ,steerLength=Math.hypot(steerX,steerZ);
  if(steerLength>.0001){sx=steerX/steerLength;sz=steerZ/steerLength;}
- if(actor.rotation)actor.rotation.y=Math.atan2(sx,sz);
- const step=Math.min(Math.max(0,Number(speed)||0)*dt,targetDistance);
- if(step>1e-6)moveStep(sx*step,sz*step);
- ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
- ud._lastVisibleTargetAt=performance.now();
- ud._lockedObstacleDetour=null;
- ud._lastKnownPositionNav={mode:nearby?'sphere-repulsion':'direct-visible-chase',los:nearby===0,nearbyObstacles:nearby,steering:{x:sx,z:sz}};
- return step>1e-6;
+ const lookAhead=Math.max(1.25,Math.min(3.5,targetDistance*.35));
+ const pathX=p.x+sx*lookAhead,pathZ=p.z+sz*lookAhead;
+ // Public actor.path is the active movement route: destination, next waypoint and direction.
+ actor.path={
+  target:{x:tx,y:Number(target.y)||p.y,z:tz},
+  waypoint:{x:pathX,y:p.y,z:pathZ},
+  direction:{x:sx,y:0,z:sz},
+  obstacleCount:nearby,
+  updatedAt:performance.now()
+ };
+ const wx=actor.path.waypoint.x-p.x,wz=actor.path.waypoint.z-p.z,waypointDistance=Math.hypot(wx,wz);
+ if(waypointDistance>.0001){
+  const step=Math.min(Math.max(0,Number(speed)||0)*dt,waypointDistance);
+  const mx=wx/waypointDistance*step,mz=wz/waypointDistance*step;
+  if(actor.rotation)actor.rotation.y=Math.atan2(wx,wz);
+  if(step>1e-6)moveStep(mx,mz);
+ }
+ ud._lastVisibleTargetPosition=actor.path.target;
+ ud._lastVisibleTargetAt=actor.path.updatedAt;
+ ud._lastKnownPositionNav={mode:'actor-path',steering:nearby?'sphere-repulsion':'direct-chase',nearbyObstacles:nearby,waypoint:actor.path.waypoint};
+ return waypointDistance>.0001;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
