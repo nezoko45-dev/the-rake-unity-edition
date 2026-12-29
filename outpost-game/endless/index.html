@@ -537,8 +537,8 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  }
  let waypoint={x:tx,z:tz},steering='direct';
  if(route){
-  if(route.stage===0){waypoint=route.entry;steering=route.side<0?'detour-left':'detour-right';}
-  else if(route.stage===1){waypoint=route.exit;steering=route.side<0?'detour-left':'detour-right';}
+  if(route.stage===0){waypoint=route.entry;steering=route.side>0?'detour-left':'detour-right';}
+  else if(route.stage===1){waypoint=route.exit;steering=route.side>0?'detour-left':'detour-right';}
   if(Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<Math.max(.32,pad*.8)){
    if(route.stage===0){route.stage=1;waypoint=route.exit}
    else{ud._sideNavRoute=null;route=null;waypoint={x:tx,z:tz};steering='direct'}
@@ -553,7 +553,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(step>1e-6)moveStep(moveDir.x*step,moveDir.z*step);
  ud._lastVisibleTargetPosition={x:tx,y:Number(target.y)||p.y,z:tz};
  ud._lastVisibleTargetAt=now;
- ud._lastKnownPositionNav={mode:route?'obstacle-side-detour':'direct-chase',steering,side:route?(route.side<0?'left':'right'):null,waypoint:{x:waypoint.x,z:waypoint.z}};
+ ud._lastKnownPositionNav={mode:route?'obstacle-side-detour':'direct-chase',steering,side:route?(route.side>0?'left':'right'):null,waypoint:{x:waypoint.x,z:waypoint.z}};
  return step>1e-6;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
