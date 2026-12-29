@@ -480,57 +480,56 @@ function moveWithSoundBus(actor,target,speed,dt,records,radius,moveStep){
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4),pad=r+.35,reach=8;
- const shapes=(records||[]).map(o=>{const x=Number(o.x??((o.minX+o.maxX)*.5)),z=Number(o.z??((o.minZ+o.maxZ)*.5));let rad=Number(o.r);if(!Number.isFinite(rad)){if(Number.isFinite(o.minX)&&Number.isFinite(o.maxX)&&Number.isFinite(o.minZ)&&Number.isFinite(o.maxZ))rad=Math.hypot((o.maxX-o.minX)*.5,(o.maxZ-o.minZ)*.5);else rad=Math.hypot(Number(o.hx)||.5,Number(o.hz)||.5)}return{x,z,r:Math.max(.25,rad)}}).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
- const blocked=(x,z)=>shapes.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+pad);
- const clear=(ax,az,bx,bz)=>{const dx=bx-ax,dz=bz-az,n=Math.max(2,Math.ceil(Math.hypot(dx,dz)/.45));for(let i=1;i<n;i++){const t=i/n;if(blocked(ax+dx*t,az+dz*t))return false}return true};
- if(!window._floorVectorNodeRay)window._floorVectorNodeRay=new THREE.Raycaster();
- if(!window._floorVectorNodeOrigin)window._floorVectorNodeOrigin=new THREE.Vector3();
- if(!window._floorVectorNodeFloors||performance.now()-(window._floorVectorNodeScan||0)>700){const floors=[];scene.traverse(o=>{if(o.isMesh&&(o.userData.walkableFloor||o.userData.recastWalkable))floors.push(o)});window._floorVectorNodeFloors=floors;window._floorVectorNodeScan=performance.now()}
- const spacing=1.45,ray=window._floorVectorNodeRay,origin=window._floorVectorNodeOrigin,down=new THREE.Vector3(0,-1,0);
- let nodes=ud._floorVectorNodes;if(!Array.isArray(nodes))nodes=ud._floorVectorNodes=[];
- // Nodes are world-anchored: retain their positions while inside the 8-unit radius.
- for(let i=nodes.length-1;i>=0;i--)if(Math.hypot(nodes[i].x-p.x,nodes[i].z-p.z)>reach)nodes.splice(i,1);
- const gx0=Math.floor((p.x-reach)/spacing),gx1=Math.ceil((p.x+reach)/spacing),gz0=Math.floor((p.z-reach)/spacing),gz1=Math.ceil((p.z+reach)/spacing);
- const existing=new Set(nodes.map(n=>n.key));
- for(let iz=gz0;iz<=gz1;iz++)for(let ix=gx0;ix<=gx1;ix++){
-  const nx=ix*spacing,nz=iz*spacing,key=ix+','+iz;
-  if(existing.has(key)||Math.hypot(nx-p.x,nz-p.z)>reach||blocked(nx,nz))continue;
-  origin.set(nx,Math.max(18,p.y+12),nz);ray.set(origin,down);ray.near=0;ray.far=55;
-  const hit=ray.intersectObjects(window._floorVectorNodeFloors,false).find(h=>h.point.y<=p.y+4.5&&h.point.y>=p.y-5.5&&(!h.face||h.face.normal.clone().transformDirection(h.object.matrixWorld).y>.5));
-  if(hit)nodes.push({key,x:nx,y:hit.point.y,z:nz,position:hit.point.clone()});
- }
+ const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.15,Number(radius)||.4),guideRadius=Math.max(2.8,r*4.5);
+ const shapes=(records||[]).map(o=>{
+  const raw=o?.bounds||o?.key||o;
+  let x=Number(raw?.x??o?.x??((raw?.minX+raw?.maxX)*.5));
+  let z=Number(raw?.z??o?.z??((raw?.minZ+raw?.maxZ)*.5));
+  let obstacleRadius=Number(raw?.r??o?.r);
+  if(!Number.isFinite(obstacleRadius)){
+   if(Number.isFinite(raw?.minX)&&Number.isFinite(raw?.maxX)&&Number.isFinite(raw?.minZ)&&Number.isFinite(raw?.maxZ))obstacleRadius=Math.hypot((raw.maxX-raw.minX)*.5,(raw.maxZ-raw.minZ)*.5);
+   else obstacleRadius=Math.hypot(Number(raw?.hx??o?.hx)||.5,Number(raw?.hz??o?.hz)||.5);
+  }
+  return{x,z,r:Math.max(.25,obstacleRadius),source:o};
+ }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
-  if(distance<.65){ud._floorVectorNav={active:false,arrived:true,nodes:nodes.length};return false}
-  // Follow the best reachable floor Vector3 node on every movement step.
-  // Only switch to the target itself when close enough to finish the approach.
-  let waypoint=null,best=Infinity;
-  const old=ud._floorVectorWaypoint;
-  if(old&&Math.hypot(old.x-p.x,old.z-p.z)>.55&&Math.hypot(old.x-p.x,old.z-p.z)<=reach&&clear(p.x,p.z,old.x,old.z)&&!blocked(old.x,old.z)){
-   const remain=Math.hypot(target.x-old.x,target.z-old.z);
-   if(remain<distance-.08)waypoint={position:old.clone?old.clone():new THREE.Vector3(old.x,old.y,old.z),x:old.x,y:old.y,z:old.z};
-  }
-  if(!waypoint){
-   for(const n of nodes){
-    const from=Math.hypot(n.x-p.x,n.z-p.z),remain=Math.hypot(target.x-n.x,target.z-n.z);
-    if(from<.5||from>reach||remain>=distance-.08||blocked(n.x,n.z)||!clear(p.x,p.z,n.x,n.z))continue;
-    const score=remain+from*.16;
-    if(score<best){best=score;waypoint=n}
-   }
-  }
-  const useNode=!!waypoint;
-  const goal=useNode?waypoint.position:target;
-  if(useNode)ud._floorVectorWaypoint=waypoint.position.clone();else ud._floorVectorWaypoint=null;
- const wx=goal.x-p.x,wz=goal.z-p.z,len=Math.hypot(wx,wz)||1,gx=wx/len,gz=wz/len,step=Math.min(Math.max(0,speed)*dt,len);
- if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);if(step>1e-6)moveStep(gx*step,gz*step);
- let group=window.__floorVectorDebugGroup;if(!group){group=new THREE.Group();group.name='Persistent 8-unit floor Vector3 nodes';scene.add(group);window.__floorVectorDebugGroup=group}
- let dots=ud._floorVectorDebugDots;if(!dots){dots=[];ud._floorVectorDebugDots=dots}
- const geom=window.__floorVectorDebugGeometry||(window.__floorVectorDebugGeometry=new THREE.SphereGeometry(.105,6,5));
- const mat=window.__floorVectorDebugMaterial||(window.__floorVectorDebugMaterial=new THREE.MeshBasicMaterial({color:0x28dfff}));
- while(dots.length<nodes.length){const dot=new THREE.Mesh(geom,mat);group.add(dot);dots.push(dot)}
- while(dots.length>nodes.length){const dot=dots.pop();group.remove(dot)}
- for(let i=0;i<nodes.length;i++){const n=nodes[i],dot=dots[i];dot.position.set(n.x,n.y+.12,n.z);dot.visible=true}
- ud._floorVectorNav={active:true,direct:!useNode,nodes:nodes.length,followingNode:useNode,waypoint:useNode?{x:goal.x,y:goal.y,z:goal.z}:null};
+ if(distance<.55){ud._rollingSphereGuide={active:false,contact:null};return false}
+ const tx=dx/distance,tz=dz/distance;
+ // The sphere is a separate guide object: its rotation never drives the NPC's rotation.
+ let guide=ud._rollingSphereMesh;
+ if(!guide){
+  guide=new THREE.Mesh(new THREE.SphereGeometry(guideRadius,20,14),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.08,depthWrite:false}));
+  guide.name='NPC rolling wall-guide sphere';guide.userData.isNavigationGuide=true;guide.visible=!!window.__rollingSphereDebug;scene.add(guide);ud._rollingSphereMesh=guide;
+ }
+ guide.scale.setScalar(guideRadius/Math.max(.001,guide.geometry.parameters?.radius||1));
+ guide.position.set(p.x,p.y,p.z);
+ const nearby=shapes.map(o=>{const ox=p.x-o.x,oz=p.z-o.z,d=Math.hypot(ox,oz)||.001;return{...o,dx:ox/d,dz:oz/d,distance:d,gap:d-o.r-r}}).filter(o=>o.distance<=guideRadius+o.r).sort((a,b)=>a.gap-b.gap);
+ let gx=tx,gz=tz,contact=null,rolling=false;
+ // Snap the guide to the nearest detected obstacle and roll along its tangent.
+ if(nearby.length){
+  const hit=nearby[0],nx=hit.dx,nz=hit.dz;
+  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
+  const scoreA=tangentA.x*tx+tangentA.z*tz,scoreB=tangentB.x*tx+tangentB.z*tz;
+  const tangent=scoreA>=scoreB?tangentA:tangentB;
+  const surfaceGap=Math.max(0,hit.distance-hit.r);
+  const influence=THREE.MathUtils.clamp(1-surfaceGap/guideRadius,.15,1);
+  gx=tx*(1-influence)+tangent.x*influence+nx*.12*influence;
+  gz=tz*(1-influence)+tangent.z*influence+nz*.12*influence;
+  const gl=Math.hypot(gx,gz)||1;gx/=gl;gz/=gl;
+  // Place the guide's contact point on the obstacle boundary, without moving or rotating the NPC.
+  guide.position.set(hit.x+nx*(hit.r+guideRadius*.08),p.y,hit.z+nz*(hit.r+guideRadius*.08));
+  contact={x:hit.x+nx*hit.r,z:hit.z+nz*hit.r};
+  rolling=true;
+ }
+ const step=Math.min(Math.max(0,speed)*dt,distance);
+ if(step>1e-6){
+  // Roll the sphere mesh around an axis perpendicular to the horizontal travel direction.
+  const axis=new THREE.Vector3(gz,0,-gx).normalize();
+  if(axis.lengthSq()>.5){const q=new THREE.Quaternion().setFromAxisAngle(axis,step/guideRadius);guide.quaternion.premultiply(q)}
+  if(actor.rotation)actor.rotation.y=Math.atan2(gx,gz);
+  moveStep(gx*step,gz*step);
+ }
+ ud._rollingSphereGuide={active:rolling,contact,nearby:nearby.length,direction:{x:gx,z:gz},sphereRadius:guideRadius};
  return true;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
