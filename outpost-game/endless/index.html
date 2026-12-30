@@ -571,17 +571,10 @@ function crossProductLosSteering(actor,p,target,records,radius){
  const seed=Number.isFinite(ud._perlinSteeringSeed)?ud._perlinSteeringSeed:((actor.id||1)*.173);
  ud._perlinSteeringSeed=seed;
  const flow=perlinFieldDirection(p.x,p.z,scale,seed);
- const blocker=vectorNodeFindBlocker(p,target,records,radius);
- const noiseWeight=blocker?.7:.28,goalWeight=1-noiseWeight;
- let vx=goalX*goalWeight+flow.x*noiseWeight,vz=goalZ*goalWeight+flow.z*noiseWeight;
- if(blocker){
-  const cross=goalX*flow.z-goalZ*flow.x,side=cross>=0?1:-1;
-  const lateralX=goalZ*side,lateralZ=-goalX*side;
-  vx=goalX*.18+flow.x*.22+lateralX*.60;
-  vz=goalZ*.18+flow.z*.22+lateralZ*.60;
- }
+ const noiseWeight=.38,goalWeight=.62;
+ const vx=goalX*goalWeight+flow.x*noiseWeight,vz=goalZ*goalWeight+flow.z*noiseWeight;
  const len=Math.hypot(vx,vz)||1;
- return {x:vx/len,z:vz/len,blocked:!!blocker,side:blocker?(goalX*flow.z-goalZ*flow.x>=0?1:-1):0,blocker:blocker?.identity??null,mode:blocker?'perlin-obstacle-flow':'perlin-target-flow'};
+ return {x:vx/len,z:vz/len,blocked:false,side:0,blocker:null,mode:'perlin-continuous-flow'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
