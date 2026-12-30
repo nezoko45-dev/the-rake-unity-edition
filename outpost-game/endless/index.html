@@ -565,21 +565,20 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
    approachX:fx,approachZ:fz,stalled:0};
   ud._visionSteeringLock=lock;
  }
- // While locked, retain the chosen side and continually blend it with the current target direction.
+ // Pure cross-product tangent steering: no forward/side directional blending.
  let steerX=fx,steerZ=fz;
  if(lock){
-  const sideX=-fz*lock.side,sideZ=fx*lock.side;
-  const bx=fx*.48+sideX*.88,bz=fz*.48+sideZ*.88,bn=Math.hypot(bx,bz)||1;
-  steerX=bx/bn;steerZ=bz/bn;
-  // If the locked heading is physically blocked, keep the side but slide along the obstacle's tangent.
-  const probe=Math.max(.55,r+ .35),q={x:p.x+steerX*probe,z:p.z+steerZ*probe};
-  if(vectorNodePathBlocked(p,q,shapes,padding)){
-   const tangentX=sideX,tangentZ=sideZ;
-   if(!vectorNodePathBlocked(p,{x:p.x+tangentX*probe,z:p.z+tangentZ*probe},shapes,padding)){
-    steerX=tangentX;steerZ=tangentZ;
+  const approachX=lock.approachX,approachZ=lock.approachZ;
+  const tangentX=-approachZ*lock.side,tangentZ=approachX*lock.side;
+  steerX=tangentX;steerZ=tangentZ;
+  // If the chosen tangent is blocked, try the opposite tangent without changing the persistent side lock.
+  const probe=Math.max(.55,r+.35);
+  if(vectorNodePathBlocked(p,{x:p.x+steerX*probe,z:p.z+steerZ*probe},shapes,padding)){
+   const altX=-tangentX,altZ=-tangentZ;
+   if(!vectorNodePathBlocked(p,{x:p.x+altX*probe,z:p.z+altZ*probe},shapes,padding)){
+    steerX=altX;steerZ=altZ;
    }else{
-    const backX=fx*.25+sideX*.97,backZ=fz*.25+sideZ*.97,bn2=Math.hypot(backX,backZ)||1;
-    steerX=backX/bn2;steerZ=backZ/bn2;
+    steerX=0;steerZ=0;
    }
   }
  }
