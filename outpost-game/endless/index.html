@@ -626,7 +626,7 @@ function drawSampleBridgeDebug(){
  while(group.children.length){
   const child=group.children[group.children.length-1];group.remove(child);
   if(child.geometry)child.geometry.dispose();
-  if(child.material&&child.material!==window.__vector3FloorNavDebugMaterials?.nodes&&child.material!==window.__vector3FloorNavDebugMaterials?.arrows&&child.material!==window.__vector3FloorNavDebugMaterials?.target)child.material.dispose();
+  if(child.material&&child.material!==window.__vector3FloorNavDebugMaterials?.nodes&&child.material!==window.__vector3FloorNavDebugMaterials?.arrows&&child.material!==window.__vector3FloorNavDebugMaterials?.target&&child.material!==window.__vector3FloorNavDebugMaterials?.detourNodes&&child.material!==window.__vector3FloorNavDebugMaterials?.detourActive&&child.material!==window.__vector3FloorNavDebugMaterials?.detourLines)child.material.dispose();
  }
  const materials=window.__vector3FloorNavDebugMaterials||(window.__vector3FloorNavDebugMaterials={
   nodes:new THREE.PointsMaterial({color:0x43d9ff,size:.17,sizeAttenuation:true,depthTest:false}),
