@@ -576,7 +576,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const lockBlocked=lock&&vectorNodePathBlocked(p,{x:p.x+lock.dirX*Math.max(.45,(Number(speed)||0)*dt*1.8),z:p.z+lock.dirZ*Math.max(.45,(Number(speed)||0)*dt*1.8)},shapes,padding);
  // Keep the chosen side locked even if camera rotation makes another box appear centered.
  // Only release the lock after passing the original obstacle or when the physical mover reports a stall.
- const obstaclePassed=lock?.obstacle&&((p.x-lock.obstacle.x)*lock.dirX+(p.z-lock.obstacle.z)*lock.dirZ)>Math.max(.75,r*.9);
+ const obstaclePassed=!!(lock?.obstacle&&((p.x-lock.obstacle.x)*(lock.approachX??lock.dirX)+(p.z-lock.obstacle.z)*(lock.approachZ??lock.dirZ))>(Math.abs(lock.approachX??lock.dirX)*(lock.obstacle.hx||0)+Math.abs(lock.approachZ??lock.dirZ)*(lock.obstacle.hz||0)+r+.35));
  if(!lock||obstaclePassed){
   let steerX=dx/distance,steerZ=dz/distance,side=0;
   if(blocker){
@@ -599,30 +599,24 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
     if(vectorNodePathBlocked(p,{x:p.x+steerX*Math.max(.65,r+.35),z:p.z+steerZ*Math.max(.65,r+.35)},shapes,padding)){steerX=0;steerZ=0}
    }
   }
-  lock={dirX:steerX,dirZ:steerZ,side,obstacleIdentity:blocker?.shape.identity||null,
-   obstacle:blocker?{x:blocker.shape.x,z:blocker.shape.z}:null,originX:p.x,originZ:p.z,
-   travelLimit:blocker?Math.max(1.1,blocker.distance+blocker.shape.hx+blocker.shape.hz+1):Infinity,
-   lockedAt:now};
-  ud._visionSteeringLock=lock;
+  if(blocker){
+   lock={dirX:steerX,dirZ:steerZ,side,obstacleIdentity:blocker.shape.identity||null,
+    obstacle:{x:blocker.shape.x,z:blocker.shape.z,hx:blocker.shape.hx,hz:blocker.shape.hz},
+    approachX:dx/distance,approachZ:dz/distance,originX:p.x,originZ:p.z,
+    lockedAt:now,stalled:0};
+   ud._visionSteeringLock=lock;
+  }else{
+   lock=null;ud._visionSteeringLock=null;
+  }
  }
- const steerX=lock.dirX,steerZ=lock.dirZ,step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
+ const steerX=lock?lock.dirX:dx/distance,steerZ=lock?lock.dirZ:dz/distance,step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
  let mx=steerX*step,mz=steerZ*step;
  if(Math.hypot(mx,mz)>.0001)moveStep(mx,mz);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(moved<=.001&&step>.001){
-  // Do not alternate sides every frame when collision prevents progress; retain the current choice.
+ if(moved<=.001&&step>.001&&lock){
+  // Keep the selected side fixed; never ping-pong between left and right on repeated collision.
   lock.stalled=(lock.stalled||0)+1;
-  if(lock.stalled>=3){
-   // A sustained collision triggers one deliberate switch to the opposite screen side.
-   lock.side=-(lock.side||1);
-   camera.position.copy(p);if(actor.rotation)camera.rotation.copy(actor.rotation);camera.updateMatrixWorld(true);
-   const altForward=new THREE.Vector3();camera.getWorldDirection(altForward);altForward.y=0;altForward.normalize();
-   const altRight=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);altRight.y=0;altRight.normalize();
-   const ax=altForward.x*.38+altRight.x*lock.side*.92,az=altForward.z*.38+altRight.z*lock.side*.92,al=Math.hypot(ax,az)||1;
-   lock.dirX=ax/al;lock.dirZ=az/al;lock.stalled=0;lock.lockedAt=now;
-   ud._visionSteeringLock=lock;
-  }
- }else if(moved>.001)lock.stalled=0;
+ }else if(moved>.001&&lock)lock.stalled=0;
  if(actor.rotation&&Math.hypot(steerX,steerZ)>.001)actor.rotation.y=Math.atan2(steerX,steerZ);
  ud._npcVisionDebug={cameraPosition:{x:camera.position.x,y:camera.position.y,z:camera.position.z},visibleBoxes:visible.map(v=>({minX:v.minX,maxX:v.maxX,distance:v.distance})),blocker:blocker?{minX:blocker.minX,maxX:blocker.maxX}:null,chosenSide:lock.side,steeringX:steerX,steeringZ:steerZ};
  ud._vectorNodeNavigation={active:moved>.001,mode:'npc-perspective-screen-vision',visibleObstacleCount:visible.length,blocked:!!(lock?.stalled>=3),locked:!!ud._visionSteeringLock,stuck:moved<=.001};
