@@ -550,19 +550,21 @@ function crossProductLosSteering(actor,p,target,records,radius){
  const blocker=vectorNodeFindBlocker(p,target,records,radius);
  if(!blocker){
   ud._crossProductDetourSide=0;
+  ud._crossProductDetourBlocker=null;
   return {x:forward.x,z:forward.z,blocked:false,side:0,mode:'normal-los-clear'};
  }
- const cross=new THREE.Vector3().crossVectors(forward,worldUp).normalize();
+ const toNpcX=p.x-blocker.x,toNpcZ=p.z-blocker.z;
+ const toTargetX=target.x-blocker.x,toTargetZ=target.z-blocker.z;
+ const sideCross=toNpcX*toTargetZ-toNpcZ*toTargetX;
  let side=Number(ud._crossProductDetourSide)||0;
- if(!side){
-  const targetX=target.x-blocker.x,targetZ=target.z-blocker.z;
-  const targetRight=targetX*blocker.fz-targetZ*blocker.fx;
-  side=Math.abs(targetRight)>.001?(targetRight>0?1:-1):(blocker.side>0?-1:1);
+ if(!side||ud._crossProductDetourBlocker!==blocker.identity){
+  side=Math.abs(sideCross)>.001?(sideCross>0?-1:1):(blocker.side>0?-1:1);
+  ud._crossProductDetourSide=side;
+  ud._crossProductDetourBlocker=blocker.identity;
  }
- ud._crossProductDetourSide=side;
- const lateral=cross.multiplyScalar(side);
- const steer=new THREE.Vector3().copy(forward).multiplyScalar(.52).addScaledVector(lateral,.86).normalize();
- return {x:steer.x,z:steer.z,blocked:true,side,blocker:blocker.identity,targetSide:side>0?'right':'left',mode:'cross-product-target-side-detour'};
+ const lateral=new THREE.Vector3().crossVectors(forward,worldUp).normalize().multiplyScalar(side);
+ const steer=new THREE.Vector3().copy(forward).multiplyScalar(.12).addScaledVector(lateral,.99).normalize();
+ return {x:steer.x,z:steer.z,blocked:true,side,blocker:blocker.identity,mode:'cross-product-object-side-slide'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
