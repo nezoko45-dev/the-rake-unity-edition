@@ -544,75 +544,38 @@ function vector3BuildCentroidSteeringField(floors){
  for(const n of out)n.neighbors=[...new Set(n.neighbors)];
  cache.version=floors.version;cache.centroids=out;cache.edges=edgeMap;return cache;
 }
-function centroidBlendSteering(actor,p,target,records,radius){
- const shapes=vectorNodeShapes(records),padding=Math.max(.08,radius*.25),field=vector3BuildCentroidSteeringField(vector3SampleNavMeshFloorMeshes()),centroids=field.centroids;
- const ud=actor.userData||(actor.userData={});
- if(!centroids.length){
-  const dx=target.x-p.x,dz=target.z-p.z,l=Math.hypot(dx,dz)||1;
-  return {x:dx/l,z:dz/l,count:0,mode:'direct-fallback'};
+function crossProductLosSteering(actor,p,target,records,radius){
+ const ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,length=Math.hypot(dx,dz)||1;
+ const forward=new THREE.Vector3(dx/length,0,dz/length),worldUp=new THREE.Vector3(0,1,0);
+ const blocker=vectorNodeFindBlocker(p,target,records,radius);
+ if(!blocker){
+  ud._crossProductDetourSide=0;
+  return {x:forward.x,z:forward.z,blocked:false,side:0,mode:'normal-los-clear'};
  }
- let current=-1,best=Infinity;
- for(let i=0;i<centroids.length;i++){
-  const c=centroids[i],dx=c.x-p.x,dy=c.y-p.y,dz=c.z-p.z,d2=dx*dx+dz*dz+dy*dy*1.8;
-  if(d2<best&&!vectorNodePointBlocked(c.x,c.z,shapes,padding)){best=d2;current=i}
- }
- if(current<0||best>144){
-  const dx=target.x-p.x,dz=target.z-p.z,l=Math.hypot(dx,dz)||1;
-  return {x:dx/l,z:dz/l,count:0,mode:'direct-fallback'};
- }
- const here=centroids[current],hereTarget=Math.hypot(target.x-here.x,target.z-here.z),choices=[];
- for(const id of here.neighbors){
-  const next=centroids[id],dx=next.x-here.x,dz=next.z-here.z,step=Math.hypot(dx,dz);
-  if(step<.015||step>Math.max(4.5,radius*8))continue;
-  if(vectorNodePointBlocked(next.x,next.z,shapes,padding)||vectorNodePathBlocked(p,next,shapes,padding))continue;
-  const remaining=Math.hypot(target.x-next.x,target.z-next.z),progress=hereTarget-remaining;
-  const alignment=((target.x-p.x)*dx+(target.z-p.z)*dz)/(Math.max(.001,Math.hypot(target.x-p.x,target.z-p.z)*step));
-  const score=progress+alignment*.18;
-  if(progress<-.35&&alignment<.25)continue;
-  choices.push({id,next,dx,dy:next.y-here.y,dz,step,progress,score,remaining});
- }
- choices.sort((a,b)=>b.score-a.score);
- const selected=choices.slice(0,4);
- if(!selected.length){
-  const dx=target.x-here.x,dz=target.z-here.z,l=Math.hypot(dx,dz)||1;
-  return {x:dx/l,z:dz/l,count:0,current,mode:'centroid-neighbor-fallback'};
- }
- let sx=0,sz=0,total=0;
- for(const item of selected){
-  const weight=Math.max(.08,item.score+1.1)/(Math.max(.5,item.step));
-  sx+=item.dx/item.step*weight;sz+=item.dz/item.step*weight;total+=weight;
- }
- if(total>0){sx/=total;sz/=total}
- const length=Math.hypot(sx,sz);
- if(length<1e-5){
-  const item=selected[0],l=item.step||1;
-  sx=item.dx/l;sz=item.dz/l;
- }else{sx/=length;sz/=length}
- const toCenter=Math.hypot(here.x-p.x,here.z-p.z);
- if(toCenter>.9){
-  const cx=here.x-p.x,cz=here.z-p.z,cl=Math.hypot(cx,cz)||1;
-  const blend=Math.min(.42,toCenter/(toCenter+1.8));
-  sx=sx*(1-blend)+(cx/cl)*blend;sz=sz*(1-blend)+(cz/cl)*blend;
-  const sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
- }
- return {x:sx,z:sz,count:selected.length,current,centroidId:current,neighborIds:selected.map(v=>v.id),mode:'centroid-to-centroid-blend'};
+ const cross=new THREE.Vector3().crossVectors(forward,worldUp).normalize();
+ let side=Number(ud._crossProductDetourSide)||0;
+ if(!side)side=blocker.side>0?-1:1;
+ ud._crossProductDetourSide=side;
+ const lateral=cross.multiplyScalar(side);
+ const steer=new THREE.Vector3().copy(forward).multiplyScalar(.52).addScaledVector(lateral,.86).normalize();
+ return {x:steer.x,z:steer.z,blocked:true,side,blocker:blocker.identity,mode:'cross-product-los-detour'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:'centroid-to-centroid-blend'};actor.path=null;return false}
+ if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:steering.mode};actor.path=null;return false}
  const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
- const steering=centroidBlendSteering(actor,p,goal,records,r),vx=steering.x,vz=steering.z;
+ const steering=crossProductLosSteering(actor,p,goal,records,r),vx=steering.x,vz=steering.z;
  const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
  if(step>.0001)moveStep(vx*step,vz*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
  ud._npcVisionDebug=null;
  ud._local45VectorFlow=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'centroid-to-centroid-blend',centroidsUsed:steering.count,centroidsRequested:8,detouring:!!steering.detouring,detourWaypoint:steering.waypoint??null,detourSide:steering.side??null,blocked:moved<=.001,phase:'centroid-to-centroid-blend'};
- ud._lastKnownPositionNav={mode:'centroid-to-centroid-blend',steeringX:vx,steeringZ:vz};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'centroid-to-centroid-blend',blockedLOS:steering.blocked,detouring:steering.blocked,detourSide:steering.side??null,blocker:steering.blocker??null,blocked:moved<=.001,phase:steering.mode};
+ ud._lastKnownPositionNav={mode:steering.mode,steeringX:vx,steeringZ:vz};
  actor.path=null;
  return moved>.001;
 }
