@@ -534,45 +534,66 @@ function vector3BuildCentroidSteeringField(floors){
  }
  cache.version=floors.version;cache.centroids=out;return cache;
 }
+function vectorFlowBuild(actor,p,target,records,radius){
+ const ud=actor.userData||(actor.userData={}),slots=ud._local45VectorFlow||(ud._local45VectorFlow=Array.from({length:45},(_,i)=>({angle:i*Math.PI*2/45,locked:null,dx:Math.cos(i*Math.PI*2/45),dz:Math.sin(i*Math.PI*2/45)})));
+ const shapes=vectorNodeShapes(records),goalX=target.x-p.x,goalZ=target.z-p.z,goalLen=Math.hypot(goalX,goalZ)||1,gx=goalX/goalLen,gz=goalZ/goalLen;
+ const probe=Math.max(8,Number(ud._vectorFlowProbeDistance)||8),padding=Math.max(.08,radius*.25),candidates=[];
+ for(let i=0;i<slots.length;i++){
+  const slot=slots[i];let dirX=slot.dx,dirZ=slot.dz,locked=slot.locked;
+  if(locked){
+   const away=Math.hypot(p.x-locked.x,p.z-locked.z);
+   if(away>8){slot.locked=null;locked=null}
+  }
+  if(locked){
+   dirX=locked.dx;dirZ=locked.dz;
+  }else{
+   const end={x:p.x+dirX*probe,y:p.y,z:p.z+dirZ*probe},start={x:p.x,y:p.y,z:p.z};
+   let hit=null,near=Infinity;
+   for(const shape of shapes){
+    if(!vectorNodeSegmentHits(start,end,shape,padding))continue;
+    const along=(shape.x-p.x)*dirX+(shape.z-p.z)*dirZ;
+    if(along>=0&&along<near){near=along;hit=shape}
+   }
+   if(hit){
+    const rx=p.x-hit.x,rz=p.z-hit.z;
+    const faceX=Math.abs(rx/Math.max(.05,hit.hx))>=Math.abs(rz/Math.max(.05,hit.hz));
+    let tx=faceX?0:1,tz=faceX?1:0;
+    if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}
+    slot.locked={x:hit.x,z:hit.z,dx:tx,dz:tz,identity:hit.identity};
+    dirX=tx;dirZ=tz;
+   }
+  }
+  const alignment=dirX*gx+dirZ*gz;
+  const clearBonus=slot.locked?-.12:.08;
+  const score=alignment+clearBonus;
+  candidates.push({slot,dx:dirX,dz:dirZ,score,locked:!!slot.locked});
+ }
+ candidates.sort((a,b)=>b.score-a.score);
+ const chosen=candidates.slice(0,8);let blendX=0,blendZ=0,total=0;
+ for(const c of chosen){const weight=Math.max(.05,c.score+1.05);blendX+=c.dx*weight;blendZ+=c.dz*weight;total+=weight}
+ const length=Math.hypot(blendX,blendZ);
+ if(length<1e-5)return {x:gx,z:gz,slots,chosen};
+ return {x:blendX/length,z:blendZ/length,slots,chosen};
+}
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._vector3DetourRoute=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'dynamic-vector3-detours'};actor.path=null;return false}
+ if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:'local-45-vector-flow'};actor.path=null;return false}
  const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
- let state=ud._vector3DetourRoute||null;
- // Keep exactly one generated Vector3 detour waypoint until it is reached; then check LOS and generate another only if needed.
- if(state&&Array.isArray(state.nodes)){
-  while(state.index<state.nodes.length&&Math.hypot(state.nodes[state.index].x-p.x,state.nodes[state.index].z-p.z)<Math.max(.32,r*.7))state.index++;
-  if(state.index>=state.nodes.length){state=null;ud._vector3DetourRoute=null}
- }
- // When the direct line of sight is blocked, create a detour around the nearest blocking object.
- if(!state){
-  const blocker=vectorNodeFindBlocker(p,goal,records,r);
-  if(blocker){
-   const route=vectorNodeBuildRoute(p,goal,blocker,r);
-   if(!route||!Array.isArray(route.nodes)||!route.nodes.length){
-    ud._vectorNodeNavigation={active:false,mode:'dynamic-vector3-detours',blocked:true,phase:'no-clear-detour'};
-    actor.path=null;return false;
-   }
-   state={nodes:[route.nodes[0]],index:0,side:route.side,obstacle:{x:blocker.x,z:blocker.z},createdAt:{x:p.x,z:p.z}};
-   ud._vector3DetourRoute=state;
-  }
- }
- const waypoint=state?state.nodes[state.index]:goal;
- const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
- if(wl<.001)return false;
- const vx=wx/wl,vz=wz/wl,step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
+ const flow=vectorFlowBuild(actor,p,goal,records,r);
+ const vx=flow.x,vz=flow.z,step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
  if(step>.0001)moveStep(vx*step,vz*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
  ud._npcVisionDebug=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'dynamic-vector3-detours',waypoint:state?state.index:-1,nodeCount:state?state.nodes.length:0,side:state?.side??0,blocked:!!state&&moved<=.001,phase:state?'following-node':'direct'};
- ud._lastKnownPositionNav={mode:'dynamic-vector3-detours',steeringX:vx,steeringZ:vz};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'local-45-vector-flow',vectorCount:45,mergedCount:8,wallLocked:flow.chosen.filter(v=>v.locked).length,blocked:moved<=.001,phase:'vector-blend'};
+ ud._lastKnownPositionNav={mode:'local-45-vector-flow',steeringX:vx,steeringZ:vz};
  actor.path=null;
  return moved>.001;
-}function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+}
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
  if(rake?.visible&&rakeTarget)actors.push({actor:rake,target:{x:rakeTarget.x,z:rakeTarget.z},type:'rake'});
