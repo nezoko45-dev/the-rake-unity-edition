@@ -539,49 +539,55 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz),now=performance.now();
- if(distance<.08){ud._centroidSteeringField=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'centroid-blend',centroidCount:0};actor.path=null;return false}
+ if(distance<.08){ud._centroidSteeringField=null;ud._centroidVelocityLock=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'persistent-centroid-velocity',centroidCount:0};actor.path=null;return false}
  const floors=vector3SampleNavMeshFloorMeshes(),field=vector3BuildCentroidSteeringField(floors);
  const shapes=vectorNodeShapes(records),padding=Math.max(.12,r*.8),range=9.5,rangeSq=range*range;
- const candidates=[];
- for(const c of field.centroids){
-  const cx=c.x-p.x,cz=c.z-p.z,d2=cx*cx+cz*cz;
-  if(d2<.09||d2>rangeSq||cx*dx+cz*dz<=0)continue;
-  if(vectorNodePathBlocked(p,c,shapes,padding))continue;
-  const remaining=Math.hypot(tx-c.x,tz-c.z),progress=distance-remaining;
-  if(progress<-.15)continue;
-  const len=Math.sqrt(d2),weight=Math.max(.05,progress+.2)/Math.pow(.8+len,1.45);
-  candidates.push({c,cx,cz,d2,len,weight,progress});
- }
- candidates.sort((a,b)=>b.weight-a.weight);
- const selected=candidates.slice(0,12);
- let sx=0,sz=0,total=0;
- for(const q of selected){sx+=q.cx/q.len*q.weight;sz+=q.cz/q.len*q.weight;total+=q.weight}
- const directClear=!vectorNodePathBlocked(p,{x:tx,z:tz},shapes,padding);
- if(directClear){sx+=dx/distance*.18;sz+=dz/distance*.18;total+=.18}
- let steerX=total>0?sx:dx/distance,steerZ=total>0?sz:dz/distance;
- const sl=Math.hypot(steerX,steerZ);
- if(sl<1e-5){const best=selected[0];if(best){steerX=best.cx/best.len;steerZ=best.cz/best.len}else{steerX=dx/distance;steerZ=dz/distance}}
- else{steerX/=sl;steerZ/=sl}
- const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
- let mx=steerX*step,mz=steerZ*step;
- if(step>1e-6&&vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){
-  let best=null,bestScore=-Infinity;
-  for(const q of selected){
-   const ux=q.cx/q.len,uz=q.cz/q.len;
-   if(vectorNodePathBlocked(p,{x:p.x+ux*step,z:p.z+uz*step},shapes,padding))continue;
-   const score=q.progress/(.5+q.len);
-   if(score>bestScore){bestScore=score;best=q}
+ let lock=ud._centroidVelocityLock;
+ const targetChanged=lock&&Math.hypot(tx-lock.targetX,tz-lock.targetZ)>.65;
+ const reached=lock?.centroid&&((p.x-lock.centroid.x)**2+(p.z-lock.centroid.z)**2<.36||((p.x-lock.originX)*lock.dirX+(p.z-lock.originZ)*lock.dirZ)>(lock.length+.12));
+ const blocked=lock&&vectorNodePathBlocked(p,{x:p.x+lock.dirX*Math.max(.35,(Number(speed)||0)*dt*1.5),z:p.z+lock.dirZ*Math.max(.35,(Number(speed)||0)*dt*1.5)},shapes,padding);
+ if(!lock||targetChanged||reached||blocked||lock.meshVersion!==floors.version){
+  const candidates=[];
+  for(const c of field.centroids){
+   const cx=c.x-p.x,cz=c.z-p.z,d2=cx*cx+cz*cz;
+   if(d2<.09||d2>rangeSq||cx*dx+cz*dz<=0)continue;
+   if(vectorNodePathBlocked(p,c,shapes,padding))continue;
+   const remaining=Math.hypot(tx-c.x,tz-c.z),progress=distance-remaining;
+   if(progress<-.15)continue;
+   const len=Math.sqrt(d2),weight=Math.max(.05,progress+.2)/Math.pow(.8+len,1.45);
+   candidates.push({c,cx,cz,d2,len,weight,progress});
   }
-  if(best){steerX=best.cx/best.len;steerZ=best.cz/best.len;mx=steerX*step;mz=steerZ*step}
-  else{mx=0;mz=0}
+  candidates.sort((a,b)=>b.weight-a.weight);
+  const selected=candidates.slice(0,12);
+  let sx=0,sz=0,total=0;
+  for(const q of selected){sx+=q.cx/q.len*q.weight;sz+=q.cz/q.len*q.weight;total+=q.weight}
+  const directClear=!vectorNodePathBlocked(p,{x:tx,z:tz},shapes,padding);
+  if(directClear){sx+=dx/distance*.18;sz+=dz/distance*.18;total+=.18}
+  let steerX=total>0?sx:dx/distance,steerZ=total>0?sz:dz/distance;
+  const sl=Math.hypot(steerX,steerZ);
+  if(sl<1e-5){const best=selected[0];if(best){steerX=best.cx/best.len;steerZ=best.cz/best.len}else{steerX=dx/distance;steerZ=dz/distance}}
+  else{steerX/=sl;steerZ/=sl}
+  let chosen=selected[0]||null;
+  if(chosen&&vectorNodePathBlocked(p,{x:p.x+steerX*Math.max(.35,(Number(speed)||0)*dt*1.5),z:p.z+steerZ*Math.max(.35,(Number(speed)||0)*dt*1.5)},shapes,padding)){
+   const alternative=selected.find(q=>!vectorNodePathBlocked(p,{x:p.x+q.cx/q.len*.5,z:p.z+q.cz/q.len*.5},shapes,padding));
+   if(alternative){steerX=alternative.cx/alternative.len;steerZ=alternative.cz/alternative.len;chosen=alternative}
+   else{steerX=0;steerZ=0;chosen=null}
+  }
+  lock={dirX:steerX,dirZ:steerZ,centroid:chosen?{x:chosen.c.x,z:chosen.c.z}:null,length:chosen?chosen.len:Infinity,originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,meshVersion:floors.version,selected:selected.slice(0,12),lockedAt:now};
+  ud._centroidVelocityLock=lock;
  }
+ const steerX=lock.dirX,steerZ=lock.dirZ,step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
+ let mx=steerX*step,mz=steerZ*step;
+ if(step>1e-6&&vectorNodePathBlocked(p,{x:p.x+mx,z:p.z+mz},shapes,padding)){ud._centroidVelocityLock=null;mx=0;mz=0}
  if(Math.hypot(mx,mz)>.0001)moveStep(mx,mz);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
- ud._centroidSteeringField={nodes:selected.map(q=>({position:new THREE.Vector3(q.c.x,q.c.y,q.c.z),x:q.c.x,y:q.c.y,z:q.c.z,direction:new THREE.Vector3(q.cx/q.len,0,q.cz/q.len),weight:q.weight})),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'nearby-centroid-steering'};
+ if(moved<=.001&&step>.001)ud._centroidVelocityLock=null;
+ if(actor.rotation&&Math.hypot(steerX,steerZ)>.001)actor.rotation.y=Math.atan2(steerX,steerZ);
+ const selected=lock.selected||[];
+ ud._centroidSteeringField={nodes:selected.map(q=>({position:new THREE.Vector3(q.c.x,q.c.y,q.c.z),x:q.c.x,y:q.c.y,z:q.c.z,direction:new THREE.Vector3(q.cx/q.len,0,q.cz/q.len),weight:q.weight})),originX:p.x,originZ:p.z,targetX:tx,targetZ:tz,builtAt:now,navigationType:'persistent-centroid-velocity'};
  ud._vector3FloorNavMesh=ud._centroidSteeringField;
- ud._vectorNodeNavigation={active:moved>.001,mode:'nearby-centroid-steering',centroidCount:selected.length,stuck:moved<=.001};
- ud._lastKnownPositionNav={mode:'nearby-centroid-steering',centroidCount:selected.length,steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'persistent-centroid-velocity',centroidCount:selected.length,locked:!!ud._centroidVelocityLock,blocked:!!blocked,stuck:moved<=.001};
+ ud._lastKnownPositionNav={mode:'persistent-centroid-velocity',centroidCount:selected.length,steeringX:steerX,steeringZ:steerZ};
  actor.path=null;
  return moved>.001;
 }
