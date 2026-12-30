@@ -544,27 +544,44 @@ function vector3BuildCentroidSteeringField(floors){
  for(const n of out)n.neighbors=[...new Set(n.neighbors)];
  cache.version=floors.version;cache.centroids=out;cache.edges=edgeMap;return cache;
 }
+function perlinSteeringHash(x,z){
+ const n=Math.sin(x*127.1+z*311.7)*43758.5453123;
+ return (n-Math.floor(n))*Math.PI*2;
+}
+function perlinSteeringNoise(x,z){
+ const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz;
+ const fade=t=>t*t*t*(t*(t*6-15)+10);
+ const dot=(gx,gz,dx,dz)=>Math.cos(perlinSteeringHash(gx,gz))*dx+Math.sin(perlinSteeringHash(gx,gz))*dz;
+ const u=fade(fx),v=fade(fz);
+ const a=dot(ix,iz,fx,fz),b=dot(ix+1,iz,fx-1,fz);
+ const c=dot(ix,iz+1,fx,fz-1),d=dot(ix+1,iz+1,fx-1,fz-1);
+ return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;
+}
+function perlinFieldDirection(x,z,scale,seed){
+ const s=Math.max(.001,scale),e=.035;
+ const nZ1=perlinSteeringNoise(x*s,(z+e)*s+seed),nZ0=perlinSteeringNoise(x*s,(z-e)*s+seed);
+ const nX1=perlinSteeringNoise((x+e)*s,z*s+seed),nX0=perlinSteeringNoise((x-e)*s,z*s+seed);
+ let vx=(nZ1-nZ0)/(2*e),vz=-(nX1-nX0)/(2*e),l=Math.hypot(vx,vz);
+ if(l<1e-6){vx=Math.cos(seed);vz=Math.sin(seed);l=1}
+ return {x:vx/l,z:vz/l};
+}
 function crossProductLosSteering(actor,p,target,records,radius){
  const ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,length=Math.hypot(dx,dz)||1;
- const forward=new THREE.Vector3(dx/length,0,dz/length),worldUp=new THREE.Vector3(0,1,0);
+ const goalX=dx/length,goalZ=dz/length,scale=.115;
+ const seed=Number.isFinite(ud._perlinSteeringSeed)?ud._perlinSteeringSeed:((actor.id||1)*.173);
+ ud._perlinSteeringSeed=seed;
+ const flow=perlinFieldDirection(p.x,p.z,scale,seed);
  const blocker=vectorNodeFindBlocker(p,target,records,radius);
- if(!blocker){
-  ud._crossProductDetourSide=0;
-  ud._crossProductDetourBlocker=null;
-  return {x:forward.x,z:forward.z,blocked:false,side:0,mode:'normal-los-clear'};
+ const noiseWeight=blocker?.7:.28,goalWeight=1-noiseWeight;
+ let vx=goalX*goalWeight+flow.x*noiseWeight,vz=goalZ*goalWeight+flow.z*noiseWeight;
+ if(blocker){
+  const cross=goalX*flow.z-goalZ*flow.x,side=cross>=0?1:-1;
+  const lateralX=goalZ*side,lateralZ=-goalX*side;
+  vx=goalX*.18+flow.x*.22+lateralX*.60;
+  vz=goalZ*.18+flow.z*.22+lateralZ*.60;
  }
- const toNpcX=p.x-blocker.x,toNpcZ=p.z-blocker.z;
- const toTargetX=target.x-blocker.x,toTargetZ=target.z-blocker.z;
- const sideCross=toNpcX*toTargetZ-toNpcZ*toTargetX;
- let side=Number(ud._crossProductDetourSide)||0;
- if(!side||ud._crossProductDetourBlocker!==blocker.identity){
-  side=Math.abs(sideCross)>.001?(sideCross>0?-1:1):(blocker.side>0?-1:1);
-  ud._crossProductDetourSide=side;
-  ud._crossProductDetourBlocker=blocker.identity;
- }
- const lateral=new THREE.Vector3().crossVectors(forward,worldUp).normalize().multiplyScalar(side);
- const steer=new THREE.Vector3().copy(forward).multiplyScalar(.12).addScaledVector(lateral,.99).normalize();
- return {x:steer.x,z:steer.z,blocked:true,side,blocker:blocker.identity,mode:'cross-product-object-side-slide'};
+ const len=Math.hypot(vx,vz)||1;
+ return {x:vx/len,z:vz/len,blocked:!!blocker,side:blocker?(goalX*flow.z-goalZ*flow.x>=0?1:-1):0,blocker:blocker?.identity??null,mode:blocker?'perlin-obstacle-flow':'perlin-target-flow'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
