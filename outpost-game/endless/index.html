@@ -542,7 +542,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(distance<.08){ud._vector3DetourRoute=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'dynamic-vector3-detours'};actor.path=null;return false}
  const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
  let state=ud._vector3DetourRoute||null;
- // Keep each generated Vector3 waypoint until it is reached; never recompute its side every frame.
+ // Keep exactly one generated Vector3 detour waypoint until it is reached; then check LOS and generate another only if needed.
  if(state&&Array.isArray(state.nodes)){
   while(state.index<state.nodes.length&&Math.hypot(state.nodes[state.index].x-p.x,state.nodes[state.index].z-p.z)<Math.max(.32,r*.7))state.index++;
   if(state.index>=state.nodes.length){state=null;ud._vector3DetourRoute=null}
@@ -556,7 +556,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
     ud._vectorNodeNavigation={active:false,mode:'dynamic-vector3-detours',blocked:true,phase:'no-clear-detour'};
     actor.path=null;return false;
    }
-   state={nodes:route.nodes,index:0,side:route.side,obstacle:{x:blocker.x,z:blocker.z},createdAt:{x:p.x,z:p.z}};
+   state={nodes:[route.nodes[0]],index:0,side:route.side,obstacle:{x:blocker.x,z:blocker.z},createdAt:{x:p.x,z:p.z}};
    ud._vector3DetourRoute=state;
   }
  }
