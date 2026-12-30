@@ -602,7 +602,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:'global-centroid-blend'};actor.path=null;return false}
+ if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:'centroid-to-centroid-blend'};actor.path=null;return false}
  const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
  const steering=centroidBlendSteering(actor,p,goal,records,r),vx=steering.x,vz=steering.z;
  const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
@@ -611,8 +611,8 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
  ud._npcVisionDebug=null;
  ud._local45VectorFlow=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'global-centroid-blend',centroidsUsed:steering.count,centroidsRequested:8,detouring:!!steering.detouring,detourWaypoint:steering.waypoint??null,detourSide:steering.side??null,blocked:moved<=.001,phase:steering.detouring?'obstacle-detour':'centroid-blend'};
- ud._lastKnownPositionNav={mode:'global-centroid-blend',steeringX:vx,steeringZ:vz};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'centroid-to-centroid-blend',centroidsUsed:steering.count,centroidsRequested:8,detouring:!!steering.detouring,detourWaypoint:steering.waypoint??null,detourSide:steering.side??null,blocked:moved<=.001,phase:'centroid-to-centroid-blend'};
+ ud._lastKnownPositionNav={mode:'centroid-to-centroid-blend',steeringX:vx,steeringZ:vz};
  actor.path=null;
  return moved>.001;
 }
