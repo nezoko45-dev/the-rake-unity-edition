@@ -535,32 +535,50 @@ function vector3BuildCentroidSteeringField(floors){
  cache.version=floors.version;cache.centroids=out;return cache;
 }
 function centroidBlendSteering(actor,p,target,records,radius){
- const floors=vector3SampleNavMeshFloorMeshes();
- const field=vector3BuildCentroidSteeringField(floors);
- const shapes=vectorNodeShapes(records),padding=Math.max(.08,radius*.25),nearest=[];
+ const shapes=vectorNodeShapes(records),padding=Math.max(.08,radius*.25),blocker=vectorNodeFindBlocker(p,target,records,radius);
+ const ud=actor.userData||(actor.userData={});
+ if(blocker){
+  const locks=vectorNodeUpdateSideLocks(actor,p,target,records,radius);
+  const lock=locks.get(blocker.identity);
+  const route=vectorNodeBuildRoute(p,target,blocker,radius,lock?.side);
+  if(route?.nodes?.length){
+   let detour=ud._centroidDetourRoute;
+   if(!detour||detour.identity!==blocker.identity||detour.side!==route.side){
+    detour=ud._centroidDetourRoute={identity:blocker.identity,side:route.side,nodes:route.nodes.map(n=>({x:n.x,y:n.y,z:n.z})),index:0};
+   }
+   while(detour.index<detour.nodes.length-1){
+    const n=detour.nodes[detour.index];
+    if(Math.hypot(n.x-p.x,n.z-p.z)>.7)break;
+    detour.index++;
+   }
+   const waypoint=detour.nodes[detour.index],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
+   return {x:wx/wl,z:wz/wl,count:1,detouring:true,waypoint:detour.index,side:detour.side};
+  }
+ }
+ ud._centroidDetourRoute=null;
+ const floors=vector3SampleNavMeshFloorMeshes(),field=vector3BuildCentroidSteeringField(floors),nearest=[];
  for(const c of field.centroids){
   const dx=c.x-p.x,dz=c.z-p.z,d2=dx*dx+dz*dz;
-  if(d2<.0004)continue;
-  if(vectorNodePointBlocked(c.x,c.z,shapes,padding))continue;
+  if(d2<.0004||vectorNodePointBlocked(c.x,c.z,shapes,padding))continue;
   const cp={x:c.x,y:c.y,z:c.z};
   if(vectorNodePathBlocked(p,cp,shapes,padding))continue;
-  // A blocked centroid-to-target segment is allowed: this is how the NPC selects a reachable detour point around the obstacle.
+  const progress=Math.hypot(target.x-c.x,target.z-c.z);
   let at=nearest.length;
   if(at>=8&&d2>=nearest[at-1].d2)continue;
   while(at>0&&nearest[at-1].d2>d2)at--;
-  nearest.splice(at,0,{c,d2});
+  nearest.splice(at,0,{c,d2,progress});
   if(nearest.length>8)nearest.pop();
  }
  if(!nearest.length){
   const dx=target.x-p.x,dz=target.z-p.z,l=Math.hypot(dx,dz)||1;
   return {x:dx/l,z:dz/l,count:0};
  }
- let sx=0,sz=0,total=0;
+ let sx=0,sz=0;
  for(const item of nearest){
   const c=item.c,dx=target.x-c.x,dz=target.z-c.z,l=Math.hypot(dx,dz);
   if(l<.001)continue;
   const weight=1/Math.max(.75,Math.sqrt(item.d2));
-  sx+=dx/l*weight;sz+=dz/l*weight;total+=weight;
+  sx+=dx/l*weight;sz+=dz/l*weight;
  }
  const length=Math.hypot(sx,sz);
  if(length<1e-5){
@@ -583,7 +601,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
  ud._npcVisionDebug=null;
  ud._local45VectorFlow=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'global-centroid-blend',centroidsUsed:steering.count,centroidsRequested:8,blocked:moved<=.001,phase:'centroid-blend'};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'global-centroid-blend',centroidsUsed:steering.count,centroidsRequested:8,detouring:!!steering.detouring,detourWaypoint:steering.waypoint??null,detourSide:steering.side??null,blocked:moved<=.001,phase:steering.detouring?'obstacle-detour':'centroid-blend'};
  ud._lastKnownPositionNav={mode:'global-centroid-blend',steeringX:vx,steeringZ:vz};
  actor.path=null;
  return moved>.001;
