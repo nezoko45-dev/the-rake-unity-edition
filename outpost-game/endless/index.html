@@ -515,9 +515,10 @@ function vector3SampleNavMeshNodeDirection(position,target,records,radius,sideLo
  return new THREE.Vector3(vx/vl,0,vz/vl);
 }
 function vector3BuildCentroidSteeringField(floors){
- const cache=window.__centroidSteeringFieldCache||(window.__centroidSteeringFieldCache={version:-1,centroids:[]});
+ const cache=window.__centroidSteeringFieldCache||(window.__centroidSteeringFieldCache={version:-1,centroids:[],edges:new Map()});
  if(cache.version===floors.version&&cache.centroids.length)return cache;
- const out=[];const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+ const out=[],edgeMap=new Map(),a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+ const keyPoint=v=>Math.round(v.x*100)+','+Math.round(v.y*100)+','+Math.round(v.z*100);
  for(const mesh of floors.meshes){
   const g=mesh.geometry,pos=g?.attributes?.position;if(!pos)continue;
   mesh.updateWorldMatrix(true,false);const idx=g.index,count=idx?idx.count:pos.count;
@@ -529,63 +530,72 @@ function vector3BuildCentroidSteeringField(floors){
    const cross=new THREE.Vector3().subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a));
    if(cross.y/Math.max(1e-9,cross.length())<.55)continue;
    if(Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x))<.0001)continue;
-   out.push({x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3,z:(a.z+b.z+c.z)/3});
+   const id=out.length,center={x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3,z:(a.z+b.z+c.z)/3,neighbors:[]};
+   out.push(center);
+   const verts=[keyPoint(a),keyPoint(b),keyPoint(c)];
+   for(const edge of [[verts[0],verts[1]],[verts[1],verts[2]],[verts[2],verts[0]]]){
+    const k=edge[0]<edge[1]?edge[0]+'|'+edge[1]:edge[1]+'|'+edge[0];
+    const prior=edgeMap.get(k);
+    if(prior!==undefined){center.neighbors.push(prior);out[prior].neighbors.push(id)}
+    else edgeMap.set(k,id);
+   }
   }
  }
- cache.version=floors.version;cache.centroids=out;return cache;
+ for(const n of out)n.neighbors=[...new Set(n.neighbors)];
+ cache.version=floors.version;cache.centroids=out;cache.edges=edgeMap;return cache;
 }
 function centroidBlendSteering(actor,p,target,records,radius){
- const shapes=vectorNodeShapes(records),padding=Math.max(.08,radius*.25),blocker=vectorNodeFindBlocker(p,target,records,radius);
+ const shapes=vectorNodeShapes(records),padding=Math.max(.08,radius*.25),field=vector3BuildCentroidSteeringField(vector3SampleNavMeshFloorMeshes()),centroids=field.centroids;
  const ud=actor.userData||(actor.userData={});
- if(blocker){
-  const locks=vectorNodeUpdateSideLocks(actor,p,target,records,radius);
-  const lock=locks.get(blocker.identity);
-  const route=vectorNodeBuildRoute(p,target,blocker,radius,lock?.side);
-  if(route?.nodes?.length){
-   let detour=ud._centroidDetourRoute;
-   if(!detour||detour.identity!==blocker.identity||detour.side!==route.side){
-    detour=ud._centroidDetourRoute={identity:blocker.identity,side:route.side,nodes:route.nodes.map(n=>({x:n.x,y:n.y,z:n.z})),index:0};
-   }
-   while(detour.index<detour.nodes.length-1){
-    const n=detour.nodes[detour.index];
-    if(Math.hypot(n.x-p.x,n.z-p.z)>.7)break;
-    detour.index++;
-   }
-   const waypoint=detour.nodes[detour.index],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
-   return {x:wx/wl,z:wz/wl,count:1,detouring:true,waypoint:detour.index,side:detour.side};
-  }
- }
- ud._centroidDetourRoute=null;
- const floors=vector3SampleNavMeshFloorMeshes(),field=vector3BuildCentroidSteeringField(floors),nearest=[];
- for(const c of field.centroids){
-  const dx=c.x-p.x,dz=c.z-p.z,d2=dx*dx+dz*dz;
-  if(d2<.0004||vectorNodePointBlocked(c.x,c.z,shapes,padding))continue;
-  const cp={x:c.x,y:c.y,z:c.z};
-  if(vectorNodePathBlocked(p,cp,shapes,padding))continue;
-  const progress=Math.hypot(target.x-c.x,target.z-c.z);
-  let at=nearest.length;
-  if(at>=8&&d2>=nearest[at-1].d2)continue;
-  while(at>0&&nearest[at-1].d2>d2)at--;
-  nearest.splice(at,0,{c,d2,progress});
-  if(nearest.length>8)nearest.pop();
- }
- if(!nearest.length){
+ if(!centroids.length){
   const dx=target.x-p.x,dz=target.z-p.z,l=Math.hypot(dx,dz)||1;
-  return {x:dx/l,z:dz/l,count:0};
+  return {x:dx/l,z:dz/l,count:0,mode:'direct-fallback'};
  }
- let sx=0,sz=0;
- for(const item of nearest){
-  const c=item.c,dx=target.x-c.x,dz=target.z-c.z,l=Math.hypot(dx,dz);
-  if(l<.001)continue;
-  const weight=1/Math.max(.75,Math.sqrt(item.d2));
-  sx+=dx/l*weight;sz+=dz/l*weight;
+ let current=-1,best=Infinity;
+ for(let i=0;i<centroids.length;i++){
+  const c=centroids[i],dx=c.x-p.x,dy=c.y-p.y,dz=c.z-p.z,d2=dx*dx+dz*dz+dy*dy*1.8;
+  if(d2<best&&!vectorNodePointBlocked(c.x,c.z,shapes,padding)){best=d2;current=i}
  }
+ if(current<0||best>144){
+  const dx=target.x-p.x,dz=target.z-p.z,l=Math.hypot(dx,dz)||1;
+  return {x:dx/l,z:dz/l,count:0,mode:'direct-fallback'};
+ }
+ const here=centroids[current],hereTarget=Math.hypot(target.x-here.x,target.z-here.z),choices=[];
+ for(const id of here.neighbors){
+  const next=centroids[id],dx=next.x-here.x,dz=next.z-here.z,step=Math.hypot(dx,dz);
+  if(step<.015||step>Math.max(4.5,radius*8))continue;
+  if(vectorNodePointBlocked(next.x,next.z,shapes,padding)||vectorNodePathBlocked(p,next,shapes,padding))continue;
+  const remaining=Math.hypot(target.x-next.x,target.z-next.z),progress=hereTarget-remaining;
+  const alignment=((target.x-p.x)*dx+(target.z-p.z)*dz)/(Math.max(.001,Math.hypot(target.x-p.x,target.z-p.z)*step));
+  const score=progress+alignment*.18;
+  if(progress<-.35&&alignment<.25)continue;
+  choices.push({id,next,dx,dy:next.y-here.y,dz,step,progress,score,remaining});
+ }
+ choices.sort((a,b)=>b.score-a.score);
+ const selected=choices.slice(0,4);
+ if(!selected.length){
+  const dx=target.x-here.x,dz=target.z-here.z,l=Math.hypot(dx,dz)||1;
+  return {x:dx/l,z:dz/l,count:0,current,mode:'centroid-neighbor-fallback'};
+ }
+ let sx=0,sz=0,total=0;
+ for(const item of selected){
+  const weight=Math.max(.08,item.score+1.1)/(Math.max(.5,item.step));
+  sx+=item.dx/item.step*weight;sz+=item.dz/item.step*weight;total+=weight;
+ }
+ if(total>0){sx/=total;sz/=total}
  const length=Math.hypot(sx,sz);
  if(length<1e-5){
-  const dx=target.x-p.x,dz=target.z-p.z,l=Math.hypot(dx,dz)||1;
-  return {x:dx/l,z:dz/l,count:nearest.length};
+  const item=selected[0],l=item.step||1;
+  sx=item.dx/l;sz=item.dz/l;
+ }else{sx/=length;sz/=length}
+ const toCenter=Math.hypot(here.x-p.x,here.z-p.z);
+ if(toCenter>.9){
+  const cx=here.x-p.x,cz=here.z-p.z,cl=Math.hypot(cx,cz)||1;
+  const blend=Math.min(.42,toCenter/(toCenter+1.8));
+  sx=sx*(1-blend)+(cx/cl)*blend;sz=sz*(1-blend)+(cz/cl)*blend;
+  const sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
  }
- return {x:sx/length,z:sz/length,count:nearest.length};
+ return {x:sx,z:sz,count:selected.length,current,centroidId:current,neighborIds:selected.map(v=>v.id),mode:'centroid-to-centroid-blend'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
