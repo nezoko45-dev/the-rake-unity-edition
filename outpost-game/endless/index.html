@@ -103,7 +103,7 @@ function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
   const b=new THREE.Vector3(cx+fx*exit+lx*side*lateral,p.y,cz+fz*exit+lz*side*lateral);
   a.y=p.y+(target.y-p.y)*THREE.MathUtils.clamp(.2,0,1);middle.y=p.y+(target.y-p.y)*.5;b.y=p.y+(target.y-p.y)*THREE.MathUtils.clamp(.8,0,1);
   if(vectorNodePointBlocked(a.x,a.z,shapes,padding*.5,null,a.y)||vectorNodePointBlocked(middle.x,middle.z,shapes,padding*.5,null,middle.y)||vectorNodePointBlocked(b.x,b.z,shapes,padding*.5,null,b.y))continue;
-  if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,middle,shapes,padding)||vectorNodePathBlocked(middle,b,shapes,padding)||vectorNodePathBlocked(b,target,shapes,padding))continue;
+  if(vectorNodePathBlocked(p,a,shapes,padding)||vectorNodePathBlocked(a,middle,shapes,padding)||vectorNodePathBlocked(middle,b,shapes,padding))continue;
   const total=Math.hypot(a.x-p.x,a.y-p.y,a.z-p.z)+Math.hypot(middle.x-a.x,middle.y-a.y,middle.z-a.z)+Math.hypot(b.x-middle.x,b.y-middle.y,b.z-middle.z)+Math.hypot(target.x-b.x,target.y-b.y,target.z-b.z);
   candidates.push({nodes:[a,middle,b],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
  }
@@ -539,61 +539,40 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._visionSteeringLock=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'radial-object-signals-locked'};actor.path=null;return false}
- const fx=dx/distance,fz=dz/distance,shapes=vectorNodeShapes(records);
- let radialX=0,radialZ=0,signalStrength=0;
- // Obstacles emit radial repulsion signals with a smooth distance falloff.
- for(const s of shapes){
-  const qx=Math.max(s.x-s.hx,Math.min(p.x,s.x+s.hx));
-  const qz=Math.max(s.z-s.hz,Math.min(p.z,s.z+s.hz));
-  let ox=p.x-qx,oz=p.z-qz,od=Math.hypot(ox,oz);
-  if(od<.001){ox=p.x-s.x;oz=p.z-s.z;od=Math.hypot(ox,oz)}
-  if(od<.001){ox=-fx;oz=-fz;od=1}
-  const influence=Math.max(2.4,Math.max(s.hx,s.hz)*2.4+r+.8);
-  if(od>=influence)continue;
-  const falloff=1-od/influence,strength=2.1*falloff*falloff;
-  radialX+=(ox/od)*strength;radialZ+=(oz/od)*strength;signalStrength+=strength;
+ if(distance<.08){ud._vector3DetourRoute=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'dynamic-vector3-detours'};actor.path=null;return false}
+ const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
+ let state=ud._vector3DetourRoute||null;
+ // Keep each generated Vector3 waypoint until it is reached; never recompute its side every frame.
+ if(state&&Array.isArray(state.nodes)){
+  while(state.index<state.nodes.length&&Math.hypot(state.nodes[state.index].x-p.x,state.nodes[state.index].z-p.z)<Math.max(.32,r*.7))state.index++;
+  if(state.index>=state.nodes.length){state=null;ud._vector3DetourRoute=null}
  }
- let lock=ud._visionSteeringLock||null;
- // Only acquire a new obstacle when no bypass maneuver is already in progress.
- if(!lock){
-  const blocker=vectorNodeFindBlocker(p,{x:tx,z:tz},records,r);
+ // When the direct line of sight is blocked, create a detour around the nearest blocking object.
+ if(!state){
+  const blocker=vectorNodeFindBlocker(p,goal,records,r);
   if(blocker){
-   const cross=fx*(blocker.z-p.z)-fz*(blocker.x-p.x),side=cross>=0?-1:1;
-   lock={x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz,ax:fx,az:fz,side,phase:'clear-side'};
-   ud._visionSteeringLock=lock;
+   const route=vectorNodeBuildRoute(p,goal,blocker,r);
+   if(!route||!Array.isArray(route.nodes)||!route.nodes.length){
+    ud._vectorNodeNavigation={active:false,mode:'dynamic-vector3-detours',blocked:true,phase:'no-clear-detour'};
+    actor.path=null;return false;
+   }
+   state={nodes:route.nodes,index:0,side:route.side,obstacle:{x:blocker.x,z:blocker.z},createdAt:{x:p.x,z:p.z}};
+   ud._vector3DetourRoute=state;
   }
  }
- let steerX=fx+radialX*.22,steerZ=fz+radialZ*.22,phase='direct';
- if(lock){
-  const txg=-lock.az*lock.side,tzg=lock.ax*lock.side;
-  const lateral=(p.x-lock.x)*txg+(p.z-lock.z)*tzg;
-  const forward=(p.x-lock.x)*lock.ax+(p.z-lock.z)*lock.az;
-  const lateralExtent=Math.abs(txg)*lock.hx+Math.abs(tzg)*lock.hz+r+.65;
-  const forwardExtent=Math.abs(lock.ax)*lock.hx+Math.abs(lock.az)*lock.hz+r+.65;
-  if(forward>forwardExtent){
-   lock=null;ud._visionSteeringLock=null;
-  }else{
-   lock.phase=lateral<lateralExtent?'clear-side':'pass-front';
-   phase=lock.phase;
-   // Fixed world-space bypass direction: never rotate the tangent with a changing target vector.
-   if(lock.phase==='clear-side'){steerX=txg+radialX*.12;steerZ=tzg+radialZ*.12}
-   else{steerX=lock.ax+radialX*.12;steerZ=lock.az+radialZ*.12}
-  }
- }
- const mag=Math.hypot(steerX,steerZ);
- if(mag>.0001){steerX/=mag;steerZ/=mag}else{steerX=fx;steerZ=fz}
- const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
- if(step>.0001)moveStep(steerX*step,steerZ*step);
+ const waypoint=state?state.nodes[state.index]:goal;
+ const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
+ if(wl<.001)return false;
+ const vx=wx/wl,vz=wz/wl,step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
+ if(step>.0001)moveStep(vx*step,vz*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(actor.rotation&&Math.hypot(steerX,steerZ)>.001)actor.rotation.y=Math.atan2(steerX,steerZ);
+ if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
  ud._npcVisionDebug=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'radial-object-signals-locked',signalStrength,signals:shapes.length,locked:!!lock,side:lock?.side??0,phase,blocked:!!lock&&moved<=.001,stuck:moved<=.001};
- ud._lastKnownPositionNav={mode:'radial-object-signals-locked',steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'dynamic-vector3-detours',waypoint:state?state.index:-1,nodeCount:state?state.nodes.length:0,side:state?.side??0,blocked:!!state&&moved<=.001,phase:state?'following-node':'direct'};
+ ud._lastKnownPositionNav={mode:'dynamic-vector3-detours',steeringX:vx,steeringZ:vz};
  actor.path=null;
  return moved>.001;
-}
-function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+}function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
  if(rake?.visible&&rakeTarget)actors.push({actor:rake,target:{x:rakeTarget.x,z:rakeTarget.z},type:'rake'});
