@@ -544,7 +544,7 @@ function centroidBlendSteering(actor,p,target,records,radius){
   if(vectorNodePointBlocked(c.x,c.z,shapes,padding))continue;
   const cp={x:c.x,y:c.y,z:c.z};
   if(vectorNodePathBlocked(p,cp,shapes,padding))continue;
-  if(vectorNodePathBlocked(cp,target,shapes,padding))continue;
+  // A blocked centroid-to-target segment is allowed: this is how the NPC selects a reachable detour point around the obstacle.
   let at=nearest.length;
   if(at>=8&&d2>=nearest[at-1].d2)continue;
   while(at>0&&nearest[at-1].d2>d2)at--;
