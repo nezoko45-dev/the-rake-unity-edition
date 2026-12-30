@@ -565,7 +565,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:steering.mode};actor.path=null;return false}
+ if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:'arrived'};actor.path=null;return false}
  const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
  const steering=crossProductLosSteering(actor,p,goal,records,r),vx=steering.x,vz=steering.z;
  const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
@@ -574,7 +574,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
  ud._npcVisionDebug=null;
  ud._local45VectorFlow=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'centroid-to-centroid-blend',blockedLOS:steering.blocked,detouring:steering.blocked,detourSide:steering.side??null,blocker:steering.blocker??null,blocked:moved<=.001,phase:steering.mode};
+ ud._vectorNodeNavigation={active:moved>.001,mode:steering.mode,blockedLOS:steering.blocked,detouring:steering.blocked,detourSide:steering.side??null,blocker:steering.blocker??null,blocked:moved<=.001,phase:steering.mode};
  ud._lastKnownPositionNav={mode:steering.mode,steeringX:vx,steeringZ:vz};
  actor.path=null;
  return moved>.001;
