@@ -539,61 +539,53 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._visionSteeringLock=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'cross-product-side-lock'};actor.path=null;return false}
- const shapes=vectorNodeShapes(records),padding=Math.max(.1,r*.35),fx=dx/distance,fz=dz/distance,lx=-fz,lz=fx;
+ if(distance<.08){ud._visionSteeringLock=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'cross-product-two-stage'};actor.path=null;return false}
+ const shapes=vectorNodeShapes(records),padding=Math.max(.1,r*.35),fx=dx/distance,fz=dz/distance;
  let lock=ud._visionSteeringLock||null;
- // A lock is released only after crossing the obstacle's far face along the original approach axis.
- const passed=!!(lock?.obstacle&&
-  ((p.x-lock.obstacle.x)*lock.approachX+(p.z-lock.obstacle.z)*lock.approachZ)>
-  (Math.abs(lock.approachX)*lock.obstacle.hx+Math.abs(lock.approachZ)*lock.obstacle.hz+r+.4));
- if(passed){lock=null;ud._visionSteeringLock=null}
- // Find the nearest solid intersecting the direct X/Z segment to the target.
- const blocker=vectorNodeFindBlocker(p,{x:tx,z:tz},records,r);
- if(!lock&&blocker){
-  // The 2D cross product identifies which side of the approach axis contains the obstacle.
-  const ox=blocker.x-p.x,oz=blocker.z-p.z;
-  const cross=fx*oz-fz*ox;
-  let side=cross>=0?-1:1;
-  // Keep the cross-product-selected side unless its immediate escape probe is physically blocked.
-  const probe=Math.max(1.1,r*2.8);
-  let sx=fx*.48+lx*side*.88,sz=fz*.48+lz*side*.88,n=Math.hypot(sx,sz)||1;
-  if(vectorNodePathBlocked(p,{x:p.x+sx/n*probe,z:p.z+sz/n*probe},shapes,padding)){
-   const other=-side,tx2=fx*.48+lx*other*.88,tz2=fz*.48+lz*other*.88,tn=Math.hypot(tx2,tz2)||1;
-   if(!vectorNodePathBlocked(p,{x:p.x+tx2/tn*probe,z:p.z+tz2/tn*probe},shapes,padding))side=other;
-  }
-  lock={side,obstacle:{x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz},
-   approachX:fx,approachZ:fz,stalled:0};
-  ud._visionSteeringLock=lock;
- }
- // Pure cross-product tangent steering: no forward/side directional blending.
- let steerX=fx,steerZ=fz;
- if(lock){
-  const approachX=lock.approachX,approachZ=lock.approachZ;
-  const tangentX=-approachZ*lock.side,tangentZ=approachX*lock.side;
-  steerX=tangentX;steerZ=tangentZ;
-  // If the chosen tangent is blocked, try the opposite tangent without changing the persistent side lock.
-  const probe=Math.max(.55,r+.35);
-  if(vectorNodePathBlocked(p,{x:p.x+steerX*probe,z:p.z+steerZ*probe},shapes,padding)){
-   const altX=-tangentX,altZ=-tangentZ;
-   if(!vectorNodePathBlocked(p,{x:p.x+altX*probe,z:p.z+altZ*probe},shapes,padding)){
-    steerX=altX;steerZ=altZ;
-   }else{
-    steerX=0;steerZ=0;
-   }
+ // A side-locked maneuver has two explicit phases: clear the obstacle laterally, then pass its far face.
+ if(lock?.obstacle){
+  const o=lock.obstacle,ax=lock.approachX,az=lock.approachZ,side=lock.side;
+  const txg=-az*side,tzg=ax*side;
+  const lateral=(p.x-o.x)*txg+(p.z-o.z)*tzg;
+  const forward=(p.x-o.x)*ax+(p.z-o.z)*az;
+  const lateralExtent=Math.abs(txg)*o.hx+Math.abs(tzg)*o.hz+r+.55;
+  const forwardExtent=Math.abs(ax)*o.hx+Math.abs(az)*o.hz+r+.55;
+  if(forward>forwardExtent){
+   lock=null;ud._visionSteeringLock=null;
+  }else{
+   lock.phase=lateral<lateralExtent?'clear-side':'pass-front';
+   var steerX=lock.phase==='clear-side'?txg:ax;
+   var steerZ=lock.phase==='clear-side'?tzg:az;
   }
  }
- const step=Math.min(Math.max(0,Number(speed)||0)*dt,distance),beforeX=p.x,beforeZ=p.z;
- if(step>.0001)moveStep(steerX*step,steerZ*step);
+ if(!lock){
+  const blocker=vectorNodeFindBlocker(p,{x:tx,z:tz},records,r);
+  if(blocker){
+   const cross=fx*(blocker.z-p.z)-fz*(blocker.x-p.x);
+   const side=cross>=0?-1:1;
+   lock={side,obstacle:{x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz},
+    approachX:fx,approachZ:fz,phase:'clear-side'};
+   ud._visionSteeringLock=lock;
+   const txg=-fz*side,tzg=fx*side;
+   const lateral=(p.x-blocker.x)*txg+(p.z-blocker.z)*tzg;
+   const lateralExtent=Math.abs(txg)*blocker.hx+Math.abs(tzg)*blocker.hz+r+.55;
+   var steerX=lateral<lateralExtent?txg:fx;
+   var steerZ=lateral<lateralExtent?tzg:fz;
+  }else{
+   var steerX=fx,steerZ=fz;
+  }
+ }
+ const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
+ if(step>.0001&&Math.hypot(steerX,steerZ)>.001)moveStep(steerX*step,steerZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(lock){if(moved<=.001&&step>.001)lock.stalled=(lock.stalled||0)+1;else if(moved>.001)lock.stalled=0}
  if(actor.rotation&&Math.hypot(steerX,steerZ)>.001)actor.rotation.y=Math.atan2(steerX,steerZ);
  ud._npcVisionDebug=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'cross-product-side-lock',blocked:!!(lock?.stalled>=3),locked:!!lock,side:lock?.side??0,stuck:moved<=.001};
- ud._lastKnownPositionNav={mode:'cross-product-side-lock',steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'cross-product-two-stage',blocked:!!(lock?.stalled>=3),locked:!!lock,phase:lock?.phase||'direct',side:lock?.side??0,stuck:moved<=.001};
+ ud._lastKnownPositionNav={mode:'cross-product-two-stage',steeringX:steerX,steeringZ:steerZ};
  actor.path=null;
  return moved>.001;
 }
-
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
