@@ -571,35 +571,36 @@ function crossProductLosSteering(actor,p,target,records,radius){
  const seed=Number.isFinite(ud._perlinSteeringSeed)?ud._perlinSteeringSeed:((actor.id||1)*.173);
  ud._perlinSteeringSeed=seed;
  const flow=perlinFieldDirection(p.x,p.z,scale,seed);
- let vx=goalX*.62+flow.x*.38,vz=goalZ*.62+flow.z*.38;
- let targetSide=0,guideObstacle=null;
- if(Array.isArray(records)&&records.length){
-  let nearest=null,nearestD=Infinity;
-  for(const o of records){
-   if(!o||!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
-   const ox=o.x-p.x,oz=o.z-p.z;
-   const along=ox*goalX+oz*goalZ;
-   const lateral=goalZ*ox-goalX*oz;
-   const d=Math.hypot(ox,oz);
-   if(along>-.25&&along<Math.min(length,7)&&Math.abs(lateral)<Math.max(2.2,(Number(radius)||.4)+1.5)&&d<nearestD){
-    nearest=o;nearestD=d;
+ const shapes=vectorNodeShapes(records),bodyRadius=Math.max(.15,Number(radius)||.4),lookAhead=Math.min(5.5,Math.max(3.2,length));
+ let best=null,bestScore=-Infinity;
+ // Scan a fan of candidate corridors and choose the clearest gap that still makes target progress.
+ for(let i=-12;i<=12;i++){
+  const angle=i*Math.PI/36,ca=Math.cos(angle),sa=Math.sin(angle);
+  const dirX=goalX*ca-goalZ*sa,dirZ=goalZ*ca+goalX*sa;
+  let minClearance=Infinity,firstShape=null;
+  for(let step=.65;step<=lookAhead+.001;step+=.55){
+   const sx=p.x+dirX*step,sz=p.z+dirZ*step;
+   for(const shape of shapes){
+    const qx=Math.max(0,Math.abs(sx-shape.x)-shape.hx);
+    const qz=Math.max(0,Math.abs(sz-shape.z)-shape.hz);
+    const clearance=Math.hypot(qx,qz)-bodyRadius;
+    if(clearance<minClearance){minClearance=clearance;if(clearance<.65)firstShape=shape}
    }
   }
-  if(nearest){
-   const obstacleLateral=goalZ*(nearest.x-p.x)-goalX*(nearest.z-p.z);
-   const targetLateral=goalZ*(target.x-p.x)-goalX*(target.z-p.z);
-   const relativeTargetSide=targetLateral-obstacleLateral;
-   if(Math.abs(relativeTargetSide)>.08){
-    targetSide=relativeTargetSide>0?-1:1;
-    guideObstacle=nearest;
-    const sideX=goalZ*targetSide,sideZ=-goalX*targetSide;
-    vx=goalX*.48+sideX*.52+flow.x*.12;
-    vz=goalZ*.48+sideZ*.52+flow.z*.12;
-   }
-  }
+  if(!Number.isFinite(minClearance))minClearance=3;
+  const alignment=dirX*goalX+dirZ*goalZ;
+  const clearanceScore=Math.max(-2,Math.min(2,minClearance/1.15));
+  const prior=Number.isFinite(ud._gapSteerAngle)&&Math.abs(angle-ud._gapSteerAngle)<.18?.16:0;
+  const score=alignment*2.15+clearanceScore*1.05+prior;
+  if(score>bestScore){bestScore=score;best={x:dirX,z:dirZ,angle,clearance:minClearance,shape:firstShape}}
  }
+ const gap=best||{x:goalX,z:goalZ,angle:0,clearance:2,shape:null};
+ ud._gapSteerAngle=gap.angle;
+ // Keep a light Perlin influence while the selected gap controls the route.
+ let vx=gap.x*.88+flow.x*.12,vz=gap.z*.88+flow.z*.12;
  const len=Math.hypot(vx,vz)||1;
- return {x:vx/len,z:vz/len,blocked:false,side:targetSide,blocker:guideObstacle,mode:targetSide?'target-position-side':'perlin-continuous-flow'};
+ const side=Math.abs(gap.angle)<.08?0:(gap.angle<0?-1:1);
+ return {x:vx/len,z:vz/len,blocked:false,side,blocker:gap.shape?.record||null,mode:'follow-the-gap'};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
