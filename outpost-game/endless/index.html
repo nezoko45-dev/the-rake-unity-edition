@@ -566,41 +566,46 @@ function perlinFieldDirection(x,z,scale,seed){
  return {x:vx/l,z:vz/l};
 }
 function crossProductLosSteering(actor,p,target,records,radius){
- const ud=actor.userData||(actor.userData={}),dx=target.x-p.x,dz=target.z-p.z,length=Math.hypot(dx,dz)||1;
- const goalX=dx/length,goalZ=dz/length,scale=.115;
- const seed=Number.isFinite(ud._perlinSteeringSeed)?ud._perlinSteeringSeed:((actor.id||1)*.173);
- ud._perlinSteeringSeed=seed;
- const flow=perlinFieldDirection(p.x,p.z,scale,seed);
- const shapes=vectorNodeShapes(records),bodyRadius=Math.max(.15,Number(radius)||.4),lookAhead=Math.min(5.5,Math.max(3.2,length));
- let best=null,bestScore=-Infinity;
- // Scan a fan of candidate corridors and choose the clearest gap that still makes target progress.
- for(let i=-12;i<=12;i++){
-  const angle=i*Math.PI/36,ca=Math.cos(angle),sa=Math.sin(angle);
-  const dirX=goalX*ca-goalZ*sa,dirZ=goalZ*ca+goalX*sa;
-  let minClearance=Infinity,firstShape=null;
-  for(let step=.65;step<=lookAhead+.001;step+=.55){
-   const sx=p.x+dirX*step,sz=p.z+dirZ*step;
-   for(const shape of shapes){
-    const qx=Math.max(0,Math.abs(sx-shape.x)-shape.hx);
-    const qz=Math.max(0,Math.abs(sz-shape.z)-shape.hz);
-    const clearance=Math.hypot(qx,qz)-bodyRadius;
-    if(clearance<minClearance){minClearance=clearance;if(clearance<.65)firstShape=shape}
-   }
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz)||1;
+ const goalX=dx/distance,goalZ=dz/distance;
+ const bodyRadius=Math.max(.15,Number(radius)||.4),influenceRadius=8;
+ const shapes=vectorNodeShapes(records);
+ let repelX=0,repelZ=0,totalWeight=0,nearest=null,nearestDistance=Infinity;
+ // Every nearby obstacle contributes an outward vector from its closest AABB point.
+ for(const shape of shapes){
+  const closestX=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
+  const closestZ=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
+  let awayX=p.x-closestX,awayZ=p.z-closestZ;
+  let gap=Math.hypot(awayX,awayZ);
+  if(gap<.0001){
+   awayX=p.x-shape.x;awayZ=p.z-shape.z;
+   gap=Math.hypot(awayX,awayZ);
+   if(gap<.0001){awayX=-goalX;awayZ=-goalZ;gap=1}
   }
-  if(!Number.isFinite(minClearance))minClearance=3;
-  const alignment=dirX*goalX+dirZ*goalZ;
-  const clearanceScore=Math.max(-2,Math.min(2,minClearance/1.15));
-  const prior=Number.isFinite(ud._gapSteerAngle)&&Math.abs(angle-ud._gapSteerAngle)<.18?.16:0;
-  const score=alignment*2.15+clearanceScore*1.05+prior;
-  if(score>bestScore){bestScore=score;best={x:dirX,z:dirZ,angle,clearance:minClearance,shape:firstShape}}
+  const clearance=Math.max(0,gap-bodyRadius);
+  if(clearance>=influenceRadius)continue;
+  const proximity=1-clearance/influenceRadius;
+  // Quadratic falloff: influence rises rapidly as the NPC approaches the object.
+  const weight=proximity*proximity/(Math.max(.35,clearance+.35));
+  const inv=1/gap;
+  repelX+=awayX*inv*weight;
+  repelZ+=awayZ*inv*weight;
+  totalWeight+=weight;
+  if(clearance<nearestDistance){nearestDistance=clearance;nearest=shape}
  }
- const gap=best||{x:goalX,z:goalZ,angle:0,clearance:2,shape:null};
- ud._gapSteerAngle=gap.angle;
- // Keep a light Perlin influence while the selected gap controls the route.
- let vx=gap.x*.88+flow.x*.12,vz=gap.z*.88+flow.z*.12;
- const len=Math.hypot(vx,vz)||1;
- const side=Math.abs(gap.angle)<.08?0:(gap.angle<0?-1:1);
- return {x:vx/len,z:vz/len,blocked:false,side,blocker:gap.shape?.record||null,mode:'follow-the-gap'};
+ const repelLength=Math.hypot(repelX,repelZ);
+ let vx=goalX,vz=goalZ,repelStrength=0;
+ if(repelLength>.00001&&totalWeight>0){
+  repelX/=repelLength;repelZ/=repelLength;
+  // Let obstacle avoidance take over only when nearby obstacles exert meaningful pressure.
+  repelStrength=Math.min(.88,totalWeight*.52);
+  vx=goalX*(1-repelStrength)+repelX*repelStrength;
+  vz=goalZ*(1-repelStrength)+repelZ*repelStrength;
+ }
+ const outLength=Math.hypot(vx,vz)||1;
+ vx/=outLength;vz/=outLength;
+ const side=Math.abs(goalX*repelZ-goalZ*repelX)<.08?0:(goalX*repelZ-goalZ*repelX<0?-1:1);
+ return {x:vx,z:vz,blocked:false,side,blocker:nearest?.record||null,mode:'radial-obstacle-field',repelStrength};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
