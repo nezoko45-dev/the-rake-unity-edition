@@ -612,7 +612,16 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(moved<=.001&&step>.001){
   // Do not alternate sides every frame when collision prevents progress; retain the current choice.
   lock.stalled=(lock.stalled||0)+1;
-  if(lock.stalled>=3){lock.dirX=0;lock.dirZ=0;ud._visionSteeringLock=lock}
+  if(lock.stalled>=3){
+   // A sustained collision triggers one deliberate switch to the opposite screen side.
+   lock.side=-(lock.side||1);
+   camera.position.copy(p);if(actor.rotation)camera.rotation.copy(actor.rotation);camera.updateMatrixWorld(true);
+   const altForward=new THREE.Vector3();camera.getWorldDirection(altForward);altForward.y=0;altForward.normalize();
+   const altRight=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);altRight.y=0;altRight.normalize();
+   const ax=altForward.x*.38+altRight.x*lock.side*.92,az=altForward.z*.38+altRight.z*lock.side*.92,al=Math.hypot(ax,az)||1;
+   lock.dirX=ax/al;lock.dirZ=az/al;lock.stalled=0;lock.lockedAt=now;
+   ud._visionSteeringLock=lock;
+  }
  }else if(moved>.001)lock.stalled=0;
  if(actor.rotation&&Math.hypot(steerX,steerZ)>.001)actor.rotation.y=Math.atan2(steerX,steerZ);
  ud._npcVisionDebug={cameraPosition:{x:camera.position.x,y:camera.position.y,z:camera.position.z},visibleBoxes:visible.map(v=>({minX:v.minX,maxX:v.maxX,distance:v.distance})),blocker:blocker?{minX:blocker.minX,maxX:blocker.maxX}:null,chosenSide:lock.side,steeringX:steerX,steeringZ:steerZ};
