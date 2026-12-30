@@ -631,11 +631,26 @@ function drawSampleBridgeDebug(){
  const materials=window.__vector3FloorNavDebugMaterials||(window.__vector3FloorNavDebugMaterials={
   nodes:new THREE.PointsMaterial({color:0x43d9ff,size:.17,sizeAttenuation:true,depthTest:false}),
   arrows:new THREE.LineBasicMaterial({color:0x43d9ff,transparent:true,opacity:.8,depthTest:false}),
-  target:new THREE.PointsMaterial({color:0x8cff78,size:.42,sizeAttenuation:true,depthTest:false})
+  target:new THREE.PointsMaterial({color:0x8cff78,size:.42,sizeAttenuation:true,depthTest:false}),
+  detourNodes:new THREE.PointsMaterial({color:0xffb347,size:.34,sizeAttenuation:true,depthTest:false}),
+  detourActive:new THREE.PointsMaterial({color:0xff4f68,size:.52,sizeAttenuation:true,depthTest:false}),
+  detourLines:new THREE.LineBasicMaterial({color:0xffb347,transparent:true,opacity:.95,depthTest:false})
  });
- const nodePoints=[],arrowPoints=[],targetPoints=[];
+ const nodePoints=[],arrowPoints=[],targetPoints=[],detourPoints=[],detourLines=[],activePoints=[];
  scene.traverse(actor=>{
   if(actor===group||!actor.userData)return;
+  const route=actor.userData._vector3DetourRoute;
+  if(route?.nodes?.length){
+   const y=(Number.isFinite(actor.position?.y)?actor.position.y:0)+.28;
+   let previous=new THREE.Vector3(actor.position.x,y,actor.position.z);
+   for(let i=route.index||0;i<route.nodes.length;i++){
+    const node=route.nodes[i];if(!node||!Number.isFinite(node.x)||!Number.isFinite(node.z))continue;
+    const point=new THREE.Vector3(node.x,Number.isFinite(node.y)?node.y+.24:y,node.z);
+    detourPoints.push(point);detourLines.push(previous,point);
+    if(i===(route.index||0))activePoints.push(point.clone());
+    previous=point;
+   }
+  }
   const field=actor.userData._vector3FloorNavMesh;
   if(!field?.nodes?.length)return;
   let groundY=0,count=0;
@@ -660,6 +675,15 @@ function drawSampleBridgeDebug(){
  }
  if(targetPoints.length){
   const geometry=new THREE.BufferGeometry().setFromPoints(targetPoints),points=new THREE.Points(geometry,materials.target);points.renderOrder=32;group.add(points);
+ }
+ if(detourLines.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(detourLines),lines=new THREE.LineSegments(geometry,materials.detourLines);lines.renderOrder=35;group.add(lines);
+ }
+ if(detourPoints.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(detourPoints),points=new THREE.Points(geometry,materials.detourNodes);points.renderOrder=36;group.add(points);
+ }
+ if(activePoints.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(activePoints),points=new THREE.Points(geometry,materials.detourActive);points.renderOrder=37;group.add(points);
  }
  group.visible=true;
 }
