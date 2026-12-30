@@ -539,10 +539,10 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
  if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
  const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._visionSteeringLock=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'radial-object-signals'};actor.path=null;return false}
+ if(distance<.08){ud._visionSteeringLock=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:'radial-object-signals-locked'};actor.path=null;return false}
  const fx=dx/distance,fz=dz/distance,shapes=vectorNodeShapes(records);
- let signalX=fx,signalZ=fz,signalStrength=0,nearestSignal=null;
- // Each obstacle emits a radial repulsion signal; strength fades with distance from its bounds.
+ let radialX=0,radialZ=0,signalStrength=0;
+ // Obstacles emit radial repulsion signals with a smooth distance falloff.
  for(const s of shapes){
   const qx=Math.max(s.x-s.hx,Math.min(p.x,s.x+s.hx));
   const qz=Math.max(s.z-s.hz,Math.min(p.z,s.z+s.hz));
@@ -551,33 +551,45 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
   if(od<.001){ox=-fx;oz=-fz;od=1}
   const influence=Math.max(2.4,Math.max(s.hx,s.hz)*2.4+r+.8);
   if(od>=influence)continue;
-  const falloff=1-od/influence,strength=2.65*falloff*falloff;
-  signalX+=(ox/od)*strength;signalZ+=(oz/od)*strength;signalStrength+=strength;
-  if(!nearestSignal||od<nearestSignal.distance)nearestSignal={shape:s,distance:od};
+  const falloff=1-od/influence,strength=2.1*falloff*falloff;
+  radialX+=(ox/od)*strength;radialZ+=(oz/od)*strength;signalStrength+=strength;
  }
- // A blocker selects one side and keeps that choice until the direct corridor clears.
- const blocker=vectorNodeFindBlocker(p,{x:tx,z:tz},records,r);
  let lock=ud._visionSteeringLock||null;
- if(blocker){
-  if(!lock||Math.abs(lock.x-blocker.x)>.01||Math.abs(lock.z-blocker.z)>.01){
-   const cross=fx*(blocker.z-p.z)-fz*(blocker.x-p.x);
-   lock={x:blocker.x,z:blocker.z,side:cross>=0?-1:1};
+ // Only acquire a new obstacle when no bypass maneuver is already in progress.
+ if(!lock){
+  const blocker=vectorNodeFindBlocker(p,{x:tx,z:tz},records,r);
+  if(blocker){
+   const cross=fx*(blocker.z-p.z)-fz*(blocker.x-p.x),side=cross>=0?-1:1;
+   lock={x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz,ax:fx,az:fz,side,phase:'clear-side'};
+   ud._visionSteeringLock=lock;
   }
-  const tangentX=-fz*lock.side,tangentZ=fx*lock.side;
-  const influence=Math.max(2.4,Math.max(blocker.hx,blocker.hz)*2.4+r+.8);
-  const clearance=Math.max(0,1-(nearestSignal?.distance??influence)/influence);
-  signalX+=tangentX*(.7+clearance*.9);signalZ+=tangentZ*(.7+clearance*.9);
-  ud._visionSteeringLock=lock;
- }else{lock=null;ud._visionSteeringLock=null}
- const mag=Math.hypot(signalX,signalZ);
- if(mag>.0001){signalX/=mag;signalZ/=mag}else{signalX=fx;signalZ=fz}
+ }
+ let steerX=fx+radialX*.22,steerZ=fz+radialZ*.22,phase='direct';
+ if(lock){
+  const txg=-lock.az*lock.side,tzg=lock.ax*lock.side;
+  const lateral=(p.x-lock.x)*txg+(p.z-lock.z)*tzg;
+  const forward=(p.x-lock.x)*lock.ax+(p.z-lock.z)*lock.az;
+  const lateralExtent=Math.abs(txg)*lock.hx+Math.abs(tzg)*lock.hz+r+.65;
+  const forwardExtent=Math.abs(lock.ax)*lock.hx+Math.abs(lock.az)*lock.hz+r+.65;
+  if(forward>forwardExtent){
+   lock=null;ud._visionSteeringLock=null;
+  }else{
+   lock.phase=lateral<lateralExtent?'clear-side':'pass-front';
+   phase=lock.phase;
+   // Fixed world-space bypass direction: never rotate the tangent with a changing target vector.
+   if(lock.phase==='clear-side'){steerX=txg+radialX*.12;steerZ=tzg+radialZ*.12}
+   else{steerX=lock.ax+radialX*.12;steerZ=lock.az+radialZ*.12}
+  }
+ }
+ const mag=Math.hypot(steerX,steerZ);
+ if(mag>.0001){steerX/=mag;steerZ/=mag}else{steerX=fx;steerZ=fz}
  const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
- if(step>.0001)moveStep(signalX*step,signalZ*step);
+ if(step>.0001)moveStep(steerX*step,steerZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(actor.rotation&&Math.hypot(signalX,signalZ)>.001)actor.rotation.y=Math.atan2(signalX,signalZ);
+ if(actor.rotation&&Math.hypot(steerX,steerZ)>.001)actor.rotation.y=Math.atan2(steerX,steerZ);
  ud._npcVisionDebug=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:'radial-object-signals',signalStrength,signals:shapes.length,locked:!!lock,side:lock?.side??0,blocked:!!blocker,stuck:moved<=.001};
- ud._lastKnownPositionNav={mode:'radial-object-signals',steeringX:signalX,steeringZ:signalZ};
+ ud._vectorNodeNavigation={active:moved>.001,mode:'radial-object-signals-locked',signalStrength,signals:shapes.length,locked:!!lock,side:lock?.side??0,phase,blocked:!!lock&&moved<=.001,stuck:moved<=.001};
+ ud._lastKnownPositionNav={mode:'radial-object-signals-locked',steeringX:steerX,steeringZ:steerZ};
  actor.path=null;
  return moved>.001;
 }
