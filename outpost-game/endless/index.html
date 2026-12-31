@@ -470,19 +470,20 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  if(!grid)return baseDirection;
  for(let i=0;i<28;i++){
   const angle=i*(Math.PI*2/28),vx=Math.cos(angle),vz=Math.sin(angle);let clear=0;
-  for(let step=.55;step<=2.2;step+=.55){
-   const x=p.x+vx*step,z=p.z+vz*step,key=Math.floor(x/cell)+','+Math.floor(z/cell);
+  const sampleStep=Math.max(.5,cell),sampleCount=Math.ceil(100/sampleStep);
+  for(let n=1;n<=sampleCount;n++){
+   const step=Math.min(100,n*sampleStep),x=p.x+vx*step,z=p.z+vz*step,key=Math.floor(x/cell)+','+Math.floor(z/cell);
    if(!grid.has(key))break;
    clear++;
   }
   if(!clear)continue;
-  const align=(vx*desiredX+vz*desiredZ)/dl,score=clear*1.7+align*1.4;
+  const align=(vx*desiredX+vz*desiredZ)/dl,score=(clear/sampleCount)*1.7+align*1.4;
   if(score>bestScore){bestScore=score;best={x:vx,z:vz,clear}}
  }
  let out=baseDirection;
  if(best){
   const mix=.68,ox=best.x*mix+bx/bl*(1-mix),oz=best.z*mix+bz/bl*(1-mix),len=Math.hypot(ox,oz)||1;
-  out=new THREE.Vector3(ox/len,0,oz/len);out.waypoint=baseDirection?.waypoint||{x:p.x+out.x*2,z:p.z+out.z*2};out.flatPlaneSamples=best.clear;
+  out=new THREE.Vector3(ox/len,0,oz/len);out.waypoint=baseDirection?.waypoint||{x:p.x+out.x*2,z:p.z+out.z*2};out.flatPlaneSamples=best.clear;out.flatPlaneSampleRadius=Math.min(100,best.clear*Math.max(.5,cell));
  }
  ud._flatPlaneSteerCache={nextAt:now+220,targetX:target.x,targetZ:target.z,direction:out};
  return out;
