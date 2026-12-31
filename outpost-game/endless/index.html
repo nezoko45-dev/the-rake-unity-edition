@@ -459,6 +459,22 @@ function setFlatNavMaskVisible(show){
  if(mesh)mesh.visible=window.__flatNavMaskVisible;
 }
 addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)setFlatNavMaskVisible(!window.__flatNavMaskVisible)});
+function vector3FlatNavPlaneClosestPoint(x,z,grid,cell,maxRings=12){
+ const gx=Math.floor(x/cell),gz=Math.floor(z/cell),key=(ix,iz)=>ix+','+iz;
+ if(grid.has(key(gx,gz)))return {x,z,distance:0};
+ let best=null,bestD=Infinity;
+ for(let ring=1;ring<=maxRings;ring++){
+  for(let dx=-ring;dx<=ring;dx++)for(let dz=-ring;dz<=ring;dz++){
+   if(Math.max(Math.abs(dx),Math.abs(dz))!==ring)continue;
+   const ix=gx+dx,iz=gz+dz;if(!grid.has(key(ix,iz)))continue;
+   const minX=ix*cell,minZ=iz*cell,cx=Math.max(minX,Math.min(x,minX+cell)),cz=Math.max(minZ,Math.min(z,minZ+cell));
+   const d=(cx-x)*(cx-x)+(cz-z)*(cz-z);
+   if(d<bestD){bestD=d;best={x:cx,z:cz,distance:Math.sqrt(d)}}
+  }
+  if(best)return best;
+ }
+ return null;
+}
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now();
  if(!plane?.geometry?.attributes?.position?.count)return baseDirection;
@@ -499,8 +515,15 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  if(distance<.45){ud._vectorNodeWaypoint=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length};return false}
  const rawDir=vectorNodeFieldDirection(field,p,target,actor,dt);const dir=rawDir?vector3FlatNavPlaneDirection(actor,target,rawDir):rawDir;
  if(!dir||!dir.waypoint){ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,blocked:true};return false}
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
- if(step>.0001)moveStep(dir.x*step,dir.z*step);
+ const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z,grid=window.__vector3FlatNavPlane?.planeGrid,cell=window.__vector3FlatNavPlane?.planeGridCell||.5;
+ if(step>.0001){
+  const nx=p.x+dir.x*step,nz=p.z+dir.z*step,key=Math.floor(nx/cell)+','+Math.floor(nz/cell);
+  if(grid&&!grid.has(key)){
+   const nearest=vector3FlatNavPlaneClosestPoint(nx,nz,grid,cell,12);
+   if(nearest){moveStep(nearest.x-p.x,nearest.z-p.z);ud._flatPlaneClosestPoint={x:nearest.x,z:nearest.z,distance:nearest.distance,corrected:true}}
+   else ud._flatPlaneClosestPoint={x:p.x,z:p.z,distance:Infinity,corrected:false};
+  }else{moveStep(dir.x*step,dir.z*step);ud._flatPlaneClosestPoint={x:nx,z:nz,distance:0,corrected:false}}
+ }
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(dir.x,dir.z);
  ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,nearbyNodes:1,waypoint:{x:dir.waypoint.x,z:dir.waypoint.z},blocked:!moved};return moved;
 }function soundBusEmitObstaclePulses(records,now){
