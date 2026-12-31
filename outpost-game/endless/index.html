@@ -10,13 +10,22 @@
 <script type="module">
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const body=Math.max(.15,Number(radius)||.4),range=4.4;
+ const body=Math.max(.15,Number(radius)||.4),range=5.2;
  const shapes=shapesOverride||vectorNodeShapes(records||[]);
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz)||1;
  const goalX=dx/distance,goalZ=dz/distance;
- const locks=actor.path.boundaryLocks||(actor.path.boundaryLocks=new Map());
- let tangentX=0,tangentZ=0,normalX=0,normalZ=0,total=0,blockedWeight=0,nearest=null,nearestGap=Infinity;
+ const locks=actor.path.momentumSideLocks||(actor.path.momentumSideLocks=new Map());
+ let avoidX=0,avoidZ=0,total=0,nearest=null,nearestGap=Infinity,blockedCount=0;
  const signals=[];
+ let velocity=actor.path.momentumVelocity;
+ if(!velocity||!Number.isFinite(velocity.x)||!Number.isFinite(velocity.z)){
+  velocity={x:goalX,z:goalZ};actor.path.momentumVelocity=velocity;
+ }
+ const now=performance.now();
+ const dt=actor.path.momentumTime?Math.max(.008,Math.min(.09,(now-actor.path.momentumTime)/1000)):.033;
+ actor.path.momentumTime=now;
+ const speed=Math.hypot(velocity.x,velocity.z)||1;
+ const moveX=velocity.x/speed,moveZ=velocity.z/speed;
  for(const shape of shapes){
   const minX=shape.x-shape.hx,maxX=shape.x+shape.hx,minZ=shape.z-shape.hz,maxZ=shape.z+shape.hz;
   const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
@@ -27,74 +36,51 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   }else if(gap>.0001){nx/=gap;nz/=gap}else continue;
   const clearance=gap-body;
   if(clearance>range)continue;
-  const hit=vectorNodeSegmentHits(p,target,shape,body*.7);
+  const blocked=vectorNodeSegmentHits(p,target,shape,body*.7);
   const identity=shape.identity||shape.record||shape;
-  const halfForward=Math.abs(goalX)*shape.hx+Math.abs(goalZ)*shape.hz;
   let lock=locks.get(identity);
-  if(lock){
-   const passed=(p.x-lock.x)*lock.goalX+(p.z-lock.z)*lock.goalZ>lock.halfForward+body+1.1;
-   if(passed){locks.delete(identity);lock=null}
-  }
-  const a={x:-nz,z:nx},b={x:nz,z:-nx};
+  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
   let side,tangent;
-  if(lock){side=lock.side;tangent=side>0?a:b}
+  if(lock){side=lock.side;tangent=side>0?tangentA:tangentB}
   else{
-   const scoreA=a.x*goalX+a.z*goalZ,scoreB=b.x*goalX+b.z*goalZ;
-   side=scoreA>=scoreB?1:-1;tangent=side>0?a:b;
-   if(hit){lock={side,x:shape.x,z:shape.z,halfForward,goalX,goalZ};locks.set(identity,lock)}
+   const scoreA=tangentA.x*goalX+tangentA.z*goalZ;
+   const scoreB=tangentB.x*goalX+tangentB.z*goalZ;
+   side=scoreA>=scoreB?1:-1;tangent=side>0?tangentA:tangentB;
+   if(blocked){lock={side,x:shape.x,z:shape.z};locks.set(identity,lock)}
   }
+  if(lock&&Math.hypot(p.x-lock.x,p.z-lock.z)>Math.max(8,shape.hx+shape.hz+5)){locks.delete(identity);lock=null}
   const proximity=Math.max(0,1-Math.max(0,clearance)/range);
-  const weight=proximity*proximity*(hit?1.7:.48);
-  tangentX+=tangent.x*weight;tangentZ+=tangent.z*weight;
-  normalX+=nx*weight;normalZ+=nz*weight;total+=weight;
-  if(hit)blockedWeight+=weight;
-  signals.push({x:shape.x,z:shape.z,tx:tangent.x,tz:tangent.z,nx,nz,weight,clearance,blocked:hit,side});
+  const closing=Math.max(0,-(moveX*nx+moveZ*nz));
+  const danger=proximity*proximity*(.35+closing*.65);
+  const weight=danger*(blocked?1.35:.72);
+  const tangentWeight=blocked?1:.38;
+  avoidX+=(nx*.9+tangent.x*tangentWeight)*weight;
+  avoidZ+=(nz*.9+tangent.z*tangentWeight)*weight;
+  total+=weight;
+  if(blocked)blockedCount++;
+  signals.push({x:shape.x,z:shape.z,nx,nz,tx:tangent.x,tz:tangent.z,weight,clearance,blocked,side});
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- for(const [key,lock] of locks)if(Math.hypot(p.x-lock.x,p.z-lock.z)>12)locks.delete(key);
- let outX=goalX,outZ=goalZ;
- if(total>.0001){
-  const tl=Math.hypot(tangentX,tangentZ)||1,nl=Math.hypot(normalX,normalZ)||1;
-  const tangentMix=Math.min(.9,blockedWeight*.68+Math.max(0,total-blockedWeight)*.18);
-  const pushMix=Math.min(.3,total*.2);
-  outX=goalX*(1-tangentMix)+(tangentX/tl)*tangentMix;
-  outZ=goalZ*(1-tangentMix)+(tangentZ/tl)*tangentMix;
-  outX=outX*(1-pushMix)+(normalX/nl)*pushMix;
-  outZ=outZ*(1-pushMix)+(normalZ/nl)*pushMix;
- }
- const directBlocked=signals.some(s=>s.blocked);
- if(directBlocked){
-  const escape=actor.path.cornerEscape;
-  const escapeValid=escape&&Math.hypot(escape.x,escape.z)>.5&&
-   !shapes.some(shape=>vectorNodeSegmentHits(p,{x:p.x+escape.x*2.35,z:p.z+escape.z*2.35},shape,body*.82));
-  if(escapeValid){outX=escape.x;outZ=escape.z}
-  else{
-   let best=null,bestScore=-Infinity;
-   for(let i=0;i<16;i++){
-    const angle=i*Math.PI/8,cx=Math.cos(angle),cz=Math.sin(angle);
-    const end={x:p.x+cx*2.35,z:p.z+cz*2.35};
-    if(shapes.some(shape=>vectorNodeSegmentHits(p,end,shape,body*.82)))continue;
-    let clearance=3.5;
-    for(const shape of shapes){
-     const qx=Math.max(shape.x-shape.hx,Math.min(end.x,shape.x+shape.hx));
-     const qz=Math.max(shape.z-shape.hz,Math.min(end.z,shape.z+shape.hz));
-     clearance=Math.min(clearance,Math.hypot(end.x-qx,end.z-qz)-body);
-    }
-    const score=(cx*goalX+cz*goalZ)*2.8+Math.min(2,clearance)*.32;
-    if(score>bestScore){bestScore=score;best={x:cx,z:cz}}
-   }
-   if(best){actor.path.cornerEscape=best;outX=best.x;outZ=best.z}
-   else{delete actor.path.cornerEscape}
-  }
- }else delete actor.path.cornerEscape;
- const len=Math.hypot(outX,outZ)||1;outX/=len;outZ/=len;
+ for(const [key,lock] of locks)if(Math.hypot(p.x-lock.x,p.z-lock.z)>14)locks.delete(key);
+ let desiredX=goalX+avoidX,desiredZ=goalZ+avoidZ;
+ const desiredLength=Math.hypot(desiredX,desiredZ)||1;
+ desiredX/=desiredLength;desiredZ/=desiredLength;
+ // Acceleration-limited steering preserves momentum while allowing obstacles to bend the route.
+ const response=1-Math.exp(-(4.8+Math.min(5,total*2.2))*dt);
+ let nextX=velocity.x+(desiredX-velocity.x)*response;
+ let nextZ=velocity.z+(desiredZ-velocity.z)*response;
+ const nextLength=Math.hypot(nextX,nextZ)||1;
+ nextX/=nextLength;nextZ/=nextLength;
+ velocity.x=nextX;velocity.z=nextZ;
+ actor.path.momentumVelocity=velocity;
+ actor.path.movementVector=new THREE.Vector3(nextX,0,nextZ);
+ actor.path.repulsiveSteering=new THREE.Vector3(avoidX,0,avoidZ);
+ actor.path.repulsiveStrength=total;
  actor.path.boundarySignals=signals;
  actor.path.wallVectors=signals;
- actor.path.boundarySignalMode='radial-tangent-v2';
- actor.path.movementVector=new THREE.Vector3(outX,0,outZ);
- actor.path.repulsiveSteering=actor.path.movementVector.clone().sub(new THREE.Vector3(goalX,0,goalZ));
- actor.path.repulsiveStrength=total;
- return {x:outX,z:outZ,repelX:normalX,repelZ:normalZ,repelStrength:total,mode:'radial-boundary-signals-v2',repulsion:Math.min(1,total),blocker:nearest,centroids:signals.length,wallVectors:signals,signals};
+ actor.path.boundarySignalMode='momentum-object-avoidance-v1';
+ actor.path.cornerEscape=null;
+ return {x:nextX,z:nextZ,repelX:avoidX,repelZ:avoidZ,repelStrength:total,mode:'momentum-object-avoidance-v1',repulsion:Math.min(1,total),blocker:nearest,centroids:signals.length,wallVectors:signals,signals,blockedCount};
 }
 function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.userData.navmeshIgnore=true;crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);floor.userData.recastWalkable=true;g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock)}registerNavmeshObjects(g,g);chunks.set(key,g);}
