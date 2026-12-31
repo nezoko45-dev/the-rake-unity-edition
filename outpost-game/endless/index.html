@@ -406,10 +406,10 @@ function vector3FlatNavPlaneGet(){
  scene.updateMatrixWorld(true);
  scene.traverse(o=>{
   if(!o.isMesh||!o.geometry?.attributes?.position||!(o.userData?.navObstacle||o.userData?.recastObstacle))return;
-  o.geometry.computeBoundingBox();const bb=o.geometry.boundingBox;if(!bb)return;
-  const box=new THREE.Box3();box.makeEmpty();
-  for(let k=0;k<8;k++){const q=new THREE.Vector3(k&1?bb.max.x:bb.min.x,k&2?bb.max.y:bb.min.y,k&4?bb.max.z:bb.min.z).applyMatrix4(o.matrixWorld);box.expandByPoint(q)}
-  obstacles.push({minX:box.min.x-.16,maxX:box.max.x+.16,minZ:box.min.z-.16,maxZ:box.max.z+.16});
+  const pos=o.geometry.attributes.position;if(!pos||!pos.count)return;o.updateWorldMatrix(true,false);
+  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;const q=new THREE.Vector3();
+  for(let j=0;j<pos.count;j++){q.fromBufferAttribute(pos,j).applyMatrix4(o.matrixWorld);if(q.x<minX)minX=q.x;if(q.x>maxX)maxX=q.x;if(q.z<minZ)minZ=q.z;if(q.z>maxZ)maxZ=q.z}
+  if(Number.isFinite(minX)&&Number.isFinite(maxX)&&Number.isFinite(minZ)&&Number.isFinite(maxZ))obstacles.push({minX:minX-.16,maxX:maxX+.16,minZ:minZ-.16,maxZ:maxZ+.16});
  });
  scene.traverse(o=>{
   if(!o.isMesh||!(o.userData?.walkableFloor||o.userData?.recastWalkable)||!o.geometry?.attributes?.position)return;
