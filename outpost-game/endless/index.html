@@ -9,96 +9,51 @@
 <div id="overlay"><div id="panel"><h1>THE RAKE</h1><p>ENDLESS FOREST<br>Daylight is temporary. The Rake comes out when night falls.<br>Stay near the survivors. Keep your flashlight ready.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
- const floorCache=vector3SampleNavMeshFloorMeshes();
- const cache=window.__centroidBlendFieldCache||(window.__centroidBlendFieldCache={version:-1,nodes:[],grid:new Map(),cell:3});
- if(cache.version!==floorCache.version||!cache.nodes.length){
-  const nodes=[],grid=new Map(),cell=cache.cell,a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
-  for(const mesh of floorCache.meshes){
-   if(!mesh?.visible)continue;
-   const g=mesh.geometry,pos=g?.attributes?.position;if(!pos)continue;
-   mesh.updateWorldMatrix(true,false);const idx=g.index,count=idx?idx.count:pos.count;
-   for(let i=0;i+2<count&&nodes.length<24000;i+=3){
-    const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
-    a.fromBufferAttribute(pos,ia).applyMatrix4(mesh.matrixWorld);
-    b.fromBufferAttribute(pos,ib).applyMatrix4(mesh.matrixWorld);
-    c.fromBufferAttribute(pos,ic).applyMatrix4(mesh.matrixWorld);
-    const cross=(b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
-    if(Math.abs(cross)<.0001)continue;
-    const node={x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3,z:(a.z+b.z+c.z)/3};
-    const id=nodes.length;nodes.push(node);
-    const key=Math.floor(node.x/cell)+','+Math.floor(node.z/cell);
-    let bucket=grid.get(key);if(!bucket)grid.set(key,bucket=[]);bucket.push(id);
-   }
-  }
-  cache.version=floorCache.version;cache.nodes=nodes;cache.grid=grid;
- }
- const shapes=shapesOverride||vectorNodeShapes(records||[]),body=Math.max(.15,Number(radius)||.4);
- const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1,gx=tx/tl,gz=tz/tl;
- let repelX=0,repelZ=0,repelStrength=0;
+ const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
+ const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
+ // The target emits an attractive radial sound event; obstacles emit repulsive events.
+ const targetRange=Math.max(8,targetDistance+2),targetStrength=Math.max(.12,1-targetDistance/targetRange);
+ events.push({x:target.x,z:target.z,range:targetRange,strength:targetStrength,kind:'target'});
+ let repelX=0,repelZ=0,repelStrength=0,tangentX=0,tangentZ=0,nearest=null,nearestGap=Infinity;
  for(const shape of shapes){
   const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
   const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
   let ax=p.x-qx,az=p.z-qz,gap=Math.hypot(ax,az);
   if(gap<.0001){ax=p.x-shape.x;az=p.z-shape.z;gap=Math.hypot(ax,az)||1}
-  const clearance=Math.max(.05,gap-body),range=4.6;
+  const clearance=Math.max(0,gap-body),range=5.2;
   if(clearance>=range)continue;
   const strength=Math.pow(1-clearance/range,2);
-  repelX+=(ax/gap)*strength;repelZ+=(az/gap)*strength;repelStrength+=strength;
+  const nx=ax/gap,nz=az/gap;
+  let txWall=-nz,tzWall=nx;
+  if(txWall*tx+tzWall*tz<0){txWall=-txWall;tzWall=-tzWall}
+  // Each obstacle's radial pulse pushes away from its center and bends into a tangent path.
+  events.push({x:shape.x,z:shape.z,range,strength,kind:'obstacle',nx,nz,tx:txWall,tz:tzWall});
+  repelX+=nx*strength;repelZ+=nz*strength;
+  const tangentWeight=strength*Math.max(0,1-clearance/range);
+  tangentX+=txWall*tangentWeight;tangentZ+=tzWall*tangentWeight;
+  repelStrength+=strength;
+  if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- const repelLen=Math.hypot(repelX,repelZ)||1;
- if(repelStrength>0){repelX/=repelLen;repelZ/=repelLen;}
-  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};if(!actor.path.repulsiveSteering||!actor.path.repulsiveSteering.isVector3)actor.path.repulsiveSteering=new THREE.Vector3();actor.path.repulsiveSteering.set(repelX,0,repelZ);actor.path.repulsiveStrength=repelStrength;
-
- const cell=cache.cell,cx=Math.floor(p.x/cell),cz=Math.floor(p.z/cell),near=[];
- for(let ix=-3;ix<=3;ix++)for(let iz=-3;iz<=3;iz++){
-  const bucket=cache.grid.get((cx+ix)+','+(cz+iz));if(!bucket)continue;
-  for(const id of bucket){const node=cache.nodes[id],dx=node.x-p.x,dz=node.z-p.z,d2=dx*dx+dz*dz;if(d2<=81)near.push({node,d2})}
+ let outX=tx/targetDistance,outZ=tz/targetDistance;
+ // Radial event influence decays smoothly with distance; tangent force prevents head-on orbiting.
+ const repelLen=Math.hypot(repelX,repelZ)||1,tangentLen=Math.hypot(tangentX,tangentZ)||1;
+ const obstacleMix=Math.min(.9,repelStrength*.28);
+ if(repelStrength>0){
+  outX=outX*(1-obstacleMix)+(repelX/repelLen)*obstacleMix;
+  outZ=outZ*(1-obstacleMix)+(repelZ/repelLen)*obstacleMix;
+  const tangentMix=Math.min(.72,repelStrength*.24);
+  outX=outX*(1-tangentMix)+(tangentX/tangentLen)*tangentMix;
+  outZ=outZ*(1-tangentMix)+(tangentZ/tangentLen)*tangentMix;
  }
- near.sort((a,b)=>a.d2-b.d2);near.length=Math.min(8,near.length);
- let sumX=0,sumZ=0,total=0,wallWeight=0,nearest=null,nearestClearance=Infinity;
- for(const item of near){
-  const node=item.node,dist=Math.sqrt(item.d2),weight=1/(.45+dist);
-  let vx=target.x-node.x,vz=target.z-node.z,vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;
-  let closest=null,clearance=Infinity,nx=0,nz=0;
-  for(const shape of shapes){
-   const qx=Math.max(shape.x-shape.hx,Math.min(node.x,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(node.z,shape.z+shape.hz));
-   let ax=node.x-qx,az=node.z-qz,gap=Math.hypot(ax,az);
-   if(gap<.0001){ax=node.x-shape.x;az=node.z-shape.z;gap=Math.hypot(ax,az)||1}
-   const clear=Math.max(0,gap-body);
-   if(clear<3.8&&clear<clearance){clearance=clear;closest=shape;nx=ax/gap;nz=az/gap}
-  }
-  let wall=0;
-  if(closest){
-   let txWall=-nz,tzWall=nx;
-   if(txWall*gx+tzWall*gz<0){txWall=-txWall;tzWall=-tzWall}
-   wall=Math.max(0,1-clearance/3.8);
-   const mix=Math.min(.92,wall*.92);
-   vx=vx*(1-mix)+txWall*mix;vz=vz*(1-mix)+tzWall*mix;
-   const vl2=Math.hypot(vx,vz)||1;vx/=vl2;vz/=vl2;
-   wallWeight+=wall*weight;
-   if(clearance<nearestClearance){nearestClearance=clearance;nearest=closest}
-  }
-  sumX+=vx*weight;sumZ+=vz*weight;total+=weight;
- }
- if(total<.0001)return{x:gx,z:gz,mode:'target-centroid-fallback',repulsion:0,blocker:null,centroids:0};
- const len=Math.hypot(sumX,sumZ)||1,centroidX=sumX/len,centroidZ=sumZ/len;
- const repulsion=Math.min(1,wallWeight/total+repelStrength*.22),repelMix=Math.min(.78,repelStrength*.34);
- let outX=centroidX*(1-repelMix)+repelX*repelMix,outZ=centroidZ*(1-repelMix)+repelZ*repelMix;
- const outLen=Math.hypot(outX,outZ)||1;outX/=outLen;outZ/=outLen;
- return{x:outX,z:outZ,repelX,repelZ,repelStrength,mode:repelStrength>.05?'centroid+repulsive-vector-field':'centroid-target-blend',repulsion,blocker:nearest,centroids:near.length};
-}
-
-import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-const $=id=>document.getElementById(id),scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
-const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);
-const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.4));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.body.appendChild(renderer.domElement);
-
-const hemi=new THREE.HemisphereLight(0xdceeff,0x293525,1.15);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffe3b0,1.8);sun.position.set(-20,35,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);scene.add(sun);const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
-const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);flashlight.position.set(0,-.08,-.18);camera.add(flashlight);const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);flashlight.target=flashTarget;scene.add(camera);
-const mats={ground:new THREE.MeshStandardMaterial({color:0x253626,roughness:1}),bark:new THREE.MeshStandardMaterial({color:0x352a20,roughness:1}),leaf:[0x172d20,0x29452d,0x203923].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:1})),rock:new THREE.MeshStandardMaterial({color:0x4a5049,roughness:1}),skin:new THREE.MeshStandardMaterial({color:0xc99c82}),cloth:[0x617b80,0x756c58,0x8c6c56,0x65705e].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:1}))};
-const CHUNK=48,chunks=new Map(),obstacles=[],rayObstacleMeshes=[],navmeshRaycaster=new THREE.Raycaster(),navRayOrigin=new THREE.Vector3(),navRayDown=new THREE.Vector3(0,-1,0);let navmesh=null,navmeshDirty=true,globalVectorField=null;function hash(x,z,n=0){const v=Math.sin(x*127.1+z*311.7+n*74.7)*43758.5453;return v-Math.floor(v)}
-function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.userData.navmeshIgnore=true;crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
+ const len=Math.hypot(outX,outZ)||1;outX/=len;outZ/=len;
+ actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
+ actor.path.soundEvents=events;
+ if(!actor.path.soundSteering||!actor.path.soundSteering.isVector3)actor.path.soundSteering=new THREE.Vector3();
+ actor.path.soundSteering.set(outX,0,outZ);
+ actor.path.repulsiveSteering=actor.path.soundSteering.clone().sub(new THREE.Vector3(tx/targetDistance,0,tz/targetDistance));
+ actor.path.repulsiveStrength=repelStrength;
+ return{x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
+}function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.userData.navmeshIgnore=true;crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);floor.userData.recastWalkable=true;g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock)}registerNavmeshObjects(g,g);chunks.set(key,g);}
 function updateChunks(pos){const cx=Math.floor(pos.x/CHUNK),cz=Math.floor(pos.z/CHUNK);for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)makeChunk(x,z);for(const [k,g] of chunks){const [x,z]=k.split(',').map(Number);if(Math.abs(x-cx)>3||Math.abs(z-cz)>3){scene.remove(g);navmeshDirty=true;for(const o of g.userData.obstacles){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}for(const mesh of g.userData.rayObstacles||[]){const i=rayObstacleMeshes.indexOf(mesh);if(i>=0)rayObstacleMeshes.splice(i,1)}for(const o of g.userData.obstacles)disposeObjectAudio(o);chunks.delete(k)}}if(navmeshDirty)rebuildContinuousNavmesh();}
 function clearAt(x,z,r){for(const o of obstacles){if(Math.hypot(x-o.x,z-o.z)<r+o.r)return false}return true}
