@@ -459,21 +459,31 @@ function setFlatNavMaskVisible(show){
  if(mesh)mesh.visible=window.__flatNavMaskVisible;
 }
 addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)setFlatNavMaskVisible(!window.__flatNavMaskVisible)});
-function vector3FlatNavPlaneClosestPoint(x,z,grid,cell,maxRings=12){
- const gx=Math.floor(x/cell),gz=Math.floor(z/cell),key=(ix,iz)=>ix+','+iz;
- if(grid.has(key(gx,gz)))return {x,z,distance:0};
- let best=null,bestD=Infinity;
- for(let ring=1;ring<=maxRings;ring++){
-  for(let dx=-ring;dx<=ring;dx++)for(let dz=-ring;dz<=ring;dz++){
-   if(Math.max(Math.abs(dx),Math.abs(dz))!==ring)continue;
-   const ix=gx+dx,iz=gz+dz;if(!grid.has(key(ix,iz)))continue;
-   const minX=ix*cell,minZ=iz*cell,cx=Math.max(minX,Math.min(x,minX+cell)),cz=Math.max(minZ,Math.min(z,minZ+cell));
-   const d=(cx-x)*(cx-x)+(cz-z)*(cz-z);
-   if(d<bestD){bestD=d;best={x:cx,z:cz,distance:Math.sqrt(d)}}
+function vector3FlatNavPlaneClosestPoint(x,z,mesh,maxDistance=100){
+ const pos=mesh?.geometry?.attributes?.position;if(!pos||pos.count<3)return null;
+ let best=null,bestD=maxDistance*maxDistance;
+ const closestOnSegment=(px,pz,ax,az,bx,bz)=>{
+  const dx=bx-ax,dz=bz-az,l=dx*dx+dz*dz,t=l?Math.max(0,Math.min(1,((px-ax)*dx+(pz-az)*dz)/l)):0;
+  return {x:ax+dx*t,z:az+dz*t};
+ };
+ for(let i=0;i+2<pos.count;i+=3){
+  const ax=pos.getX(i),az=pos.getZ(i),bx=pos.getX(i+1),bz=pos.getZ(i+1),cx=pos.getX(i+2),cz=pos.getZ(i+2);
+  const minX=Math.min(ax,bx,cx),maxX=Math.max(ax,bx,cx),minZ=Math.min(az,bz,cz),maxZ=Math.max(az,bz,cz);
+  const qx=Math.max(minX,Math.min(maxX,x)),qz=Math.max(minZ,Math.min(maxZ,z));
+  const bound=(qx-x)*(qx-x)+(qz-z)*(qz-z);if(bound>bestD)continue;
+  const den=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);
+  if(Math.abs(den)<1e-10)continue;
+  const u=((bz-cz)*(x-cx)+(cx-bx)*(z-cz))/den,v=((cz-az)*(x-cx)+(ax-cx)*(z-cz))/den,w=1-u-v;
+  let q;
+  if(u>=0&&v>=0&&w>=0)q={x,z};
+  else{
+   const e1=closestOnSegment(x,z,ax,az,bx,bz),e2=closestOnSegment(x,z,bx,bz,cx,cz),e3=closestOnSegment(x,z,cx,cz,ax,az);
+   const d1=(e1.x-x)**2+(e1.z-z)**2,d2=(e2.x-x)**2+(e2.z-z)**2,d3=(e3.x-x)**2+(e3.z-z)**2;
+   q=d1<=d2&&d1<=d3?e1:d2<=d3?e2:e3;
   }
-  if(best)return best;
+  const d=(q.x-x)**2+(q.z-z)**2;if(d<bestD){bestD=d;best={x:q.x,z:q.z,distance:Math.sqrt(d)}}
  }
- return null;
+ return best;
 }
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now();
@@ -515,14 +525,13 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  if(distance<.45){ud._vectorNodeWaypoint=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length};return false}
  const rawDir=vectorNodeFieldDirection(field,p,target,actor,dt);const dir=rawDir?vector3FlatNavPlaneDirection(actor,target,rawDir):rawDir;
  if(!dir||!dir.waypoint){ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,blocked:true};return false}
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z,grid=window.__vector3FlatNavPlane?.planeGrid,cell=window.__vector3FlatNavPlane?.planeGridCell||.5;
+ const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z,plane=vector3FlatNavPlaneGet();
  if(step>.0001){
-  const nx=p.x+dir.x*step,nz=p.z+dir.z*step,key=Math.floor(nx/cell)+','+Math.floor(nz/cell);
-  if(grid&&!grid.has(key)){
-   const nearest=vector3FlatNavPlaneClosestPoint(nx,nz,grid,cell,12);
-   if(nearest){moveStep(nearest.x-p.x,nearest.z-p.z);ud._flatPlaneClosestPoint={x:nearest.x,z:nearest.z,distance:nearest.distance,corrected:true}}
-   else ud._flatPlaneClosestPoint={x:p.x,z:p.z,distance:Infinity,corrected:false};
-  }else{moveStep(dir.x*step,dir.z*step);ud._flatPlaneClosestPoint={x:nx,z:nz,distance:0,corrected:false}}
+  const nx=p.x+dir.x*step,nz=p.z+dir.z*step,nearest=vector3FlatNavPlaneClosestPoint(nx,nz,plane,Math.max(2,step+1));
+  if(nearest&&nearest.distance>.001){
+   moveStep(nearest.x-p.x,nearest.z-p.z);ud._flatPlaneClosestPoint={x:nearest.x,z:nearest.z,distance:nearest.distance,corrected:true};
+  }else if(nearest){moveStep(dir.x*step,dir.z*step);ud._flatPlaneClosestPoint={x:nx,z:nz,distance:0,corrected:false}}
+  else ud._flatPlaneClosestPoint={x:p.x,z:p.z,distance:Infinity,corrected:false};
  }
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(dir.x,dir.z);
  ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,nearbyNodes:1,waypoint:{x:dir.waypoint.x,z:dir.waypoint.z},blocked:!moved};return moved;
