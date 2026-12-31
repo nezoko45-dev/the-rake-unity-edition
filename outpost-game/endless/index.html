@@ -417,9 +417,9 @@ function vector3FlatNavPlaneGet(){
   }
  });
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
- if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({side:THREE.DoubleSide,visible:false}));cache.mesh.name='Continuous flat ground navigation plane';cache.mesh.userData.flatNavigationPlane=true;scene.add(cache.mesh)}
+ if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.32,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
  else{cache.mesh.geometry.dispose();cache.mesh.geometry=geometry}
- cache.mesh.visible=false;cache.at=now;return cache.mesh;
+ cache.mesh.material.color.setHex(0x168bff);cache.mesh.material.opacity=.32;cache.mesh.visible=true;cache.mesh.renderOrder=3;cache.at=now;return cache.mesh;
 }
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position;
