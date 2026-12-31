@@ -402,16 +402,16 @@ function vector3SampleNavMeshBuildSequence(field,actor){
 function vector3FlatNavPlaneGet(){
  const cache=window.__vector3FlatNavPlane||(window.__vector3FlatNavPlane={mesh:null,at:0,ray:new THREE.Raycaster(),origin:new THREE.Vector3(),down:new THREE.Vector3(0,-1,0)});
  const now=performance.now();if(cache.mesh&&now-cache.at<350)return cache.mesh;
- const positions=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),nm=new THREE.Matrix3();
+ const positions=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3();
  scene.updateMatrixWorld(true);
  scene.traverse(o=>{
   if(!o.isMesh||!(o.userData?.walkableFloor||o.userData?.recastWalkable)||!o.geometry?.attributes?.position)return;
   const g=o.geometry,pos=g.attributes.position,idx=g.index,count=idx?idx.count:pos.count;
-  o.updateWorldMatrix(true,false);nm.getNormalMatrix(o.matrixWorld);
+  o.updateWorldMatrix(true,false);
   for(let i=0;i+2<count;i+=3){
    const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
    a.fromBufferAttribute(pos,ia).applyMatrix4(o.matrixWorld);b.fromBufferAttribute(pos,ib).applyMatrix4(o.matrixWorld);c.fromBufferAttribute(pos,ic).applyMatrix4(o.matrixWorld);
-   normal.subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a)).normalize().applyMatrix3(nm).normalize();
+   normal.subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a)).normalize();
    if(normal.y<.55)continue;
    positions.push(a.x,0,a.z,b.x,0,b.z,c.x,0,c.z);
   }
