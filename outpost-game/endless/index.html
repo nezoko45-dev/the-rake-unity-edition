@@ -36,7 +36,18 @@ function wallTangentRepulsionField(actor,p,target,records,radius,shapesOverride)
  const tl=Math.hypot(tx,tz);let vx=gx,vz=gz,strength=0;
  if(tl>.00001){tx/=tl;tz/=tl;strength=Math.min(.72,total*.34);vx=gx*(1-strength)+tx*strength;vz=gz*(1-strength)+tz*strength}
  const len=Math.hypot(vx,vz)||1;
- return{x:vx/len,z:vz/len,mode:strength>.04?'wall-tangent-repulsion-field':'target-attraction',repulsion:strength,blocker:nearest};
+ let outX=vx/len,outZ=vz/len;
+ if(nearest){
+  const lockKey=blockerKey;
+  if(ud._wallVectorLockKey===lockKey&&Number.isFinite(ud._wallVectorLockX)&&Number.isFinite(ud._wallVectorLockZ)){
+   outX=ud._wallVectorLockX;outZ=ud._wallVectorLockZ;
+  }else{
+   ud._wallVectorLockKey=lockKey;ud._wallVectorLockX=outX;ud._wallVectorLockZ=outZ;
+  }
+ }else{
+  ud._wallVectorLockKey=null;ud._wallVectorLockX=null;ud._wallVectorLockZ=null;
+ }
+ return{x:outX,z:outZ,mode:strength>.04?'wall-tangent-repulsion-field':'target-attraction',repulsion:strength,blocker:nearest};
 }
 
 import * as THREE from 'three';
