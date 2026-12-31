@@ -10,59 +10,70 @@
 <script type="module">
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const soundNow=performance.now();
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
- const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
- // Target attraction remains continuous; only world objects emit timed radial sound pulses.
- let repelX=0,repelZ=0,repelStrength=0,tangentX=0,tangentZ=0,nearest=null,nearestGap=Infinity;
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz)||1,goalX=dx/distance,goalZ=dz/distance;
+ const locks=actor.path.boundaryLocks||(actor.path.boundaryLocks=new Map());
+ let signalX=0,signalZ=0,normalX=0,normalZ=0,totalWeight=0,nearest=null,nearestGap=Infinity;
+ const signals=[];
  for(const shape of shapes){
-  const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
-  const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
-  let ax=p.x-qx,az=p.z-qz,gap=Math.hypot(ax,az);
-  if(gap<.0001){ax=p.x-shape.x;az=p.z-shape.z;gap=Math.hypot(ax,az)||1}
-  const clearance=Math.max(0,gap-body),range=5.2;
-  const emitterKey=[shape.x,shape.z,shape.hx,shape.hz].map(v=>Number(v).toFixed(2)).join(':');
-  const emitters=window.__radialObjectSoundEmitters||(window.__radialObjectSoundEmitters=new Map());
-  let emitter=emitters.get(emitterKey);
-  if(!emitter||soundNow-emitter.lastEmitAt>=1750){
-   emitter={lastEmitAt:soundNow};
-   emitters.set(emitterKey,emitter);
+  const minX=shape.x-shape.hx,maxX=shape.x+shape.hx,minZ=shape.z-shape.hz,maxZ=shape.z+shape.hz;
+  const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
+  let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz),inside=p.x>=minX&&p.x<=maxX&&p.z>=minZ&&p.z<=maxZ;
+  if(inside){
+   const sides=[{d:p.x-minX,nx:-1,nz:0},{d:maxX-p.x,nx:1,nz:0},{d:p.z-minZ,nx:0,nz:-1},{d:maxZ-p.z,nx:0,nz:1}].sort((a,b)=>a.d-b.d);
+   nx=sides[0].nx;nz=sides[0].nz;gap=-sides[0].d;
+  }else if(gap>.0001){nx/=gap;nz/=gap}else{continue}
+  const clearance=gap-body,range=3.6;
+  if(clearance>range)continue;
+  const rx=shape.x-p.x,rz=shape.z-p.z;
+  const along=rx*goalX+rz*goalZ,side=rx*(-goalZ)+rz*goalX;
+  const halfForward=Math.abs(goalX)*shape.hx+Math.abs(goalZ)*shape.hz;
+  const halfSide=Math.abs(goalZ)*shape.hx+Math.abs(goalX)*shape.hz;
+  const lineBlocked=along>=-halfForward-body&&along<=distance+halfForward+body&&Math.abs(side)<=halfSide+body;
+  const identity=shape.identity||shape.record||shape;
+  let lock=locks.get(identity);
+  if(!lineBlocked&&lock){
+   const passed=(p.x-lock.x)*lock.goalX+(p.z-lock.z)*lock.goalZ>lock.halfForward+body+.8;
+   if(passed||clearance>range*.8){locks.delete(identity);lock=null}
   }
-  const pulseAge=soundNow-emitter.lastEmitAt;
-  if(clearance>=range||pulseAge>=1750)continue;
-  const strength=Math.pow(1-clearance/range,2)*(1-pulseAge/1750);
-  const nx=ax/gap,nz=az/gap;
-  let txWall=-nz,tzWall=nx;
-  if(txWall*tx+tzWall*tz<0){txWall=-txWall;tzWall=-tzWall}
-  // The object emits one radial pulse every 1.75 seconds; NPCs only listen and steer.
-  events.push({x:shape.x,z:shape.z,range,strength,kind:'obstacle',nx,nz,tx:txWall,tz:tzWall,emittedAt:emitter.lastEmitAt});
-  repelX+=nx*strength;repelZ+=nz*strength;
-  const tangentWeight=strength*Math.max(0,1-clearance/range);
-  tangentX+=txWall*tangentWeight;tangentZ+=tzWall*tangentWeight;
-  repelStrength+=strength;
+  // A wall signal points along its boundary. The chosen side is held until
+  // the NPC has passed the obstacle, so the tangent cannot flip every frame.
+  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
+  let tangent,sideSign;
+  if(lock){sideSign=lock.side;tangent=sideSign>0?tangentA:tangentB}
+  else{
+   const scoreA=tangentA.x*goalX+tangentA.z*goalZ,scoreB=tangentB.x*goalX+tangentB.z*goalZ;
+   sideSign=scoreA>=scoreB?1:-1;tangent=sideSign>0?tangentA:tangentB;
+   if(lineBlocked)locks.set(identity,{side:sideSign,x:shape.x,z:shape.z,halfForward,goalX,goalZ});
+  }
+  const proximity=Math.max(0,1-Math.max(0,clearance)/range);
+  const weight=proximity*proximity*(lineBlocked?1.35:.55);
+  signalX+=tangent.x*weight;signalZ+=tangent.z*weight;
+  normalX+=nx*weight;normalZ+=nz*weight;totalWeight+=weight;
+  signals.push({x:shape.x,z:shape.z,tx:tangent.x,tz:tangent.z,nx,nz,weight,clearance,blocked:lineBlocked,side:sideSign});
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- let outX=tx/targetDistance,outZ=tz/targetDistance;
- // Radial event influence decays smoothly with distance; tangent force prevents head-on orbiting.
- const repelLen=Math.hypot(repelX,repelZ)||1,tangentLen=Math.hypot(tangentX,tangentZ)||1;
- const obstacleMix=Math.min(.9,repelStrength*.28);
- if(repelStrength>0){
-  outX=outX*(1-obstacleMix)+(repelX/repelLen)*obstacleMix;
-  outZ=outZ*(1-obstacleMix)+(repelZ/repelLen)*obstacleMix;
-  const tangentMix=Math.min(.72,repelStrength*.24);
-  outX=outX*(1-tangentMix)+(tangentX/tangentLen)*tangentMix;
-  outZ=outZ*(1-tangentMix)+(tangentZ/tangentLen)*tangentMix;
+ // Remove stale locks for obstacles that have left the local sensor radius.
+ for(const [key,lock] of locks){
+  if(Math.hypot(p.x-lock.x,p.z-lock.z)>10)locks.delete(key);
+ }
+ let outX=goalX,outZ=goalZ;
+ if(totalWeight>0){
+  const tangentLen=Math.hypot(signalX,signalZ)||1,normalLen=Math.hypot(normalX,normalZ)||1;
+  const tangentMix=Math.min(.78,totalWeight*.48);
+  outX=goalX*(1-tangentMix)+(signalX/tangentLen)*tangentMix;
+  outZ=goalZ*(1-tangentMix)+(signalZ/tangentLen)*tangentMix;
+  const pushMix=Math.min(.24,totalWeight*.12);
+  outX=outX*(1-pushMix)+(normalX/normalLen)*pushMix;
+  outZ=outZ*(1-pushMix)+(normalZ/normalLen)*pushMix;
  }
  const len=Math.hypot(outX,outZ)||1;outX/=len;outZ/=len;
- actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- actor.path.soundEvents=events;
- if(!actor.path.soundSteering||!actor.path.soundSteering.isVector3)actor.path.soundSteering=new THREE.Vector3();
- actor.path.soundSteering.set(outX,0,outZ);
- actor.path.repulsiveSteering=actor.path.soundSteering.clone().sub(new THREE.Vector3(tx/targetDistance,0,tz/targetDistance));
- actor.path.repulsiveStrength=repelStrength;
- const soundResult={x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
- actor.path.soundEvents=events;
- return soundResult;
+ actor.path.boundarySignals=signals;
+ actor.path.wallVectors=signals;
+ actor.path.movementVector=new THREE.Vector3(outX,0,outZ);
+ actor.path.repulsiveSteering=actor.path.movementVector.clone().sub(new THREE.Vector3(goalX,0,goalZ));
+ actor.path.repulsiveStrength=totalWeight;
+ return {x:outX,z:outZ,repelX:normalX,repelZ:normalZ,repelStrength:totalWeight,mode:'boundary-direction-signals',repulsion:Math.min(1,totalWeight),blocker:nearest,centroids:signals.length,wallVectors:signals,signals};
 }function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.userData.navmeshIgnore=true;crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);floor.userData.recastWalkable=true;g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock)}registerNavmeshObjects(g,g);chunks.set(key,g);}
 function updateChunks(pos){const cx=Math.floor(pos.x/CHUNK),cz=Math.floor(pos.z/CHUNK);for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)makeChunk(x,z);for(const [k,g] of chunks){const [x,z]=k.split(',').map(Number);if(Math.abs(x-cx)>3||Math.abs(z-cz)>3){scene.remove(g);navmeshDirty=true;for(const o of g.userData.obstacles){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}for(const mesh of g.userData.rayObstacles||[]){const i=rayObstacleMeshes.indexOf(mesh);if(i>=0)rayObstacleMeshes.splice(i,1)}for(const o of g.userData.obstacles)disposeObjectAudio(o);chunks.delete(k)}}if(navmeshDirty)rebuildContinuousNavmesh();}
