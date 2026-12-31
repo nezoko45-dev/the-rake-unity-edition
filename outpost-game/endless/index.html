@@ -1,8 +1,3 @@
-function wallTangentRepulsionField(actor,p,target,records,radius,shapesOverride){
- const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz)||1,gx=dx/d,gz=dz/d,shapes=shapesOverride||vectorNodeShapes(records||[]),ud=actor.userData||(actor.userData={});let tx=0,tz=0,total=0,nearest=null,nearestClearance=Infinity;const body=Math.max(.15,Number(radius)||.4),range=7.5;
- for(const shape of shapes){const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz);if(gap<.0001){nx=p.x-shape.x;nz=p.z-shape.z;gap=Math.hypot(nx,nz)||1}nx/=gap;nz/=gap;const clearance=Math.max(0,gap-body);if(clearance>=range)continue;let ax=-nz,az=nx,align=ax*gx+az*gz,side=align>.0001?1:align<-.0001?-1:(ud._wallFieldSide||1);if(Math.abs(align)>.0001)ud._wallFieldSide=side;ax*=side;az*=side;const q=1-clearance/range,w=q*q/(.35+clearance);tx+=ax*w;tz+=az*w;total+=w;if(clearance<nearestClearance){nearestClearance=clearance;nearest=shape}}
- const tl=Math.hypot(tx,tz);let vx=gx,vz=gz,strength=0;if(tl>.00001){tx/=tl;tz/=tl;strength=Math.min(.92,total*.48);vx=gx*(1-strength)+tx*strength;vz=gz*(1-strength)+tz*strength}const len=Math.hypot(vx,vz)||1;return{x:vx/len,z:vz/len,mode:strength>.04?'wall-tangent-repulsion-field':'target-attraction',repulsion:strength,blocker:nearest};
-}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>THE RAKE — ENDLESS FOREST</title>
 <style>
@@ -13,6 +8,37 @@ function wallTangentRepulsionField(actor,p,target,records,radius,shapesOverride)
 <div id="help">WASD MOVE · MOUSE LOOK · SHIFT SPRINT · F FLASHLIGHT · G AI GIZMOS<br>Click to capture mouse · Survive the endless forest</div><div id="notice"></div><div id="cross"></div><button id="toggle">AI GIZMOS: OFF</button>
 <div id="overlay"><div id="panel"><h1>THE RAKE</h1><p>ENDLESS FOREST<br>Daylight is temporary. The Rake comes out when night falls.<br>Stay near the survivors. Keep your flashlight ready.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
+function wallTangentRepulsionField(actor,p,target,records,radius,shapesOverride){
+ const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz)||1,gx=dx/d,gz=dz/d,shapes=shapesOverride||vectorNodeShapes(records||[]),ud=actor.userData||(actor.userData={});
+ const body=Math.max(.15,Number(radius)||.4),range=7.5;
+ let nearest=null,nearestClearance=Infinity,nearestNX=0,nearestNZ=0;
+ const prepared=[];
+ for(const shape of shapes){
+  const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
+  let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz);
+  if(gap<.0001){nx=p.x-shape.x;nz=p.z-shape.z;gap=Math.hypot(nx,nz)||1}
+  nx/=gap;nz/=gap;const clearance=Math.max(0,gap-body);
+  if(clearance>=range)continue;
+  const q=1-clearance/range,w=q*q/(.35+clearance);
+  prepared.push({shape,nx,nz,clearance,w});
+  if(clearance<nearestClearance){nearestClearance=clearance;nearest=shape;nearestNX=nx;nearestNZ=nz}
+ }
+ let side=ud._wallFieldSide||0;
+ const blockerKey=nearest&&(nearest.record?.uuid||nearest.uuid||nearest.id||nearest);
+ if(nearest){
+  if(ud._wallFieldBlocker!==blockerKey||!side){
+   const align=(-nearestNZ)*gx+nearestNX*gz;
+   side=align>=0?1:-1;ud._wallFieldSide=side;ud._wallFieldBlocker=blockerKey;
+  }
+ }else{ud._wallFieldBlocker=null;ud._wallFieldSide=0;side=0}
+ let tx=0,tz=0,total=0;
+ if(side)for(const item of prepared){const ax=-item.nz*side,az=item.nx*side;tx+=ax*item.w;tz+=az*item.w;total+=item.w}
+ const tl=Math.hypot(tx,tz);let vx=gx,vz=gz,strength=0;
+ if(tl>.00001){tx/=tl;tz/=tl;strength=Math.min(.72,total*.34);vx=gx*(1-strength)+tx*strength;vz=gz*(1-strength)+tz*strength}
+ const len=Math.hypot(vx,vz)||1;
+ return{x:vx/len,z:vz/len,mode:strength>.04?'wall-tangent-repulsion-field':'target-attraction',repulsion:strength,blocker:nearest};
+}
+
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 const $=id=>document.getElementById(id),scene=new THREE.Scene();scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
@@ -613,8 +639,16 @@ function crossProductLosSteering(actor,p,target,records,radius){
  return {x:vx,z:vz,blocked:false,side,blocker:nearest?.record||null,mode:'radial-obstacle-field',repelStrength};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};actor.path=null;return false}
- const f=wallTangentRepulsionField(actor,p,target,records,radius),step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;if(step>.0001)moveStep(f.x*step,f.z*step);const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(f.x,f.z);ud.isSteering=f.repulsion>.08;ud._vectorNodeNavigation={active:moved,mode:f.mode,isSteering:!!ud.isSteering,repulsion:f.repulsion,blocker:f.blocker?.identity??null,steeringX:f.x,steeringZ:f.z,blocked:!moved};ud._lastKnownPositionNav={mode:f.mode,steeringX:f.x,steeringZ:f.z};actor.path=null;return moved;
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};actor.path=null;return false}
+ const f=wallTangentRepulsionField(actor,p,target,records,radius),step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ if(step>.0001)moveStep(f.x*step,f.z*step);
+ const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ if(actor.rotation)actor.rotation.y=Math.atan2(f.x,f.z);
+ ud.isSteering=f.repulsion>.08;
+ ud._vectorNodeNavigation={active:moved,mode:f.mode,isSteering:!!ud.isSteering,repulsion:f.repulsion,blocker:f.blocker?.record?.uuid||f.blocker?.uuid||null,steeringX:f.x,steeringZ:f.z,blocked:!moved};
+ ud._lastKnownPositionNav={mode:f.mode,steeringX:f.x,steeringZ:f.z};actor.path=null;return moved;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
