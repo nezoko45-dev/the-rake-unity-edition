@@ -402,7 +402,7 @@ function vector3SampleNavMeshBuildSequence(field,actor){
 function vector3FlatNavPlaneGet(){
  const cache=window.__vector3FlatNavPlane||(window.__vector3FlatNavPlane={mesh:null,at:0,obstacles:[],origin:new THREE.Vector3()});
  const now=performance.now();if(cache.mesh&&now-cache.at<5000)return cache.mesh;
- const positions=[],obstacles=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
+ const positions=[],waypoints=[],waypointMap=new Map(),obstacles=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
  const insideTriangleForPlane=(x,z,ax,az,bx,bz,cx,cz)=>{const d=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);if(Math.abs(d)<1e-9)return false;const u=((bz-cz)*(x-cx)+(cx-bx)*(z-cz))/d,v=((cz-az)*(x-cx)+(ax-cx)*(z-cz))/d;return u>=-1e-5&&v>=-1e-5&&u+v<=1.00001};
  scene.updateMatrixWorld(true);
  scene.traverse(o=>{
@@ -442,13 +442,13 @@ function vector3FlatNavPlaneGet(){
    for(let gx=minGX;gx<maxGX;gx++)for(let gz=minGZ;gz<maxGZ;gz++){
     const x0=gx*tile,z0=gz*tile,x1=x0+tile,z1=z0+tile,cx=(x0+x1)*.5,cz=(z0+z1)*.5;
     if(!insideTriangleForPlane(cx,cz,a.x,a.z,b.x,b.z,c.x,c.z)||blockedCell(x0,z0,x1,z1))continue;
-    positions.push(x0,.035,z0,x1,.035,z0,x1,.035,z1,x0,.035,z0,x1,.035,z1,x0,.035,z1);planeGrid.add(gx+','+gz);
+    positions.push(x0,.035,z0,x1,.035,z0,x1,.035,z1,x0,.035,z0,x1,.035,z1,x0,.035,z1);planeGrid.add(gx+','+gz);const wp=new THREE.Vector3((x0+x1)*.5,.035,(z0+z1)*.5);waypoints.push(wp);waypointMap.set(gx+','+gz,wp);
    }
   }
  });
  cache.obstacles=obstacles;
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
- cache.planeGrid=planeGrid;cache.planeGridCell=planeCell;
+ cache.planeGrid=planeGrid;cache.planeGridCell=planeCell;cache.waypoints=waypoints;cache.waypointMap=waypointMap;
  if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask with rectangular object cutouts';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
  else{cache.mesh.geometry.dispose();cache.mesh.geometry=geometry}
  cache.mesh.material.color.setHex(0x168bff);cache.mesh.material.opacity=.48;cache.mesh.visible=window.__flatNavMaskVisible!==false;cache.mesh.renderOrder=3;cache.at=now;return cache.mesh;
@@ -459,52 +459,24 @@ function setFlatNavMaskVisible(show){
  if(mesh)mesh.visible=window.__flatNavMaskVisible;
 }
 addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)setFlatNavMaskVisible(!window.__flatNavMaskVisible)});
-function vector3FlatNavPlaneClosestPoint(x,z,mesh,maxDistance=100){
- const pos=mesh?.geometry?.attributes?.position;if(!pos||pos.count<3)return null;
- let best=null,bestD=maxDistance*maxDistance;
- const closestOnSegment=(px,pz,ax,az,bx,bz)=>{
-  const dx=bx-ax,dz=bz-az,l=dx*dx+dz*dz,t=l?Math.max(0,Math.min(1,((px-ax)*dx+(pz-az)*dz)/l)):0;
-  return {x:ax+dx*t,z:az+dz*t};
- };
- for(let i=0;i+2<pos.count;i+=3){
-  const ax=pos.getX(i),az=pos.getZ(i),bx=pos.getX(i+1),bz=pos.getZ(i+1),cx=pos.getX(i+2),cz=pos.getZ(i+2);
-  const minX=Math.min(ax,bx,cx),maxX=Math.max(ax,bx,cx),minZ=Math.min(az,bz,cz),maxZ=Math.max(az,bz,cz);
-  const qx=Math.max(minX,Math.min(maxX,x)),qz=Math.max(minZ,Math.min(maxZ,z));
-  const bound=(qx-x)*(qx-x)+(qz-z)*(qz-z);if(bound>bestD)continue;
-  const den=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);
-  if(Math.abs(den)<1e-10)continue;
-  const u=((bz-cz)*(x-cx)+(cx-bx)*(z-cz))/den,v=((cz-az)*(x-cx)+(ax-cx)*(z-cz))/den,w=1-u-v;
-  let q;
-  if(u>=0&&v>=0&&w>=0)q={x,z};
-  else{
-   const e1=closestOnSegment(x,z,ax,az,bx,bz),e2=closestOnSegment(x,z,bx,bz,cx,cz),e3=closestOnSegment(x,z,cx,cz,ax,az);
-   const d1=(e1.x-x)**2+(e1.z-z)**2,d2=(e2.x-x)**2+(e2.z-z)**2,d3=(e3.x-x)**2+(e3.z-z)**2;
-   q=d1<=d2&&d1<=d3?e1:d2<=d3?e2:e3;
-  }
-  const d=(q.x-x)**2+(q.z-z)**2;if(d<bestD){bestD=d;best={x:q.x,z:q.z,distance:Math.sqrt(d)}}
- }
- return best;
-}
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
- const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now();
- if(!plane?.geometry?.attributes?.position?.count)return baseDirection;
- const memo=ud._flatPlaneSteerCache;
- if(memo&&now<memo.nextAt&&memo.targetX===target.x&&memo.targetZ===target.z)return memo.direction;
- const dx=target.x-p.x,dz=target.z-p.z,tl=Math.hypot(dx,dz)||1,tx=dx/tl,tz=dz/tl;
- const bx=baseDirection?.x||tx,bz=baseDirection?.z||tz,bl=Math.hypot(bx,bz)||1,desiredX=(tx+bx/bl)*.5,desiredZ=(tz+bz/bl)*.5,dl=Math.hypot(desiredX,desiredZ)||1;
- const grid=cache.planeGrid,cell=cache.planeGridCell||.5;let best=null,bestScore=-Infinity;
- if(!grid)return baseDirection;
- for(let i=0;i<28;i++){
-  const angle=i*(Math.PI*2/28),vx=Math.cos(angle),vz=Math.sin(angle);let clear=0;
-  const sampleStep=Math.max(.5,cell),sampleCount=Math.ceil(100/sampleStep);
-  for(let n=1;n<=sampleCount;n++){
-   const step=Math.min(100,n*sampleStep),x=p.x+vx*step,z=p.z+vz*step,key=Math.floor(x/cell)+','+Math.floor(z/cell);
-   if(!grid.has(key))break;
-   clear++;
-  }
-  if(!clear)continue;
-  const align=(vx*desiredX+vz*desiredZ)/dl,score=(clear/sampleCount)*1.7+align*1.4;
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz,clear}}
+  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now(),points=cache.waypoints||[],map=cache.waypointMap;
+  if(!plane?.geometry?.attributes?.position?.count||!points.length||!map)return baseDirection;
+  const memo=ud._flatPlaneSteerCache;if(memo&&now<memo.nextAt&&memo.targetX===target.x&&memo.targetZ===target.z)return memo.direction;
+  const nearest=(x,z)=>{let best=null,bd=Infinity;for(let i=0;i<points.length;i++){const q=points[i],d=(q.x-x)*(q.x-x)+(q.z-z)*(q.z-z);if(d<bd){bd=d;best=q}}return best};
+  const current=nearest(p.x,p.z),goal=nearest(target.x,target.z);if(!current||!goal)return baseDirection;
+  const cell=cache.planeGridCell||.5,gx=Math.floor(current.x/cell),gz=Math.floor(current.z/cell),goalX=goal.x,goalZ=goal.z;
+  let next=current,bestD=(current.x-goalX)**2+(current.z-goalZ)**2;
+  for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){if(!ox&&!oz)continue;const q=map.get((gx+ox)+','+(gz+oz));if(!q)continue;const d=(q.x-goalX)**2+(q.z-goalZ)**2;if(d<bestD-.0001){bestD=d;next=q}}
+  if(next===current){const tx=target.x-p.x,tz=target.z-p.z,len=Math.hypot(tx,tz)||1,out=new THREE.Vector3(tx/len,0,tz/len);out.waypoint={x:current.x,z:current.z};ud._flatPlaneSteerCache={nextAt:now+180,targetX:target.x,targetZ:target.z,direction:out};return out}
+  const ngX=Math.floor(next.x/cell),ngZ=Math.floor(next.z/cell);let after=next,afterD=bestD;
+  for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){if(!ox&&!oz)continue;const q=map.get((ngX+ox)+','+(ngZ+oz));if(!q||q===current)continue;const d=(q.x-goalX)**2+(q.z-goalZ)**2;if(d<afterD-.0001){afterD=d;after=q}}
+  const p0=ud._flatPlanePreviousWaypoint||current,p1=current,p2=next,p3=after,t=.42,t2=t*t,t3=t2*t;
+  const curve=new THREE.Vector3(.5*(2*p1.x+(-p0.x+p2.x)*t+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3),.035,.5*(2*p1.z+(-p0.z+p2.z)*t+(2*p0.z-5*p1.z+4*p2.z-p3.z)*t2+(-p0.z+3*p1.z-3*p2.z+p3.z)*t3));
+  let valid=true;for(let k=1;k<=6;k++){const f=k/6,x=p1.x+(curve.x-p1.x)*f,z=p1.z+(curve.z-p1.z)*f;if(!cache.planeGrid.has(Math.floor(x/cell)+','+Math.floor(z/cell))){valid=false;break}}
+  const aim=valid?curve:next,dx=aim.x-p.x,dz=aim.z-p.z,len=Math.hypot(dx,dz)||1,out=new THREE.Vector3(dx/len,0,dz/len);
+  out.waypoint={x:aim.x,z:aim.z};out.flatPlaneWaypointCount=points.length;out.flatPlaneSmoothed=valid;
+  ud._flatPlanePreviousWaypoint=current;ud._flatPlaneSteerCache={nextAt:now+180,targetX:target.x,targetZ:target.z,direction:out};return out;
  }
  let out=baseDirection;
  if(best){
@@ -525,14 +497,8 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  if(distance<.45){ud._vectorNodeWaypoint=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length};return false}
  const rawDir=vectorNodeFieldDirection(field,p,target,actor,dt);const dir=rawDir?vector3FlatNavPlaneDirection(actor,target,rawDir):rawDir;
  if(!dir||!dir.waypoint){ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,blocked:true};return false}
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z,plane=vector3FlatNavPlaneGet();
- if(step>.0001){
-  const nx=p.x+dir.x*step,nz=p.z+dir.z*step,nearest=vector3FlatNavPlaneClosestPoint(nx,nz,plane,Math.max(2,step+1));
-  if(nearest&&nearest.distance>.001){
-   moveStep(nearest.x-p.x,nearest.z-p.z);ud._flatPlaneClosestPoint={x:nearest.x,z:nearest.z,distance:nearest.distance,corrected:true};
-  }else if(nearest){moveStep(dir.x*step,dir.z*step);ud._flatPlaneClosestPoint={x:nx,z:nz,distance:0,corrected:false}}
-  else ud._flatPlaneClosestPoint={x:p.x,z:p.z,distance:Infinity,corrected:false};
- }
+ const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ if(step>.0001){const nx=p.x+dir.x*step,nz=p.z+dir.z*step,cache=window.__vector3FlatNavPlane,cell=cache?.planeGridCell||.5,key=Math.floor(nx/cell)+','+Math.floor(nz/cell);if(cache?.planeGrid?.has(key)){moveStep(dir.x*step,dir.z*step);ud._flatPlaneWaypointMove={x:nx,z:nz,onMesh:true}}else ud._flatPlaneWaypointMove={x:p.x,z:p.z,onMesh:false}}
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(dir.x,dir.z);
  ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,nearbyNodes:1,waypoint:{x:dir.waypoint.x,z:dir.waypoint.z},blocked:!moved};return moved;
 }function soundBusEmitObstaclePulses(records,now){
