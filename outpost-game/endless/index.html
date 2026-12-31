@@ -62,6 +62,31 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   outX=outX*(1-pushMix)+(normalX/nl)*pushMix;
   outZ=outZ*(1-pushMix)+(normalZ/nl)*pushMix;
  }
+ const directBlocked=signals.some(s=>s.blocked);
+ if(directBlocked){
+  const escape=actor.path.cornerEscape;
+  const escapeValid=escape&&Math.hypot(escape.x,escape.z)>.5&&
+   !shapes.some(shape=>vectorNodeSegmentHits(p,{x:p.x+escape.x*2.35,z:p.z+escape.z*2.35},shape,body*.82));
+  if(escapeValid){outX=escape.x;outZ=escape.z}
+  else{
+   let best=null,bestScore=-Infinity;
+   for(let i=0;i<16;i++){
+    const angle=i*Math.PI/8,cx=Math.cos(angle),cz=Math.sin(angle);
+    const end={x:p.x+cx*2.35,z:p.z+cz*2.35};
+    if(shapes.some(shape=>vectorNodeSegmentHits(p,end,shape,body*.82)))continue;
+    let clearance=3.5;
+    for(const shape of shapes){
+     const qx=Math.max(shape.x-shape.hx,Math.min(end.x,shape.x+shape.hx));
+     const qz=Math.max(shape.z-shape.hz,Math.min(end.z,shape.z+shape.hz));
+     clearance=Math.min(clearance,Math.hypot(end.x-qx,end.z-qz)-body);
+    }
+    const score=(cx*goalX+cz*goalZ)*2.8+Math.min(2,clearance)*.32;
+    if(score>bestScore){bestScore=score;best={x:cx,z:cz}}
+   }
+   if(best){actor.path.cornerEscape=best;outX=best.x;outZ=best.z}
+   else{delete actor.path.cornerEscape}
+  }
+ }else delete actor.path.cornerEscape;
  const len=Math.hypot(outX,outZ)||1;outX/=len;outZ/=len;
  actor.path.boundarySignals=signals;
  actor.path.wallVectors=signals;
