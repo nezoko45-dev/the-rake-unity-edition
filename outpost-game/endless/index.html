@@ -686,7 +686,7 @@ function drawSampleBridgeDebug(){
   const info=actor.userData._vectorNodeFovPlane,p=actor.position;if(!info?.cutouts)continue;
   const shape=new THREE.Shape();shape.absarc(0,0,1,0,Math.PI*2,false);
   // Merge intersecting rectangles first so overlapping holes cannot invalidate triangulation.
-  const rects=info.cutouts.map(c=>({minX:(c.x-c.hx)/R,maxX:(c.x+c.hx)/R,minZ:(c.z-c.hz)/R,maxZ:(c.z+c.hz)/R}));
+  const rects=info.cutouts.filter(c=>!(Number.isFinite(c.yMin)&&p.y>c.yMax+.25||Number.isFinite(c.yMax)&&p.y<c.yMin-.25)).map(c=>({minX:(c.x-c.hx)/R,maxX:(c.x+c.hx)/R,minZ:(c.z-c.hz)/R,maxZ:(c.z+c.hz)/R}));
   for(let i=0;i<rects.length;i++){
    for(let j=i+1;j<rects.length;){
     const a=rects[i],b=rects[j];
