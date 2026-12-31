@@ -1,3 +1,8 @@
+function wallTangentRepulsionField(actor,p,target,records,radius,shapesOverride){
+ const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz)||1,gx=dx/d,gz=dz/d,shapes=shapesOverride||vectorNodeShapes(records||[]),ud=actor.userData||(actor.userData={});let tx=0,tz=0,total=0,nearest=null,nearestClearance=Infinity;const body=Math.max(.15,Number(radius)||.4),range=7.5;
+ for(const shape of shapes){const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz);if(gap<.0001){nx=p.x-shape.x;nz=p.z-shape.z;gap=Math.hypot(nx,nz)||1}nx/=gap;nz/=gap;const clearance=Math.max(0,gap-body);if(clearance>=range)continue;let ax=-nz,az=nx,align=ax*gx+az*gz,side=align>.0001?1:align<-.0001?-1:(ud._wallFieldSide||1);if(Math.abs(align)>.0001)ud._wallFieldSide=side;ax*=side;az*=side;const q=1-clearance/range,w=q*q/(.35+clearance);tx+=ax*w;tz+=az*w;total+=w;if(clearance<nearestClearance){nearestClearance=clearance;nearest=shape}}
+ const tl=Math.hypot(tx,tz);let vx=gx,vz=gz,strength=0;if(tl>.00001){tx/=tl;tz/=tl;strength=Math.min(.92,total*.48);vx=gx*(1-strength)+tx*strength;vz=gz*(1-strength)+tz*strength}const len=Math.hypot(vx,vz)||1;return{x:vx/len,z:vz/len,mode:strength>.04?'wall-tangent-repulsion-field':'target-attraction',repulsion:strength,blocker:nearest};
+}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>THE RAKE — ENDLESS FOREST</title>
 <style>
@@ -608,23 +613,8 @@ function crossProductLosSteering(actor,p,target,records,radius){
  return {x:vx,z:vz,blocked:false,side,blocker:nearest?.record||null,mode:'radial-obstacle-field',repelStrength};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),tx=Number(target.x),tz=Number(target.z);
- if(!Number.isFinite(tx)||!Number.isFinite(tz))return false;
- const dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:'arrived'};actor.path=null;return false}
- const goal={x:tx,y:Number.isFinite(Number(target.y))?Number(target.y):p.y,z:tz};
- const steering=crossProductLosSteering(actor,p,goal,records,r),vx=steering.x,vz=steering.z;
- const step=Math.max(0,Number(speed)||0)*dt,beforeX=p.x,beforeZ=p.z;
- if(step>.0001)moveStep(vx*step,vz*step);
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
- ud._npcVisionDebug=null;
- ud._local45VectorFlow=null;
- ud._vectorNodeNavigation={active:moved>.001,mode:steering.mode,blockedLOS:steering.blocked,detouring:steering.blocked,detourSide:steering.side??null,blocker:steering.blocker??null,blocked:moved<=.001,phase:steering.mode};
- ud._lastKnownPositionNav={mode:steering.mode,steeringX:vx,steeringZ:vz};
- actor.path=null;
- return moved>.001;
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);if(distance<.08){ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};actor.path=null;return false}
+ const f=wallTangentRepulsionField(actor,p,target,records,radius),step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;if(step>.0001)moveStep(f.x*step,f.z*step);const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(f.x,f.z);ud.isSteering=f.repulsion>.08;ud._vectorNodeNavigation={active:moved,mode:f.mode,isSteering:!!ud.isSteering,repulsion:f.repulsion,blocker:f.blocker?.identity??null,steeringX:f.x,steeringZ:f.z,blocked:!moved};ud._lastKnownPositionNav={mode:f.mode,steeringX:f.x,steeringZ:f.z};actor.path=null;return moved;
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
