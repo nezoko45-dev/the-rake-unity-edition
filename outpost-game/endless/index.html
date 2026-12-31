@@ -402,22 +402,35 @@ function vector3SampleNavMeshBuildSequence(field,actor){
 function vector3FlatNavPlaneGet(){
  const cache=window.__vector3FlatNavPlane||(window.__vector3FlatNavPlane={mesh:null,at:0,ray:new THREE.Raycaster(),origin:new THREE.Vector3(),down:new THREE.Vector3(0,-1,0)});
  const now=performance.now();if(cache.mesh&&now-cache.at<350)return cache.mesh;
- const positions=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3();
+ const positions=[],obstacles=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
  scene.updateMatrixWorld(true);
  scene.traverse(o=>{
-  if(!o.isMesh||!(o.userData?.walkableFloor||o.userData?.recastWalkable)||!o.geometry?.attributes?.position)return;
-  const g=o.geometry,pos=g.attributes.position,idx=g.index,count=idx?idx.count:pos.count;
-  o.updateWorldMatrix(true,false);
+  if(!o.isMesh||!o.geometry?.attributes?.position)return;
+  if(o.userData?.navObstacle||o.userData?.recastObstacle){
+   o.geometry.computeBoundingBox();const bb=o.geometry.boundingBox;if(!bb)return;
+   const box=new THREE.Box3().setFromBufferAttribute?null:new THREE.Box3();
+   box.makeEmpty();for(let k=0;k<8;k++){const q=new THREE.Vector3(k&1?bb.max.x:bb.min.x,k&2?bb.max.y:bb.min.y,k&4?bb.max.z:bb.min.z).applyMatrix4(o.matrixWorld);box.expandByPoint(q)}
+   obstacles.push({minX:box.min.x-.16,maxX:box.max.x+.16,minZ:box.min.z-.16,maxZ:box.max.z+.16});
+   return;
+  }
+  if(!(o.userData?.walkableFloor||o.userData?.recastWalkable))return;
+  const g=o.geometry,pos=g.attributes.position,idx=g.index,count=idx?idx.count:pos.count;o.updateWorldMatrix(true,false);
   for(let i=0;i+2<count;i+=3){
    const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
    a.fromBufferAttribute(pos,ia).applyMatrix4(o.matrixWorld);b.fromBufferAttribute(pos,ib).applyMatrix4(o.matrixWorld);c.fromBufferAttribute(pos,ic).applyMatrix4(o.matrixWorld);
-   normal.subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a)).normalize();
-   if(normal.y<.55)continue;
-   positions.push(a.x,.035,a.z,b.x,.035,b.z,c.x,.035,c.z);
+   normal.subVectors(v0.subVectors(b,a),v1.subVectors(c,a)).cross(v2).normalize();if(normal.y<.55)continue;
+   const divisions=Math.max(1,Math.min(48,Math.ceil(Math.max(a.distanceTo(b),b.distanceTo(c),c.distanceTo(a))/.45)));
+   const point=(u,v)=>new THREE.Vector3(a.x+(b.x-a.x)*u+(c.x-a.x)*v,.035,a.z+(b.z-a.z)*u+(c.z-a.z)*v);
+   const addTri=(p1,p2,p3)=>{const mx=(p1.x+p2.x+p3.x)/3,mz=(p1.z+p2.z+p3.z)/3;if(obstacles.some(q=>mx>q.minX&&mx<q.maxX&&mz>q.minZ&&mz<q.maxZ))return;positions.push(p1.x,p1.y,p1.z,p2.x,p2.y,p2.z,p3.x,p3.y,p3.z)};
+   for(let row=0;row<divisions;row++)for(let col=0;col<divisions-row;col++){
+    const u=col/divisions,v=row/divisions,du=1/divisions,dv=1/divisions;
+    const p1=point(u,v),p2=point(u+du,v),p3=point(u,v+dv);addTri(p1,p2,p3);
+    if(col+row<divisions-1){const p4=point(u+du,v+dv);addTri(p2,p4,p3)}
+   }
   }
  });
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
- if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
+ if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask with object cutouts';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
  else{cache.mesh.geometry.dispose();cache.mesh.geometry=geometry}
  cache.mesh.material.color.setHex(0x168bff);cache.mesh.material.opacity=.48;cache.mesh.visible=true;cache.mesh.renderOrder=3;cache.at=now;return cache.mesh;
 }
