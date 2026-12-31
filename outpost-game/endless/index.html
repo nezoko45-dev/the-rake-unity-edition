@@ -478,14 +478,6 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
   out.waypoint={x:aim.x,z:aim.z};out.flatPlaneWaypointCount=points.length;out.flatPlaneSmoothed=valid;
   ud._flatPlanePreviousWaypoint=current;ud._flatPlaneSteerCache={nextAt:now+180,targetX:target.x,targetZ:target.z,direction:out};return out;
  }
- let out=baseDirection;
- if(best){
-  const mix=.68,ox=best.x*mix+bx/bl*(1-mix),oz=best.z*mix+bz/bl*(1-mix),len=Math.hypot(ox,oz)||1;
-  out=new THREE.Vector3(ox/len,0,oz/len);out.waypoint=baseDirection?.waypoint||{x:p.x+out.x*2,z:p.z+out.z*2};out.flatPlaneSamples=best.clear;out.flatPlaneSampleRadius=Math.min(100,best.clear*Math.max(.5,cell));
- }
- ud._flatPlaneSteerCache={nextAt:now+220,targetX:target.x,targetZ:target.z,direction:out};
- return out;
-}
 
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
