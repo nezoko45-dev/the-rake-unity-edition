@@ -407,7 +407,16 @@ function vector3FlatNavPlaneGet(){
  scene.traverse(o=>{
   if(!o.isMesh||!o.geometry?.attributes?.position||o.userData?.flatNavigationPlane||o.userData?.walkableFloor||o.userData?.recastWalkable)return;
   let parent=o,skip=false;
-  while(parent){const d=parent.userData||{};if(d.isActor||d.isNPC||d.isPlayer||d.isEnemy||d.isSurvivor||d.isZombie||d.isRake||d.isSCP||d.isLocust||d.isCharacter||d.isAvatar){skip=true;break}parent=parent.parent}
+  while(parent){
+   const d=parent.userData||{},n=String(parent.name||'').toLowerCase();
+   if(d.isActor||d.isNPC||d.isPlayer||d.isEnemy||d.isSurvivor||d.isZombie||d.isRake||d.isSCP||d.isLocust||d.isCharacter||d.isAvatar||d.navigationActor||d.navigationAgent||d.actorRoot||/(^|[_\s-])(npc|enemy|survivor|zombie|player|rake|scp|locust|character|avatar)([_\s-]|$)/i.test(n)){skip=true;break}
+   parent=parent.parent;
+  }
+  const liveActors=window.__vectorNodeActors||[];
+  if(!skip)for(let k=0;k<liveActors.length;k++){
+   const root=liveActors[k];if(!root)continue;
+   let node=o;while(node){if(node===root){skip=true;break}node=node.parent}if(skip)break;
+  }
   if(skip)return;
   const pos=o.geometry.attributes.position;if(!pos||!pos.count)return;o.updateWorldMatrix(true,false);
   let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;const q=new THREE.Vector3();
