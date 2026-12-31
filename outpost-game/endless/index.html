@@ -398,6 +398,50 @@ function vector3SampleNavMeshBuildSequence(field,actor){
  }
  return route;
 }
+
+function vector3FlatNavPlaneGet(){
+ const cache=window.__vector3FlatNavPlane||(window.__vector3FlatNavPlane={mesh:null,at:0,ray:new THREE.Raycaster(),origin:new THREE.Vector3(),down:new THREE.Vector3(0,-1,0)});
+ const now=performance.now();if(cache.mesh&&now-cache.at<350)return cache.mesh;
+ const positions=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),nm=new THREE.Matrix3();
+ scene.updateMatrixWorld(true);
+ scene.traverse(o=>{
+  if(!o.isMesh||!(o.userData?.walkableFloor||o.userData?.recastWalkable)||!o.geometry?.attributes?.position)return;
+  const g=o.geometry,pos=g.attributes.position,idx=g.index,count=idx?idx.count:pos.count;
+  o.updateWorldMatrix(true,false);nm.getNormalMatrix(o.matrixWorld);
+  for(let i=0;i+2<count;i+=3){
+   const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
+   a.fromBufferAttribute(pos,ia).applyMatrix4(o.matrixWorld);b.fromBufferAttribute(pos,ib).applyMatrix4(o.matrixWorld);c.fromBufferAttribute(pos,ic).applyMatrix4(o.matrixWorld);
+   normal.subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a)).normalize().applyMatrix3(nm).normalize();
+   if(normal.y<.55)continue;
+   positions.push(a.x,0,a.z,b.x,0,b.z,c.x,0,c.z);
+  }
+ });
+ const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
+ if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({side:THREE.DoubleSide,visible:false}));cache.mesh.name='Continuous flat ground navigation plane';cache.mesh.userData.flatNavigationPlane=true;scene.add(cache.mesh)}
+ else{cache.mesh.geometry.dispose();cache.mesh.geometry=geometry}
+ cache.mesh.visible=false;cache.at=now;return cache.mesh;
+}
+function vector3FlatNavPlaneDirection(actor,target,baseDirection){
+ const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position;
+ if(!plane?.geometry?.attributes?.position?.count)return baseDirection;
+ const dx=target.x-p.x,dz=target.z-p.z,tl=Math.hypot(dx,dz)||1,tx=dx/tl,tz=dz/tl;
+ const bx=baseDirection?.x||tx,bz=baseDirection?.z||tz,bl=Math.hypot(bx,bz)||1,desiredX=(tx+bx/bl)*.5,desiredZ=(tz+bz/bl)*.5,dl=Math.hypot(desiredX,desiredZ)||1;
+ let best=null,bestScore=-Infinity;
+ for(let i=0;i<24;i++){
+  const angle=i*Math.PI/12,vx=Math.cos(angle),vz=Math.sin(angle);let run=0;
+  for(let step=.55;step<=2.21;step+=.55){
+   cache.origin.set(p.x+vx*step,4,p.z+vz*step);cache.ray.set(cache.origin,cache.down);cache.ray.near=0;cache.ray.far=8;
+   if(!cache.ray.intersectObject(plane,false).length)break;run++;
+  }
+  if(!run)continue;
+  const align=(vx*desiredX+vz*desiredZ)/dl,score=run*1.7+align*1.4;
+  if(score>bestScore){bestScore=score;best={x:vx,z:vz,run,align}}
+ }
+ if(!best)return baseDirection;
+ const mix=.68,ox=best.x*mix+bx/bl*(1-mix),oz=best.z*mix+bz/bl*(1-mix),len=Math.hypot(ox,oz)||1;
+ const out=new THREE.Vector3(ox/len,0,oz/len);out.waypoint=baseDirection?.waypoint||{x:p.x+out.x*2,z:p.z+out.z*2};out.flatPlaneSamples=best.run;return out;
+}
+
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),now=performance.now(),actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);
@@ -406,7 +450,7 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  if(!field||now-(field.builtAt||0)>5000||field.obstacleCount!==(records||[]).length||!field.nodes?.length)ud._vectorNodeField=vectorNodeBuildField(actor,target,records||[],r);
  field=ud._vectorNodeField;const distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.45){ud._vectorNodeWaypoint=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length};return false}
- const dir=vectorNodeFieldDirection(field,p,target,actor,dt);
+ const rawDir=vectorNodeFieldDirection(field,p,target,actor,dt);const dir=rawDir?vector3FlatNavPlaneDirection(actor,target,rawDir):rawDir;
  if(!dir||!dir.waypoint){ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,blocked:true};return false}
  const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
  if(step>.0001)moveStep(dir.x*step,dir.z*step);
