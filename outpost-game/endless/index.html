@@ -186,60 +186,33 @@ function vectorNodeUpdateSideLocks(actor,p,target,records,radius){
  return locks;
 }
 function vectorNodeBuildField(actor,target,records,radius){
- const p=actor.position,shapes=vectorNodeShapes(records),locks=actor.userData?._vectorNodeSideLocks,margin=5;
- const minX=Math.min(p.x,target.x)-margin,maxX=Math.max(p.x,target.x)+margin;
- const minZ=Math.min(p.z,target.z)-margin,maxZ=Math.max(p.z,target.z)+margin;
- const minY=Math.min(p.y,target.y)-margin,maxY=Math.max(p.y,target.y)+margin;
- const span=Math.max(maxX-minX,maxZ-minZ,maxY-minY),spacing=Math.max(2.8,span/16);
- const cols=Math.max(2,Math.min(18,Math.ceil((maxX-minX)/spacing)+1));
- const rows=Math.max(2,Math.min(18,Math.ceil((maxZ-minZ)/spacing)+1));
- const sx=(maxX-minX)/(cols-1),sz=(maxZ-minZ)/(rows-1),nodes=[];
- const padding=Math.max(.08,radius*.25);
+ const p=actor.position,shapes=vectorNodeShapes(records),margin=5;
+ const minX=Math.min(p.x,target.x)-margin,maxX=Math.max(p.x,target.x)+margin,minZ=Math.min(p.z,target.z)-margin,maxZ=Math.max(p.z,target.z)+margin;
+ const minY=Math.min(p.y,target.y)-margin,maxY=Math.max(p.y,target.y)+margin,span=Math.max(maxX-minX,maxZ-minZ,maxY-minY),spacing=Math.max(2.8,span/16);
+ const cols=Math.max(2,Math.min(18,Math.ceil((maxX-minX)/spacing)+1)),rows=Math.max(2,Math.min(18,Math.ceil((maxZ-minZ)/spacing)+1));
+ const sx=(maxX-minX)/(cols-1),sz=(maxZ-minZ)/(rows-1),nodes=[],padding=Math.max(.08,(Number(radius)||.4)*.25);
  for(let iz=0;iz<rows;iz++)for(let ix=0;ix<cols;ix++){
-  const x=minX+ix*sx,z=minZ+iz*sz,progress=THREE.MathUtils.clamp(((x-p.x)*(target.x-p.x)+(z-p.z)*(target.z-p.z))/Math.max(.001,(target.x-p.x)**2+(target.z-p.z)**2),0,1);let y=p.y+(target.y-p.y)*progress;const stair=TOWER_STAIRS,stairDx=Math.max(stair.minX-x,0,x-stair.maxX),stairDz=Math.max(stair.topZ-z,0,z-stair.bottomZ),stairDistance=Math.hypot(stairDx,stairDz);if(stairDistance<=8){const stairProgress=THREE.MathUtils.clamp((stair.bottomZ-z)/(stair.bottomZ-stair.topZ),0,1);y=stair.height*stairProgress}const q={x,y,z};
-  if(vectorNodePointBlocked(q.x,q.z,shapes,padding,null,q.y))continue;
-  const dx=target.x-q.x,dy=target.y-q.y,dz=target.z-q.z,len=Math.hypot(dx,dy,dz);
-  if(len<.001){nodes.push({...q,dx:0,dy:0,dz:0});continue}
-  const fx=dx/len,fy=dy/len,fz=dz/len,lx=-fz,lz=fx;
-  let blocker=null,bestAlong=Infinity;
-  for(const s of shapes){
-   if(!vectorNodeSegmentHits(q,target,s,padding))continue;
-   const rx=s.x-q.x,rz=s.z-q.z,along=rx*fx+rz*fz;
-   const halfForward=Math.abs(fx)*s.hx+Math.abs(fz)*s.hz;
-   const near=Math.max(0,along-halfForward);
-   if(near<bestAlong){bestAlong=near;blocker={...s,along,side:rx*lx+rz*lz,halfForward,halfSide:Math.abs(lx)*s.hx+Math.abs(lz)*s.hz,shapes,fx,fz,lx,lz,padding}}
-  }
-  let vx=fx,vy=fy,vz=fz;
-  if(blocker){
-   let lock=locks?.get(blocker.identity);
-   if(!lock){const firstRoute=vectorNodeBuildRoute(q,target,blocker,radius);lock={side:firstRoute?.side??(blocker.side>=0?-1:1),x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz};locks?.set(blocker.identity,lock)}
-   const route=vectorNodeBuildRoute(q,target,blocker,radius,lock.side);
-   if(route){const wx=route.nodes[0].x-q.x,wy=route.nodes[0].y-q.y,wz=route.nodes[0].z-q.z,wl=Math.hypot(wx,wy,wz)||1;vx=wx/wl;vy=wy/wl;vz=wz/wl}
-   else{
-    const side=lock.side;
-    vx=fx*.35+lx*side*.94;vy=fy*.35;vz=fz*.35+lz*side*.94;
-    const vl=Math.hypot(vx,vy,vz)||1;vx/=vl;vy/=vl;vz/=vl;
-   }
-  }
-  nodes.push({...q,dx:vx,dy:vy,dz:vz});
+  const x=minX+ix*sx,z=minZ+iz*sz,progress=THREE.MathUtils.clamp(((x-p.x)*(target.x-p.x)+(z-p.z)*(target.z-p.z))/Math.max(.001,(target.x-p.x)**2+(target.z-p.z)**2),0,1);
+  let y=p.y+(target.y-p.y)*progress;const stair=TOWER_STAIRS,stairDx=Math.max(stair.minX-x,0,x-stair.maxX),stairDz=Math.max(stair.topZ-z,0,z-stair.bottomZ);
+  if(Math.hypot(stairDx,stairDz)<=8)y=stair.height*THREE.MathUtils.clamp((stair.bottomZ-z)/(stair.bottomZ-stair.topZ),0,1);
+  const q={x,y,z};if(!vectorNodePointBlocked(q.x,q.z,shapes,padding,null,q.y))nodes.push(q);
  }
- return {nodes,minX,maxX,minY,maxY,minZ,maxZ,spacing,cols,rows,targetX:target.x,targetY:target.y,targetZ:target.z,builtAt:performance.now(),obstacleCount:shapes.length};
+ return {nodes,minX,maxX,minY,maxY,minZ,maxZ,spacing,cols,rows,targetX:target.x,targetY:target.y,targetZ:target.z,builtAt:performance.now(),obstacleCount:shapes.length,shapes,radius,navigationType:"world-position-nodes"};
 }
 function vectorNodeFieldDirection(field,p,target){
  if(!field?.nodes?.length)return null;
- const nearest=[];
+ const tx=target.x-p.x,tz=target.z-p.z,base=Math.hypot(tx,tz)||1,near=[];
  for(const n of field.nodes){
-  const d2=(n.x-p.x)**2+(n.y-p.y)**2+(n.z-p.z)**2;
-  if(nearest.length<4){nearest.push({n,d2});nearest.sort((a,b)=>b.d2-a.d2)}
-  else if(d2<nearest[0].d2){nearest[0]={n,d2};nearest.sort((a,b)=>b.d2-a.d2)}
+  const dx=n.x-p.x,dz=n.z-p.z,d=Math.hypot(dx,dz),d3=Math.hypot(dx,n.y-p.y,dz);
+  if(d<.35||d>Math.max(12,field.spacing*3)||dx*tx+dz*tz<=0)continue;
+  const progress=base-Math.hypot(target.x-n.x,target.z-n.z);if(progress<.08)continue;
+  if(field.shapes&&vectorNodePathBlocked(p,n,field.shapes,Math.max(.12,(Number(field.radius)||.4)*.9)))continue;
+  near.push({n,dx:dx/d,dz:dz/d,d2:d3*d3,progress});
  }
- let dx=0,dy=0,dz=0,total=0;
- for(const item of nearest){const w=1/Math.max(.16,item.d2);dx+=item.n.dx*w;dy+=item.n.dy*w;dz+=item.n.dz*w;total+=w}
- if(total<=0)return null;
- dx/=total;dy/=total;dz/=total;
- const len=Math.hypot(dx,dy,dz);
- if(!Number.isFinite(len)||len<1e-6)return null;
- return {x:dx/len,y:dy/len,z:dz/len};
+ near.sort((a,b)=>a.d2-b.d2);const chosen=near.slice(0,8);
+ if(!chosen.length)return {x:tx/base,z:tz/base,nearbyNodes:0};
+ let x=0,z=0,total=0;for(const q of chosen){const w=Math.max(.15,q.progress)/Math.max(.25,q.d2);x+=q.dx*w;z+=q.dz*w;total+=w}
+ const len=Math.hypot(x,z);return len>1e-6?{x:x/len,z:z/len,nearbyNodes:chosen.length}:{x:tx/base,z:tz/base,nearbyNodes:chosen.length};
 }
 function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
