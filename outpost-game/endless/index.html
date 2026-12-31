@@ -47,6 +47,7 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  }
  const repelLen=Math.hypot(repelX,repelZ)||1;
  if(repelStrength>0){repelX/=repelLen;repelZ/=repelLen;}
+  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};if(!actor.path.repulsiveSteering||!actor.path.repulsiveSteering.isVector3)actor.path.repulsiveSteering=new THREE.Vector3();actor.path.repulsiveSteering.set(repelX,0,repelZ);actor.path.repulsiveStrength=repelStrength;
 
  const cell=cache.cell,cx=Math.floor(p.x/cell),cz=Math.floor(p.z/cell),near=[];
  for(let ix=-3;ix<=3;ix++)for(let iz=-3;iz<=3;iz++){
