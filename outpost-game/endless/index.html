@@ -405,11 +405,16 @@ function vector3FlatNavPlaneGet(){
  const positions=[],obstacles=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
  scene.updateMatrixWorld(true);
  scene.traverse(o=>{
-  if(!o.isMesh||!o.geometry?.attributes?.position||!(o.userData?.navObstacle||o.userData?.recastObstacle))return;
+  if(!o.isMesh||!o.geometry?.attributes?.position||o.userData?.flatNavigationPlane||o.userData?.walkableFloor||o.userData?.recastWalkable)return;
+  let parent=o,skip=false;
+  while(parent){const d=parent.userData||{};if(d.isActor||d.isNPC||d.isPlayer||d.isEnemy||d.isSurvivor||d.isZombie||d.isRake||d.isSCP||d.isLocust||d.isCharacter||d.isAvatar){skip=true;break}parent=parent.parent}
+  if(skip)return;
   const pos=o.geometry.attributes.position;if(!pos||!pos.count)return;o.updateWorldMatrix(true,false);
-  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;const q=new THREE.Vector3();
-  for(let j=0;j<pos.count;j++){q.fromBufferAttribute(pos,j).applyMatrix4(o.matrixWorld);if(q.x<minX)minX=q.x;if(q.x>maxX)maxX=q.x;if(q.z<minZ)minZ=q.z;if(q.z>maxZ)maxZ=q.z}
-  if(Number.isFinite(minX)&&Number.isFinite(maxX)&&Number.isFinite(minZ)&&Number.isFinite(maxZ))obstacles.push({minX:minX-.16,maxX:maxX+.16,minZ:minZ-.16,maxZ:maxZ+.16});
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;const q=new THREE.Vector3();
+  for(let j=0;j<pos.count;j++){q.fromBufferAttribute(pos,j).applyMatrix4(o.matrixWorld);if(q.x<minX)minX=q.x;if(q.x>maxX)maxX=q.x;if(q.y<minY)minY=q.y;if(q.y>maxY)maxY=q.y;if(q.z<minZ)minZ=q.z;if(q.z>maxZ)maxZ=q.z}
+  const width=maxX-minX,depth=maxZ-minZ,height=maxY-minY;
+  if(![minX,maxX,minY,maxY,minZ,maxZ].every(Number.isFinite)||height<.18||minY>1.25||maxY<-.35||width>28||depth>28)return;
+  obstacles.push({minX:minX-.28,maxX:maxX+.28,minZ:minZ-.28,maxZ:maxZ+.28});
  });
  scene.traverse(o=>{
   if(!o.isMesh||!(o.userData?.walkableFloor||o.userData?.recastWalkable)||!o.geometry?.attributes?.position)return;
