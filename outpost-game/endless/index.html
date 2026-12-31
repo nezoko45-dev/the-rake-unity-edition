@@ -401,7 +401,7 @@ function vector3SampleNavMeshBuildSequence(field,actor){
 
 function vector3FlatNavPlaneGet(){
  const cache=window.__vector3FlatNavPlane||(window.__vector3FlatNavPlane={mesh:null,at:0,ray:new THREE.Raycaster(),origin:new THREE.Vector3(),down:new THREE.Vector3(0,-1,0)});
- const now=performance.now();if(cache.mesh&&now-cache.at<350)return cache.mesh;
+ const now=performance.now();if(cache.mesh&&now-cache.at<1200)return cache.mesh;
  const positions=[],obstacles=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
  scene.updateMatrixWorld(true);
  scene.traverse(o=>{
@@ -418,7 +418,7 @@ function vector3FlatNavPlaneGet(){
    const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
    a.fromBufferAttribute(pos,ia).applyMatrix4(o.matrixWorld);b.fromBufferAttribute(pos,ib).applyMatrix4(o.matrixWorld);c.fromBufferAttribute(pos,ic).applyMatrix4(o.matrixWorld);
    normal.crossVectors(v0.subVectors(b,a),v1.subVectors(c,a)).normalize();if(Math.abs(normal.y)<.55)continue;
-   const divisions=Math.max(1,Math.min(48,Math.ceil(Math.max(a.distanceTo(b),b.distanceTo(c),c.distanceTo(a))/.45)));
+   const divisions=Math.max(1,Math.min(8,Math.ceil(Math.max(a.distanceTo(b),b.distanceTo(c),c.distanceTo(a))/2.5)));
    const point=(u,v)=>new THREE.Vector3(a.x+(b.x-a.x)*u+(c.x-a.x)*v,.035,a.z+(b.z-a.z)*u+(c.z-a.z)*v);
    const addTri=(p1,p2,p3)=>{const mx=(p1.x+p2.x+p3.x)/3,mz=(p1.z+p2.z+p3.z)/3;if(obstacles.some(q=>mx>q.minX&&mx<q.maxX&&mz>q.minZ&&mz<q.maxZ))return;positions.push(p1.x,p1.y,p1.z,p2.x,p2.y,p2.z,p3.x,p3.y,p3.z)};
    for(let row=0;row<divisions;row++)for(let col=0;col<divisions-row;col++){
