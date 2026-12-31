@@ -216,7 +216,7 @@ function vectorNodeBuildField(actor,target,records,radius){
    const ca=Math.cos(spread),sa=Math.sin(spread),rx=cx*ca-cz*sa,rz=cx*sa+cz*ca;
    let clear=range;
    for(let d=step;d<=range;d+=step){
-    const end={x:p.x+rx*d,z:p.z+rz*d};
+    const end={x:p.x+rx*d,y:p.y,z:p.z+rz*d};
     let blocked=false;
     for(const obstacle of shapes){if(vectorNodeSegmentHits(p,end,obstacle,padding)){blocked=true;break}}
     if(blocked){clear=Math.max(0,d-step);break}
