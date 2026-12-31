@@ -34,6 +34,20 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  }
  const shapes=shapesOverride||vectorNodeShapes(records||[]),body=Math.max(.15,Number(radius)||.4);
  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1,gx=tx/tl,gz=tz/tl;
+ let repelX=0,repelZ=0,repelStrength=0;
+ for(const shape of shapes){
+  const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
+  const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
+  let ax=p.x-qx,az=p.z-qz,gap=Math.hypot(ax,az);
+  if(gap<.0001){ax=p.x-shape.x;az=p.z-shape.z;gap=Math.hypot(ax,az)||1}
+  const clearance=Math.max(.05,gap-body),range=4.6;
+  if(clearance>=range)continue;
+  const strength=Math.pow(1-clearance/range,2);
+  repelX+=(ax/gap)*strength;repelZ+=(az/gap)*strength;repelStrength+=strength;
+ }
+ const repelLen=Math.hypot(repelX,repelZ)||1;
+ if(repelStrength>0){repelX/=repelLen;repelZ/=repelLen;}
+
  const cell=cache.cell,cx=Math.floor(p.x/cell),cz=Math.floor(p.z/cell),near=[];
  for(let ix=-3;ix<=3;ix++)for(let iz=-3;iz<=3;iz++){
   const bucket=cache.grid.get((cx+ix)+','+(cz+iz));if(!bucket)continue;
@@ -66,8 +80,11 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   sumX+=vx*weight;sumZ+=vz*weight;total+=weight;
  }
  if(total<.0001)return{x:gx,z:gz,mode:'target-centroid-fallback',repulsion:0,blocker:null,centroids:0};
- const len=Math.hypot(sumX,sumZ)||1,repulsion=wallWeight/total;
- return{x:sumX/len,z:sumZ/len,mode:repulsion>.04?'centroid-wall-blend':'centroid-target-blend',repulsion,blocker:nearest,centroids:near.length};
+ const len=Math.hypot(sumX,sumZ)||1,centroidX=sumX/len,centroidZ=sumZ/len;
+ const repulsion=Math.min(1,wallWeight/total+repelStrength*.22),repelMix=Math.min(.78,repelStrength*.34);
+ let outX=centroidX*(1-repelMix)+repelX*repelMix,outZ=centroidZ*(1-repelMix)+repelZ*repelMix;
+ const outLen=Math.hypot(outX,outZ)||1;outX/=outLen;outZ/=outLen;
+ return{x:outX,z:outZ,repelX,repelZ,repelStrength,mode:repelStrength>.05?'centroid+repulsive-vector-field':'centroid-target-blend',repulsion,blocker:nearest,centroids:near.length};
 }
 
 import * as THREE from 'three';
@@ -435,9 +452,12 @@ function vectorNodeSelectActorPath(actor,target,steering){
  const wantsDetour=Number(steering.repulsion)>.08;
  if(!path.locked||!wantsDetour){
   path.steering.set(steering.x,0,steering.z);
-  const sl=Math.hypot(path.steering.x,path.steering.z)||1;
-  path.steering.x/=sl;path.steering.z/=sl;
+ }else if(Number(steering.repelStrength)>.01){
+  path.steering.x=path.steering.x*.78+steering.repelX*.22;
+  path.steering.z=path.steering.z*.78+steering.repelZ*.22;
  }
+ const sl=Math.hypot(path.steering.x,path.steering.z)||1;
+ path.steering.x/=sl;path.steering.z/=sl;
  path.locked=wantsDetour;
  path.target.set(target.x,target.y||0,target.z);
  path.mode=steering.mode||'steering';
