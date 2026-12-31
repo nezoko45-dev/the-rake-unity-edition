@@ -401,7 +401,7 @@ function vector3SampleNavMeshBuildSequence(field,actor){
 
 function vector3FlatNavPlaneGet(){
  const cache=window.__vector3FlatNavPlane||(window.__vector3FlatNavPlane={mesh:null,at:0,obstacles:[],origin:new THREE.Vector3()});
- const now=performance.now();if(cache.mesh&&now-cache.at<1200)return cache.mesh;
+ const now=performance.now();if(cache.mesh&&now-cache.at<5000)return cache.mesh;
  const positions=[],obstacles=[],a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),normal=new THREE.Vector3(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
  const insideTriangleForPlane=(x,z,ax,az,bx,bz,cx,cz)=>{const d=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);if(Math.abs(d)<1e-9)return false;const u=((bz-cz)*(x-cx)+(cx-bx)*(z-cz))/d,v=((cz-az)*(x-cx)+(ax-cx)*(z-cz))/d;return u>=-1e-5&&v>=-1e-5&&u+v<=1.00001};
  scene.updateMatrixWorld(true);
@@ -426,6 +426,9 @@ function vector3FlatNavPlaneGet(){
   if(![minX,maxX,minY,maxY,minZ,maxZ].every(Number.isFinite)||height<.18||minY>1.25||maxY<-.35||width>28||depth>28)return;
   obstacles.push({minX:minX-.28,maxX:maxX+.28,minZ:minZ-.28,maxZ:maxZ+.28});
  });
+ const planeGrid=new Set(),planeCell=.5,blockedCells=new Set();
+ for(const q of obstacles){const x0=Math.floor(q.minX/planeCell),x1=Math.floor(q.maxX/planeCell),z0=Math.floor(q.minZ/planeCell),z1=Math.floor(q.maxZ/planeCell);for(let gx=x0;gx<=x1;gx++)for(let gz=z0;gz<=z1;gz++)blockedCells.add(gx+','+gz)}
+ const blockedCell=(x0,z0,x1,z1)=>blockedCells.has(Math.floor(((x0+x1)*.5)/planeCell)+','+Math.floor(((z0+z1)*.5)/planeCell));
  scene.traverse(o=>{
   if(!o.isMesh||!(o.userData?.walkableFloor||o.userData?.recastWalkable)||!o.geometry?.attributes?.position)return;
   const g=o.geometry,pos=g.attributes.position,idx=g.index,count=idx?idx.count:pos.count;o.updateWorldMatrix(true,false);
@@ -436,30 +439,15 @@ function vector3FlatNavPlaneGet(){
    const divisions=Math.max(1,Math.min(8,Math.ceil(Math.max(a.distanceTo(b),b.distanceTo(c),c.distanceTo(a))/2.5)));
    const point=(u,v)=>new THREE.Vector3(a.x+(b.x-a.x)*u+(c.x-a.x)*v,.035,a.z+(b.z-a.z)*u+(c.z-a.z)*v);
     const tile=.5,minGX=Math.floor(Math.min(a.x,b.x,c.x)/tile),maxGX=Math.ceil(Math.max(a.x,b.x,c.x)/tile),minGZ=Math.floor(Math.min(a.z,b.z,c.z)/tile),maxGZ=Math.ceil(Math.max(a.z,b.z,c.z)/tile);
-   const blockedCell=(x0,z0,x1,z1)=>obstacles.some(q=>x1>q.minX&&x0<q.maxX&&z1>q.minZ&&z0<q.maxZ);
    for(let gx=minGX;gx<maxGX;gx++)for(let gz=minGZ;gz<maxGZ;gz++){
     const x0=gx*tile,z0=gz*tile,x1=x0+tile,z1=z0+tile,cx=(x0+x1)*.5,cz=(z0+z1)*.5;
     if(!insideTriangleForPlane(cx,cz,a.x,a.z,b.x,b.z,c.x,c.z)||blockedCell(x0,z0,x1,z1))continue;
-    positions.push(x0,.035,z0,x1,.035,z0,x1,.035,z1,x0,.035,z0,x1,.035,z1,x0,.035,z1);
+    positions.push(x0,.035,z0,x1,.035,z0,x1,.035,z1,x0,.035,z0,x1,.035,z1,x0,.035,z1);planeGrid.add(gx+','+gz);
    }
   }
  });
- const merged=[];
- for(const source of obstacles){
-  let r={...source},changed=true;
-  while(changed){changed=false;for(let j=merged.length-1;j>=0;j--){const q=merged[j];if(r.minX<=q.maxX+.001&&r.maxX>=q.minX-.001&&r.minZ<=q.maxZ+.001&&r.maxZ>=q.minZ-.001){r={minX:Math.min(r.minX,q.minX),maxX:Math.max(r.maxX,q.maxX),minZ:Math.min(r.minZ,q.minZ),maxZ:Math.max(r.maxZ,q.maxZ)};merged.splice(j,1);changed=true;}}}
-  merged.push(r);
- }
- obstacles.length=0;obstacles.push(...merged);
  cache.obstacles=obstacles;
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
- const planeGrid=new Set(),planeCell=.5,pa=geometry.attributes.position;
- const insideTri=(x,z,ax,az,bx,bz,cx,cz)=>{const d=(bz-cz)*(ax-cx)+(cx-bx)*(az-cz);if(Math.abs(d)<1e-9)return false;const u=((bz-cz)*(x-cx)+(cx-bx)*(z-cz))/d,v=((cz-az)*(x-cx)+(ax-cx)*(z-cz))/d,w=1-u-v;return u>=-1e-5&&v>=-1e-5&&w>=-1e-5};
- for(let i=0;i+2<pa.count;i+=3){
-  const ax=pa.getX(i),az=pa.getZ(i),bx=pa.getX(i+1),bz=pa.getZ(i+1),cx=pa.getX(i+2),cz=pa.getZ(i+2);
-  const minGX=Math.floor(Math.min(ax,bx,cx)/planeCell),maxGX=Math.floor(Math.max(ax,bx,cx)/planeCell),minGZ=Math.floor(Math.min(az,bz,cz)/planeCell),maxGZ=Math.floor(Math.max(az,bz,cz)/planeCell);
-  for(let gx=minGX;gx<=maxGX;gx++)for(let gz=minGZ;gz<=maxGZ;gz++){const x=(gx+.5)*planeCell,z=(gz+.5)*planeCell;if(insideTri(x,z,ax,az,bx,bz,cx,cz))planeGrid.add(gx+','+gz)}
- }
  cache.planeGrid=planeGrid;cache.planeGridCell=planeCell;
  if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask with rectangular object cutouts';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
  else{cache.mesh.geometry.dispose();cache.mesh.geometry=geometry}
