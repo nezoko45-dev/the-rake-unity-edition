@@ -441,28 +441,6 @@ function vector3SampleNavMeshBuildSequence(field,actor){
  }
  return route;
 }
-function vectorNodeSelectActorPath(actor,target,steering){
- const dx=target.x-actor.position.x,dz=target.z-actor.position.z,len=Math.hypot(dx,dz)||1;
- let path=actor.path;
- if(!path||!path.direction?.isVector3||!path.steering?.isVector3){
-  path=actor.path={direction:new THREE.Vector3(),steering:new THREE.Vector3(),target:new THREE.Vector3(),locked:false,mode:'direct'};
- }
- if(path.target.distanceToSquared(new THREE.Vector3(target.x,target.y||0,target.z))>2.25)path.locked=false;
- path.direction.set(dx/len,0,dz/len);
- const wantsDetour=Number(steering.repulsion)>.08;
- if(!path.locked||!wantsDetour){
-  path.steering.set(steering.x,0,steering.z);
- }else if(Number(steering.repelStrength)>.01){
-  path.steering.x=path.steering.x*.78+steering.repelX*.22;
-  path.steering.z=path.steering.z*.78+steering.repelZ*.22;
- }
- const sl=Math.hypot(path.steering.x,path.steering.z)||1;
- path.steering.x/=sl;path.steering.z/=sl;
- path.locked=wantsDetour;
- path.target.set(target.x,target.y||0,target.z);
- path.mode=steering.mode||'steering';
- return path.steering;
-}
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
@@ -711,8 +689,8 @@ function crossProductLosSteering(actor,p,target,records,radius){
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};actor.path=null;return false}
- const f=localVectorFieldSteering(actor,p,target,records,radius),pathVector=vectorNodeSelectActorPath(actor,target,f),step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};return false}
+ const f=localVectorFieldSteering(actor,p,target,records,radius),pathVector=f,step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
  if(step>.0001)moveStep(pathVector.x*step,pathVector.z*step);
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(actor.rotation)actor.rotation.y=Math.atan2(pathVector.x,pathVector.z);
