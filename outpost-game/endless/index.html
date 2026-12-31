@@ -8,46 +8,36 @@
 <div id="help">WASD MOVE · MOUSE LOOK · SHIFT SPRINT · F FLASHLIGHT · G AI GIZMOS<br>Click to capture mouse · Survive the endless forest</div><div id="notice"></div><div id="cross"></div><button id="toggle">AI GIZMOS: OFF</button>
 <div id="overlay"><div id="panel"><h1>THE RAKE</h1><p>ENDLESS FOREST<br>Daylight is temporary. The Rake comes out when night falls.<br>Stay near the survivors. Keep your flashlight ready.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
-function wallTangentRepulsionField(actor,p,target,records,radius,shapesOverride){
- const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz)||1,gx=dx/d,gz=dz/d,shapes=shapesOverride||vectorNodeShapes(records||[]),ud=actor.userData||(actor.userData={});
- const body=Math.max(.15,Number(radius)||.4),range=7.5;
- let nearest=null,nearestClearance=Infinity,nearestNX=0,nearestNZ=0;
- const prepared=[];
- for(const shape of shapes){
-  const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
-  let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz);
-  if(gap<.0001){nx=p.x-shape.x;nz=p.z-shape.z;gap=Math.hypot(nx,nz)||1}
-  nx/=gap;nz/=gap;const clearance=Math.max(0,gap-body);
-  if(clearance>=range)continue;
-  const q=1-clearance/range,w=q*q/(.35+clearance);
-  prepared.push({shape,nx,nz,clearance,w});
-  if(clearance<nearestClearance){nearestClearance=clearance;nearest=shape;nearestNX=nx;nearestNZ=nz}
- }
- let side=ud._wallFieldSide||0;
- const blockerKey=nearest&&(nearest.record?.uuid||nearest.uuid||nearest.id||nearest);
- if(nearest){
-  if(ud._wallFieldBlocker!==blockerKey||!side){
-   const align=(-nearestNZ)*gx+nearestNX*gz;
-   side=align>=0?1:-1;ud._wallFieldSide=side;ud._wallFieldBlocker=blockerKey;
+function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
+ const shapes=shapesOverride||vectorNodeShapes(records||[]),body=Math.max(.15,Number(radius)||.4),spacing=2.5,range=7.5;
+ const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1,gx=tx/tl,gz=tz/tl;
+ let fieldX=0,fieldZ=0,totalGrid=0,avoidTotal=0,nearest=null,nearestClearance=Infinity;
+ const nodes=[];
+ for(let ix=-1;ix<=1;ix++)for(let iz=-1;iz<=1;iz++){
+  const nx=p.x+ix*spacing,nz=p.z+iz*spacing,dx=target.x-nx,dz=target.z-nz,dl=Math.hypot(dx,dz)||1;
+  let vx=dx/dl,vz=dz/dl,avx=0,avz=0,weightSum=0,nodeNearest=null,nodeClearance=Infinity;
+  for(const shape of shapes){
+   const qx=Math.max(shape.x-shape.hx,Math.min(nx,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(nz,shape.z+shape.hz));
+   let rx=nx-qx,rz=nz-qz,gap=Math.hypot(rx,rz);
+   if(gap<.0001){rx=nx-shape.x;rz=nz-shape.z;gap=Math.hypot(rx,rz)||1}
+   const clearance=Math.max(0,gap-body);if(clearance>=range)continue;
+   rx/=gap;rz/=gap;
+   const proximity=1-clearance/range,w=proximity*proximity/(.45+clearance);
+   avx+=rx*w;avz+=rz*w;weightSum+=w;
+   if(clearance<nodeClearance){nodeClearance=clearance;nodeNearest=shape}
   }
- }else{ud._wallFieldBlocker=null;ud._wallFieldSide=0;side=0}
- let tx=0,tz=0,total=0;
- if(side)for(const item of prepared){const ax=-item.nz*side,az=item.nx*side;tx+=ax*item.w;tz+=az*item.w;total+=item.w}
- const tl=Math.hypot(tx,tz);let vx=gx,vz=gz,strength=0;
- if(tl>.00001){tx/=tl;tz/=tl;strength=Math.min(.72,total*.34);vx=gx*(1-strength)+tx*strength;vz=gz*(1-strength)+tz*strength}
- const len=Math.hypot(vx,vz)||1;
- let outX=vx/len,outZ=vz/len;
- if(nearest){
-  const lockKey=blockerKey;
-  if(ud._wallVectorLockKey===lockKey&&Number.isFinite(ud._wallVectorLockX)&&Number.isFinite(ud._wallVectorLockZ)){
-   outX=ud._wallVectorLockX;outZ=ud._wallVectorLockZ;
-  }else{
-   ud._wallVectorLockKey=lockKey;ud._wallVectorLockX=outX;ud._wallVectorLockZ=outZ;
-  }
- }else{
-  ud._wallVectorLockKey=null;ud._wallVectorLockX=null;ud._wallVectorLockZ=null;
+  const al=Math.hypot(avx,avz),strength=Math.min(.82,weightSum*.42);
+  if(al>.00001){avx/=al;avz/=al;vx=vx*(1-strength)+avx*strength;vz=vz*(1-strength)+avz*strength}
+  const vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;
+  const dist=Math.hypot(ix*spacing,iz*spacing),sampleWeight=1/(1+dist*.55);
+  fieldX+=vx*sampleWeight;fieldZ+=vz*sampleWeight;totalGrid+=sampleWeight;
+  avoidTotal+=strength*sampleWeight;
+  if(nodeNearest&&nodeClearance<nearestClearance){nearestClearance=nodeClearance;nearest=nodeNearest}
+  nodes.push({x:nx,z:nz,dx:vx,dz:vz,weight:sampleWeight,avoidance:strength});
  }
- return{x:outX,z:outZ,mode:strength>.04?'wall-tangent-repulsion-field':'target-attraction',repulsion:strength,blocker:nearest};
+ const len=Math.hypot(fieldX,fieldZ)||1,outX=fieldX/len,outZ=fieldZ/len;
+ const repulsion=totalGrid?avoidTotal/totalGrid:0;
+ return{x:outX,z:outZ,mode:repulsion>.04?'vector-field-blend':'target-attraction',repulsion,blocker:nearest,nodes};
 }
 
 import * as THREE from 'three';
@@ -653,7 +643,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};actor.path=null;return false}
- const f=wallTangentRepulsionField(actor,p,target,records,radius),step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ const f=localVectorFieldSteering(actor,p,target,records,radius),step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
  if(step>.0001)moveStep(f.x*step,f.z*step);
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(actor.rotation)actor.rotation.y=Math.atan2(f.x,f.z);
