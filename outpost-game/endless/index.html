@@ -494,8 +494,8 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const bx=baseDirection?.x||tx,bz=baseDirection?.z||tz,bl=Math.hypot(bx,bz)||1,desiredX=(tx+bx/bl)*.5,desiredZ=(tz+bz/bl)*.5,dl=Math.hypot(desiredX,desiredZ)||1;
  const grid=cache.planeGrid,cell=cache.planeGridCell||.5;let best=null,bestScore=-Infinity;
  if(!grid)return baseDirection;
- for(let i=0;i<100;i++){
-  const angle=i*(Math.PI*2/100),vx=Math.cos(angle),vz=Math.sin(angle);let clear=0;
+ for(let i=0;i<28;i++){
+  const angle=i*(Math.PI*2/28),vx=Math.cos(angle),vz=Math.sin(angle);let clear=0;
   const sampleStep=Math.max(.5,cell),sampleCount=Math.ceil(100/sampleStep);
   for(let n=1;n<=sampleCount;n++){
    const step=Math.min(100,n*sampleStep),x=p.x+vx*step,z=p.z+vz*step,key=Math.floor(x/cell)+','+Math.floor(z/cell);
