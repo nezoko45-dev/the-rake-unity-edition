@@ -204,25 +204,46 @@ function vectorNodeBuildField(actor,target,records,radius){
  const cols=Math.max(2,Math.min(80,Math.ceil((maxX-minX)/spacing)+1)),rows=Math.max(2,Math.min(80,Math.ceil((maxZ-minZ)/spacing)+1)),sx=(maxX-minX)/(cols-1),sz=(maxZ-minZ)/(rows-1),nodes=[],padding=Math.max(.08,(Number(radius)||.4)*.25);
  for(let iz=0;iz<rows;iz++)for(let ix=0;ix<cols;ix++){const x=minX+ix*sx,z=minZ+iz*sz,progress=THREE.MathUtils.clamp(((x-p.x)*(target.x-p.x)+(z-p.z)*(target.z-p.z))/Math.max(.001,(target.x-p.x)**2+(target.z-p.z)**2),0,1);let y=p.y+(target.y-p.y)*progress;const stair=TOWER_STAIRS,stairDx=Math.max(stair.minX-x,0,x-stair.maxX),stairDz=Math.max(stair.topZ-z,0,z-stair.bottomZ);if(Math.hypot(stairDx,stairDz)<=8)y=stair.height*THREE.MathUtils.clamp((stair.bottomZ-z)/(stair.bottomZ-stair.topZ),0,1);const q={x,y,z};if(!vectorNodePointBlocked(q.x,q.z,shapes,padding,null,q.y))nodes.push(q)}
  return {nodes,minX,maxX,minY:bounds.minY,maxY:bounds.maxY,minZ,maxZ,spacing,cols,rows,targetX:target.x,targetY:target.y,targetZ:target.z,builtAt:performance.now(),obstacleCount:shapes.length,shapes,radius,navigationType:"whole-map-world-position-nodes"};
-}function vectorNodeFieldDirection(field,p,target,actor,dt){
- if(!field?.nodes?.length)return null;
- const spacing=Math.max(1,Number(field.spacing)||3),tx=target.x-p.x,tz=target.z-p.z,base=Math.hypot(tx,tz)||1;
- const current=actor?.userData?._vectorNodeWaypoint;
- if(current&&Math.hypot(current.x-p.x,current.z-p.z)>.45&&Math.hypot(target.x-current.x,target.z-current.z)<base+spacing*1.5){
-  if(!vectorNodePathBlocked(p,current,field.shapes||[],Math.max(.12,(Number(field.radius)||.4)*.9)))return {x:(current.x-p.x)/Math.hypot(current.x-p.x,current.z-p.z),z:(current.z-p.z)/Math.hypot(current.x-p.x,current.z-p.z),nearbyNodes:1,waypoint:current};
+}function vectorNodeFovPlaneDirection(field,p,target,actor,dt){
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz)||1,fx=dx/dist,fz=dz/dist;
+ const shapes=field.shapes||[],padding=Math.max(.12,(Number(field.radius)||.4)*.9),range=Math.min(14,Math.max(7,dist+2));
+ const samples=[-.14,-.07,0,.07,.14],step=1.25,candidates=[];
+ let best=null,bestScore=-Infinity;
+ for(let deg=-90;deg<=90;deg+=15){
+  const a=deg*Math.PI/180,c=Math.cos(a),s=Math.sin(a),cx=fx*c-fz*s,cz=fx*s+fz*c;
+  let total=0,clearRays=0;
+  for(const spread of samples){
+   const ca=Math.cos(spread),sa=Math.sin(spread),rx=cx*ca-cz*sa,rz=cx*sa+cz*ca;
+   let clear=range;
+   for(let d=step;d<=range;d+=step){
+    const end={x:p.x+rx*d,z:p.z+rz*d};
+    let blocked=false;
+    for(const obstacle of shapes){if(vectorNodeSegmentHits(p,end,obstacle,padding)){blocked=true;break}}
+    if(blocked){clear=Math.max(0,d-step);break}
+   }
+   total+=clear;if(clear>=range-step)clearRays++;
+  }
+  const openness=total/samples.length,alignment=(cx*fx+cz*fz);
+  const score=openness*.78+alignment*5.5;
+  candidates.push({angle:deg,openness,clearRays,score,x:cx,z:cz});
+  if(score>bestScore){bestScore=score;best=candidates[candidates.length-1]}
  }
- let best=null,bestScore=Infinity;
- for(const n of field.nodes){
-  const dx=n.x-p.x,dz=n.z-p.z,d=Math.hypot(dx,dz);if(d<.45||d>spacing*1.8)continue;
-  const remaining=Math.hypot(target.x-n.x,target.z-n.z),progress=base-remaining;
-  if(progress<-.35*spacing)continue;
-  if(vectorNodePathBlocked(p,n,field.shapes||[],Math.max(.12,(Number(field.radius)||.4)*.9)))continue;
-  const score=remaining+d*.12+(progress<0?spacing:0);
-  if(score<bestScore){bestScore=score;best=n}
+ if(!best)return null;
+ const ud=actor?.userData||(actor?actor.userData={}:null);
+ let x=best.x*.72+fx*.28,z=best.z*.72+fz*.28,len=Math.hypot(x,z)||1;x/=len;z/=len;
+ if(ud){
+  const previous=ud._vectorNodeFovAngle;
+  if(Number.isFinite(previous)&&Math.abs(previous-best.angle)<30){
+   const old=previous*Math.PI/180,ox=fx*Math.cos(old)-fz*Math.sin(old),oz=fx*Math.sin(old)+fz*Math.cos(old);
+   x=x*.82+ox*.18;z=z*.82+oz*.18;len=Math.hypot(x,z)||1;x/=len;z/=len;
+  }
+  ud._vectorNodeFovAngle=best.angle;
+  ud._vectorNodeFovPlane={angle:best.angle,openness:best.openness,clearRays:best.clearRays,totalRays:samples.length,range,mode:"multi-plane-free-space"};
  }
- if(!best)return {x:0,z:0,nearbyNodes:0,waypoint:null};
- actor.userData._vectorNodeWaypoint=best;
- return {x:(best.x-p.x)/Math.hypot(best.x-p.x,best.z-p.z),z:(best.z-p.z)/Math.hypot(best.x-p.x,best.z-p.z),nearbyNodes:1,waypoint:best};
+ return {x,z,nearbyNodes:best.clearRays,waypoint:{x:p.x+x*range*.65,z:p.z+z*range*.65},fovPlane:best};
+}
+function vectorNodeFieldDirection(field,p,target,actor,dt){
+ return vectorNodeFovPlaneDirection(field,p,target,actor,dt);
 }
 function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){return moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep);}function makeObjectSoundUrl(){
  const rate=12000,count=Math.floor(rate*.18),buffer=new ArrayBuffer(44+count),v=new DataView(buffer);
