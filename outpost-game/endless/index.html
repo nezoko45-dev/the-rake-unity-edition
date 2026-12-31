@@ -439,24 +439,28 @@ function setFlatNavMaskVisible(show){
 }
 addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)setFlatNavMaskVisible(!window.__flatNavMaskVisible)});
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
- const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position;
+ const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now();
  if(!plane?.geometry?.attributes?.position?.count)return baseDirection;
+ const memo=ud._flatPlaneSteerCache;
+ if(memo&&now<memo.nextAt&&memo.targetX===target.x&&memo.targetZ===target.z)return memo.direction;
  const dx=target.x-p.x,dz=target.z-p.z,tl=Math.hypot(dx,dz)||1,tx=dx/tl,tz=dz/tl;
  const bx=baseDirection?.x||tx,bz=baseDirection?.z||tz,bl=Math.hypot(bx,bz)||1,desiredX=(tx+bx/bl)*.5,desiredZ=(tz+bz/bl)*.5,dl=Math.hypot(desiredX,desiredZ)||1;
  let best=null,bestScore=-Infinity;
- for(let i=0;i<24;i++){
-  const angle=i*Math.PI/12,vx=Math.cos(angle),vz=Math.sin(angle);let run=0;
-  for(let step=.55;step<=2.21;step+=.55){
-   cache.origin.set(p.x+vx*step,4,p.z+vz*step);cache.ray.set(cache.origin,cache.down);cache.ray.near=0;cache.ray.far=8;
-   if(!cache.ray.intersectObject(plane,false).length)break;run++;
-  }
-  if(!run)continue;
-  const align=(vx*desiredX+vz*desiredZ)/dl,score=run*1.7+align*1.4;
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz,run,align}}
+ for(let i=0;i<8;i++){
+  const angle=i*Math.PI/4,vx=Math.cos(angle),vz=Math.sin(angle);
+  cache.origin.set(p.x+vx*.12,4,p.z+vz*.12);cache.ray.set(cache.origin,cache.down);cache.ray.near=0;cache.ray.far=7;
+  const clear=cache.ray.intersectObject(plane,false).length>0;
+  if(!clear)continue;
+  const align=(vx*desiredX+vz*desiredZ)/dl,score=align;
+  if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
  }
- if(!best)return baseDirection;
- const mix=.68,ox=best.x*mix+bx/bl*(1-mix),oz=best.z*mix+bz/bl*(1-mix),len=Math.hypot(ox,oz)||1;
- const out=new THREE.Vector3(ox/len,0,oz/len);out.waypoint=baseDirection?.waypoint||{x:p.x+out.x*2,z:p.z+out.z*2};out.flatPlaneSamples=best.run;return out;
+ let out=baseDirection;
+ if(best){
+  const mix=.68,ox=best.x*mix+bx/bl*(1-mix),oz=best.z*mix+bz/bl*(1-mix),len=Math.hypot(ox,oz)||1;
+  out=new THREE.Vector3(ox/len,0,oz/len);out.waypoint=baseDirection?.waypoint||{x:p.x+out.x*2,z:p.z+out.z*2};out.flatPlaneSamples=1;
+ }
+ ud._flatPlaneSteerCache={nextAt:now+220,targetX:target.x,targetZ:target.z,direction:out};
+ return out;
 }
 
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
