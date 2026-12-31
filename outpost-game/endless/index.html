@@ -9,35 +9,65 @@
 <div id="overlay"><div id="panel"><h1>THE RAKE</h1><p>ENDLESS FOREST<br>Daylight is temporary. The Rake comes out when night falls.<br>Stay near the survivors. Keep your flashlight ready.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
- const shapes=shapesOverride||vectorNodeShapes(records||[]),body=Math.max(.15,Number(radius)||.4),spacing=2.5,range=7.5;
- const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1,gx=tx/tl,gz=tz/tl;
- let fieldX=0,fieldZ=0,totalGrid=0,avoidTotal=0,nearest=null,nearestClearance=Infinity;
- const nodes=[];
- for(let ix=-1;ix<=1;ix++)for(let iz=-1;iz<=1;iz++){
-  const nx=p.x+ix*spacing,nz=p.z+iz*spacing,dx=target.x-nx,dz=target.z-nz,dl=Math.hypot(dx,dz)||1;
-  let vx=dx/dl,vz=dz/dl,avx=0,avz=0,weightSum=0,nodeNearest=null,nodeClearance=Infinity;
-  for(const shape of shapes){
-   const qx=Math.max(shape.x-shape.hx,Math.min(nx,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(nz,shape.z+shape.hz));
-   let rx=nx-qx,rz=nz-qz,gap=Math.hypot(rx,rz);
-   if(gap<.0001){rx=nx-shape.x;rz=nz-shape.z;gap=Math.hypot(rx,rz)||1}
-   const clearance=Math.max(0,gap-body);if(clearance>=range)continue;
-   rx/=gap;rz/=gap;
-   const proximity=1-clearance/range,w=proximity*proximity/(.45+clearance);
-   avx+=rx*w;avz+=rz*w;weightSum+=w;
-   if(clearance<nodeClearance){nodeClearance=clearance;nodeNearest=shape}
+ const floorCache=vector3SampleNavMeshFloorMeshes();
+ const cache=window.__centroidBlendFieldCache||(window.__centroidBlendFieldCache={version:-1,nodes:[],grid:new Map(),cell:3});
+ if(cache.version!==floorCache.version||!cache.nodes.length){
+  const nodes=[],grid=new Map(),cell=cache.cell,a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+  for(const mesh of floorCache.meshes){
+   if(!mesh?.visible)continue;
+   const g=mesh.geometry,pos=g?.attributes?.position;if(!pos)continue;
+   mesh.updateWorldMatrix(true,false);const idx=g.index,count=idx?idx.count:pos.count;
+   for(let i=0;i+2<count&&nodes.length<24000;i+=3){
+    const ia=idx?idx.getX(i):i,ib=idx?idx.getX(i+1):i+1,ic=idx?idx.getX(i+2):i+2;
+    a.fromBufferAttribute(pos,ia).applyMatrix4(mesh.matrixWorld);
+    b.fromBufferAttribute(pos,ib).applyMatrix4(mesh.matrixWorld);
+    c.fromBufferAttribute(pos,ic).applyMatrix4(mesh.matrixWorld);
+    const cross=(b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
+    if(Math.abs(cross)<.0001)continue;
+    const node={x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3,z:(a.z+b.z+c.z)/3};
+    const id=nodes.length;nodes.push(node);
+    const key=Math.floor(node.x/cell)+','+Math.floor(node.z/cell);
+    let bucket=grid.get(key);if(!bucket)grid.set(key,bucket=[]);bucket.push(id);
+   }
   }
-  const al=Math.hypot(avx,avz),strength=Math.min(.82,weightSum*.42);
-  if(al>.00001){avx/=al;avz/=al;vx=vx*(1-strength)+avx*strength;vz=vz*(1-strength)+avz*strength}
-  const vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;
-  const dist=Math.hypot(ix*spacing,iz*spacing),sampleWeight=1/(1+dist*.55);
-  fieldX+=vx*sampleWeight;fieldZ+=vz*sampleWeight;totalGrid+=sampleWeight;
-  avoidTotal+=strength*sampleWeight;
-  if(nodeNearest&&nodeClearance<nearestClearance){nearestClearance=nodeClearance;nearest=nodeNearest}
-  nodes.push({x:nx,z:nz,dx:vx,dz:vz,weight:sampleWeight,avoidance:strength});
+  cache.version=floorCache.version;cache.nodes=nodes;cache.grid=grid;
  }
- const len=Math.hypot(fieldX,fieldZ)||1,outX=fieldX/len,outZ=fieldZ/len;
- const repulsion=totalGrid?avoidTotal/totalGrid:0;
- return{x:outX,z:outZ,mode:repulsion>.04?'vector-field-blend':'target-attraction',repulsion,blocker:nearest,nodes};
+ const shapes=shapesOverride||vectorNodeShapes(records||[]),body=Math.max(.15,Number(radius)||.4);
+ const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1,gx=tx/tl,gz=tz/tl;
+ const cell=cache.cell,cx=Math.floor(p.x/cell),cz=Math.floor(p.z/cell),near=[];
+ for(let ix=-3;ix<=3;ix++)for(let iz=-3;iz<=3;iz++){
+  const bucket=cache.grid.get((cx+ix)+','+(cz+iz));if(!bucket)continue;
+  for(const id of bucket){const node=cache.nodes[id],dx=node.x-p.x,dz=node.z-p.z,d2=dx*dx+dz*dz;if(d2<=81)near.push({node,d2})}
+ }
+ near.sort((a,b)=>a.d2-b.d2);near.length=Math.min(8,near.length);
+ let sumX=0,sumZ=0,total=0,wallWeight=0,nearest=null,nearestClearance=Infinity;
+ for(const item of near){
+  const node=item.node,dist=Math.sqrt(item.d2),weight=1/(.45+dist);
+  let vx=target.x-node.x,vz=target.z-node.z,vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;
+  let closest=null,clearance=Infinity,nx=0,nz=0;
+  for(const shape of shapes){
+   const qx=Math.max(shape.x-shape.hx,Math.min(node.x,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(node.z,shape.z+shape.hz));
+   let ax=node.x-qx,az=node.z-qz,gap=Math.hypot(ax,az);
+   if(gap<.0001){ax=node.x-shape.x;az=node.z-shape.z;gap=Math.hypot(ax,az)||1}
+   const clear=Math.max(0,gap-body);
+   if(clear<3.8&&clear<clearance){clearance=clear;closest=shape;nx=ax/gap;nz=az/gap}
+  }
+  let wall=0;
+  if(closest){
+   let txWall=-nz,tzWall=nx;
+   if(txWall*gx+tzWall*gz<0){txWall=-txWall;tzWall=-tzWall}
+   wall=Math.max(0,1-clearance/3.8);
+   const mix=Math.min(.92,wall*.92);
+   vx=vx*(1-mix)+txWall*mix;vz=vz*(1-mix)+tzWall*mix;
+   const vl2=Math.hypot(vx,vz)||1;vx/=vl2;vz/=vl2;
+   wallWeight+=wall*weight;
+   if(clearance<nearestClearance){nearestClearance=clearance;nearest=closest}
+  }
+  sumX+=vx*weight;sumZ+=vz*weight;total+=weight;
+ }
+ if(total<.0001)return{x:gx,z:gz,mode:'target-centroid-fallback',repulsion:0,blocker:null,centroids:0};
+ const len=Math.hypot(sumX,sumZ)||1,repulsion=wallWeight/total;
+ return{x:sumX/len,z:sumZ/len,mode:repulsion>.04?'centroid-wall-blend':'centroid-target-blend',repulsion,blocker:nearest,centroids:near.length};
 }
 
 import * as THREE from 'three';
