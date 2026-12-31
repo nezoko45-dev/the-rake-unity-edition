@@ -699,64 +699,13 @@ function updateGlobalVectorGizmos(){
  }
 }
 function drawSampleBridgeDebug(){
- const R=4;
- let group=window.__fovPlaneIndicatorGroup;
- if(!group){group=new THREE.Group();group.name="Large circular polygon-clipped obstacle indicators";scene.add(group);window.__fovPlaneIndicatorGroup=group;}
- while(group.children.length){
-  const child=group.children[group.children.length-1];group.remove(child);
-  child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();
- }
- const found=new Set(),actors=[];
- const addActor=a=>{if(!a)return;const root=a.root||a.group||a;if(root?.position&&root.userData?._vectorNodeFovPlane&&!found.has(root)){found.add(root);actors.push(root)}};
- for(const a of (window.__vectorNodeActors||[]))addActor(a);
- for(const a of (window.__sampleNavActors||[]))addActor(a);
- scene.traverse(o=>addActor(o));
- // Clip each expanded obstacle rectangle against the 64-sided circular boundary.
- const clipPolygon=(subject,clip)=>{
-  let output=subject;
-  for(let i=0;i<clip.length&&output.length;i++){
-   const A=clip[i],B=clip[(i+1)%clip.length],input=output;output=[];
-   const cross=(P)=>((B.x-A.x)*(P.z-A.z)-(B.z-A.z)*(P.x-A.x));
-   const intersect=(P,Q)=>{const dx=Q.x-P.x,dz=Q.z-P.z,ex=B.x-A.x,ez=B.z-A.z,den=dx*ez-dz*ex;if(Math.abs(den)<1e-9)return Q;const t=((A.x-P.x)*ez-(A.z-P.z)*ex)/den;return {x:P.x+t*dx,z:P.z+t*dz}};
-   for(let j=0;j<input.length;j++){
-    const P=input[j],Q=input[(j+1)%input.length],pin=cross(P)>=-1e-8,qin=cross(Q)>=-1e-8;
-    if(pin&&qin)output.push(Q);else if(pin&&!qin)output.push(intersect(P,Q));else if(!pin&&qin){output.push(intersect(P,Q));output.push(Q)}
-   }
-  }
-  return output;
- };
- const circlePoly=Array.from({length:64},(_,i)=>({x:Math.cos(i*Math.PI*2/64),z:Math.sin(i*Math.PI*2/64)}));
- for(const actor of actors){
-  const info=actor.userData._vectorNodeFovPlane,p=actor.position;if(!info?.cutouts)continue;
-  const shape=new THREE.Shape();shape.absarc(0,0,1,0,Math.PI*2,false);
-  // Merge intersecting rectangles first so overlapping holes cannot invalidate triangulation.
-  const rects=info.cutouts.filter(c=>!(Number.isFinite(c.yMin)&&p.y>c.yMax+.25||Number.isFinite(c.yMax)&&p.y<c.yMin-.25)).map(c=>({minX:(c.x-c.hx)/R,maxX:(c.x+c.hx)/R,minZ:(c.z-c.hz)/R,maxZ:(c.z+c.hz)/R}));
-  for(let i=0;i<rects.length;i++){
-   for(let j=i+1;j<rects.length;){
-    const a=rects[i],b=rects[j];
-    if(a.minX<=b.maxX&&a.maxX>=b.minX&&a.minZ<=b.maxZ&&a.maxZ>=b.minZ){
-     a.minX=Math.min(a.minX,b.minX);a.maxX=Math.max(a.maxX,b.maxX);a.minZ=Math.min(a.minZ,b.minZ);a.maxZ=Math.max(a.maxZ,b.maxZ);rects.splice(j,1);j=i+1;
-    }else j++;
-   }
-  }
-  for(const r of rects){
-   const clipped=clipPolygon([{x:r.minX,z:r.minZ},{x:r.maxX,z:r.minZ},{x:r.maxX,z:r.maxZ},{x:r.minX,z:r.maxZ}],circlePoly);
-   if(clipped.length<3)continue;
-   const hole=new THREE.Path(),points=clipped.slice().reverse();
-   hole.moveTo(points[0].x,-points[0].z);for(let i=1;i<points.length;i++)hole.lineTo(points[i].x,-points[i].z);hole.closePath();shape.holes.push(hole);
-  }
-  const geo=new THREE.ShapeGeometry(shape,48);
-  const mat=new THREE.MeshBasicMaterial({color:0x20dfff,transparent:true,opacity:.58,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
-  const circle=new THREE.Mesh(geo,mat);circle.name="8-unit circular FOV with true polygon-clipped obstacle holes";
-  circle.rotation.x=-Math.PI/2;circle.scale.set(R,R,R);circle.position.set(p.x,(Number.isFinite(p.y)?p.y:0)+.14,p.z);circle.renderOrder=500;group.add(circle);
-  const edge=new THREE.Mesh(new THREE.RingGeometry(.99,1,96),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.98,side:THREE.DoubleSide,depthTest:false}));
-  edge.rotation.x=-Math.PI/2;edge.scale.set(R,R,R);edge.position.copy(circle.position);edge.position.y+=.025;edge.renderOrder=501;group.add(edge);
-  const chosen=info.candidates?.reduce((a,c)=>c.score>a.score?c:a,info.candidates[0]);
-  if(chosen){const direction=new THREE.ArrowHelper(new THREE.Vector3(chosen.x,0,chosen.z).normalize(),new THREE.Vector3(p.x,(Number.isFinite(p.y)?p.y:0)+.22,p.z),2.8,0xffffff,.55,.3);direction.renderOrder=502;group.add(direction)}
- }
- group.visible=!!window.__fovShow;
+ const group=window.__fovPlaneIndicatorGroup;
+ if(group){group.visible=false;while(group.children.length){const child=group.children.pop();child.parent=null;child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}}
 }
-function setFOVDebug(show){window.__fovShow=!!show;if(window.__vector3FloorNavDebugGroup)window.__vector3FloorNavDebugGroup.visible=!!show;drawSampleBridgeDebug()}
+function setFOVDebug(show){
+ window.__fovShow=false;
+ for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){const group=window[key];if(group)group.visible=false;}
+}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});}
 function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position||!target)return false;return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z})}
