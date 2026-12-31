@@ -10,6 +10,7 @@
 <script type="module">
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
+ const soundNow=performance.now();
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
  const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
  // Target attraction remains continuous; only world objects emit timed radial sound pulses.
