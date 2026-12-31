@@ -430,8 +430,14 @@ function vector3FlatNavPlaneGet(){
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();
  if(!cache.mesh){cache.mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168bff,side:THREE.DoubleSide,transparent:true,opacity:.48,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}));cache.mesh.name='Continuous blue ground navigation mask with object cutouts';cache.mesh.userData.flatNavigationPlane=true;cache.mesh.renderOrder=3;scene.add(cache.mesh)}
  else{cache.mesh.geometry.dispose();cache.mesh.geometry=geometry}
- cache.mesh.material.color.setHex(0x168bff);cache.mesh.material.opacity=.48;cache.mesh.visible=true;cache.mesh.renderOrder=3;cache.at=now;return cache.mesh;
+ cache.mesh.material.color.setHex(0x168bff);cache.mesh.material.opacity=.48;cache.mesh.visible=!!window.__flatNavMaskVisible;cache.mesh.renderOrder=3;cache.at=now;return cache.mesh;
 }
+function setFlatNavMaskVisible(show){
+ window.__flatNavMaskVisible=!!show;
+ const mesh=window.__vector3FlatNavPlane?.mesh;
+ if(mesh)mesh.visible=window.__flatNavMaskVisible;
+}
+addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)setFlatNavMaskVisible(!window.__flatNavMaskVisible)});
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position;
  if(!plane?.geometry?.attributes?.position?.count)return baseDirection;
