@@ -699,7 +699,7 @@ function drawSampleBridgeDebug(){
    const clipped=clipPolygon([{x:r.minX,z:r.minZ},{x:r.maxX,z:r.minZ},{x:r.maxX,z:r.maxZ},{x:r.minX,z:r.maxZ}],circlePoly);
    if(clipped.length<3)continue;
    const hole=new THREE.Path(),points=clipped.slice().reverse();
-   hole.moveTo(points[0].x,points[0].z);for(let i=1;i<points.length;i++)hole.lineTo(points[i].x,points[i].z);hole.closePath();shape.holes.push(hole);
+   hole.moveTo(points[0].x,-points[0].z);for(let i=1;i<points.length;i++)hole.lineTo(points[i].x,-points[i].z);hole.closePath();shape.holes.push(hole);
   }
   const geo=new THREE.ShapeGeometry(shape,48);
   const mat=new THREE.MeshBasicMaterial({color:0x20dfff,transparent:true,opacity:.58,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
