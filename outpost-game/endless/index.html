@@ -665,32 +665,46 @@ function updateGlobalVectorGizmos(){
 }
 function drawSampleBridgeDebug(){
  if(!window.__fovShow)return;
- let group=window.__vector3FloorNavDebugGroup||window.__sampleBridgeDebugGroup;
- if(!group){group=new THREE.Group();group.name="FOV free-space plane indicators";group.visible=false;scene.add(group);window.__vector3FloorNavDebugGroup=group;window.__sampleBridgeDebugGroup=group;}
- while(group.children.length){const child=group.children[group.children.length-1];group.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}
+ let group=window.__fovPlaneIndicatorGroup;
+ if(!group){
+  group=new THREE.Group();group.name="FOV free-space plane indicators";group.visible=true;scene.add(group);
+  window.__fovPlaneIndicatorGroup=group;
+ }
+ while(group.children.length){
+  const child=group.children[group.children.length-1];group.remove(child);
+  child.geometry?.dispose();
+  if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();
+ }
  const actors=window.__vectorNodeActors||window.__sampleNavActors||[];
  for(const actor of actors){
-  const data=actor?.userData,info=data?._vectorNodeFovPlane,p=actor?.position;
-  if(!info?.candidates?.length||!p)continue;
-  const y=(Number.isFinite(p.y)?p.y:0)+.16,range=info.range||8;
+  const info=actor?.userData?._vectorNodeFovPlane,p=actor?.position;
+  if(!info?.candidates?.length||!p||!Number.isFinite(p.x)||!Number.isFinite(p.z))continue;
+  const y=(Number.isFinite(p.y)?p.y:0)+.22,range=info.range||8;
   for(const candidate of info.candidates){
-   const a=candidate.angle*Math.PI/180,half=7.5*Math.PI/180;
-   const fx=candidate.x,fz=candidate.z;
-   const left=a-half,right=a+half;
-   const rotate=(q)=>({x:fx*Math.cos(q)-fz*Math.sin(q),z:fx*Math.sin(q)+fz*Math.cos(q)});
-   const l=rotate(-half),r=rotate(half),reach=range*Math.max(.12,Math.min(1,candidate.openness/range));
-   const verts=new Float32Array([p.x,y,p.z,p.x+l.x*reach,y,p.z+l.z*reach,p.x+r.x*reach,y,p.z+r.z*reach]);
-   const geometry=new THREE.BufferGeometry();geometry.setAttribute("position",new THREE.BufferAttribute(verts,3));geometry.computeVertexNormals();
-   const ratio=Math.max(0,Math.min(1,candidate.openness/range));
-   const material=new THREE.MeshBasicMaterial({color:ratio>.8?0x55ff99:ratio>.45?0xffc857:0xff657a,transparent:true,opacity:.12+.22*ratio,side:THREE.DoubleSide,depthWrite:false});
-   const plane=new THREE.Mesh(geometry,material);plane.name="FOV plane "+candidate.angle+"deg";plane.renderOrder=40;group.add(plane);
-   const edgeGeometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p.x,y+.015,p.z),new THREE.Vector3(p.x+l.x*reach,y+.015,p.z+l.z*reach),new THREE.Vector3(p.x+r.x*reach,y+.015,p.z+r.z*reach),new THREE.Vector3(p.x,y+.015,p.z)]);
-   const edge=new THREE.Line(edgeGeometry,new THREE.LineBasicMaterial({color:ratio>.8?0x55ff99:ratio>.45?0xffc857:0xff657a,transparent:true,opacity:.8,depthTest:false}));
-   edge.renderOrder=41;group.add(edge);
+   // Candidate x/z are world-space sample points, not direction vectors.
+   let dx=candidate.x-p.x,dz=candidate.z-p.z,len=Math.hypot(dx,dz);
+   if(!Number.isFinite(len)||len<.001)continue;
+   dx/=len;dz/=len;
+   const half=7.5*Math.PI/180,ratio=Math.max(0,Math.min(1,(candidate.openness||0)/range));
+   const reach=Math.max(1.2,Math.min(range,candidate.openness||range));
+   const rotate=q=>({x:dx*Math.cos(q)-dz*Math.sin(q),z:dx*Math.sin(q)+dz*Math.cos(q)});
+   const l=rotate(-half),r=rotate(half);
+   const color=ratio>.8?0x55ff99:ratio>.45?0xffc857:0xff657a;
+   const geometry=new THREE.BufferGeometry();
+   geometry.setAttribute("position",new THREE.Float32BufferAttribute([
+    p.x,y,p.z,p.x+l.x*reach,y,p.z+l.z*reach,p.x+r.x*reach,y,p.z+r.z*reach
+   ],3));
+   const material=new THREE.MeshBasicMaterial({color,transparent:true,opacity:.32,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
+   const plane=new THREE.Mesh(geometry,material);plane.name="FOV plane "+candidate.angle+"deg";plane.renderOrder=100;group.add(plane);
+   const edgeGeometry=new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(p.x,y+.025,p.z),new THREE.Vector3(p.x+l.x*reach,y+.025,p.z+l.z*reach),
+    new THREE.Vector3(p.x+r.x*reach,y+.025,p.z+r.z*reach),new THREE.Vector3(p.x,y+.025,p.z)
+   ]);
+   const edge=new THREE.Line(edgeGeometry,new THREE.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:1}));
+   edge.renderOrder=101;group.add(edge);
    if(candidate.angle===info.angle){
-    const tip=new THREE.Vector3(p.x+fx*reach,y+.04,p.z+fz*reach);
-    const marker=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false}));
-    marker.position.copy(tip);marker.renderOrder=42;group.add(marker);
+    const marker=new THREE.Mesh(new THREE.SphereGeometry(.2,8,6),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false}));
+    marker.position.set(p.x+dx*reach,y+.06,p.z+dz*reach);marker.renderOrder=102;group.add(marker);
    }
   }
  }
