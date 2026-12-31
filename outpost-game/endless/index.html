@@ -9,6 +9,12 @@
 <div id="overlay"><div id="panel"><h1>THE RAKE</h1><p>ENDLESS FOREST<br>Daylight is temporary. The Rake comes out when night falls.<br>Stay near the survivors. Keep your flashlight ready.</p><button id="start">ENTER THE FOREST</button></div></div>
 <script type="module">
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
+ actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
+ const soundNow=performance.now();
+ if(soundNow<(actor.path.nextSoundEmitAt||0)&&actor.path.lastSoundSteering){
+  return {...actor.path.lastSoundSteering,events:actor.path.soundEvents||[]};
+ }
+ actor.path.nextSoundEmitAt=soundNow+1750;
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
  const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
  // The target emits an attractive radial sound event; obstacles emit repulsive events.
@@ -34,24 +40,6 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   repelStrength+=strength;
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const soundNow=performance.now(),soundLife=1750;
- const soundCache=actor.path.soundEventCache&&typeof actor.path.soundEventCache==='object'?actor.path.soundEventCache:{};
- const liveKeys=new Set();
- for(const event of events){
-  const key=event.kind+':'+event.x.toFixed(2)+':'+event.z.toFixed(2);
-  liveKeys.add(key);event.expiresAt=soundNow+soundLife;soundCache[key]=event;
- }
- for(const [key,event] of Object.entries(soundCache)){
-  if(event.expiresAt<=soundNow){delete soundCache[key];continue}
-  if(liveKeys.has(key)||event.kind!=='obstacle')continue;
-  const fade=(event.expiresAt-soundNow)/soundLife,weight=event.strength*fade;
-  repelX+=event.nx*weight;repelZ+=event.nz*weight;
-  tangentX+=event.tx*weight;tangentZ+=event.tz*weight;
-  repelStrength+=weight;
-  events.push({...event,strength:weight,persistent:true});
- }
- actor.path.soundEventCache=soundCache;
  let outX=tx/targetDistance,outZ=tz/targetDistance;
  // Radial event influence decays smoothly with distance; tangent force prevents head-on orbiting.
  const repelLen=Math.hypot(repelX,repelZ)||1,tangentLen=Math.hypot(tangentX,tangentZ)||1;
@@ -70,7 +58,10 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path.soundSteering.set(outX,0,outZ);
  actor.path.repulsiveSteering=actor.path.soundSteering.clone().sub(new THREE.Vector3(tx/targetDistance,0,tz/targetDistance));
  actor.path.repulsiveStrength=repelStrength;
- return{x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
+ const soundResult={x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
+ actor.path.soundEvents=events;
+ actor.path.lastSoundSteering=soundResult;
+ return soundResult;
 }function makeTree(g,x,z,s){const h=8+hash(x,z,s)*12,r=.28+hash(x,z,s+1)*.34;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(r*.6,r,h,7),mats.bark);trunk.position.set(x,h/2,z);trunk.castShadow=true;g.add(trunk);for(let j=0;j<3;j++){const y=h*(.55+j*.13),rad=2.2+hash(x,z,s+j+3)*2;const crown=new THREE.Mesh(new THREE.ConeGeometry(rad,3.4,7),mats.leaf[(s+j)%3]);crown.userData.navmeshIgnore=true;crown.position.set(x,y,z);crown.castShadow=true;g.add(crown)}}
 function makeChunk(cx,cz){const key=cx+','+cz;if(chunks.has(key))return;const g=new THREE.Group();g.position.set(cx*CHUNK,0,cz*CHUNK);g.userData.obstacles=[];g.userData.rayObstacles=[];scene.add(g);const floor=new THREE.Mesh(new THREE.PlaneGeometry(CHUNK,CHUNK),mats.ground);floor.rotation.x=-Math.PI/2;floor.position.set(CHUNK/2,-.09,CHUNK/2);floor.userData.recastWalkable=true;g.add(floor);for(let i=0;i<28;i++){const x=hash(cx*31+i,cz*47+i)*CHUNK,z=hash(cx*71+i,cz*19+i)*CHUNK;if(Math.hypot(cx*CHUNK+x,cz*CHUNK+z)<13)continue;makeTree(g,x,z,cx*911+cz*733+i)}for(let i=0;i<5;i++){const x=hash(cx*13+i,cz*21+i,4)*CHUNK,z=hash(cx*23+i,cz*17+i,5)*CHUNK;const rock=new THREE.Mesh(new THREE.DodecahedronGeometry(.6+hash(cx+i,cz,8)*1.1,0),mats.rock);rock.position.set(x,.35,z);rock.scale.y=.6;g.add(rock)}registerNavmeshObjects(g,g);chunks.set(key,g);}
 function updateChunks(pos){const cx=Math.floor(pos.x/CHUNK),cz=Math.floor(pos.z/CHUNK);for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)makeChunk(x,z);for(const [k,g] of chunks){const [x,z]=k.split(',').map(Number);if(Math.abs(x-cx)>3||Math.abs(z-cz)>3){scene.remove(g);navmeshDirty=true;for(const o of g.userData.obstacles){const i=obstacles.indexOf(o);if(i>=0)obstacles.splice(i,1)}for(const mesh of g.userData.rayObstacles||[]){const i=rayObstacleMeshes.indexOf(mesh);if(i>=0)rayObstacleMeshes.splice(i,1)}for(const o of g.userData.obstacles)disposeObjectAudio(o);chunks.delete(k)}}if(navmeshDirty)rebuildContinuousNavmesh();}
