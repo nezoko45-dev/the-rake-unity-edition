@@ -206,41 +206,34 @@ function vectorNodeBuildField(actor,target,records,radius){
  return {nodes,minX,maxX,minY:bounds.minY,maxY:bounds.maxY,minZ,maxZ,spacing,cols,rows,targetX:target.x,targetY:target.y,targetZ:target.z,builtAt:performance.now(),obstacleCount:shapes.length,shapes,radius,navigationType:"whole-map-world-position-nodes"};
 }function vectorNodeFovPlaneDirection(field,p,target,actor,dt){
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz)||1,fx=dx/dist,fz=dz/dist;
- const shapes=field.shapes||[],padding=Math.max(.12,(Number(field.radius)||.4)*.9),range=Math.min(14,Math.max(7,dist+2));
- const samples=[-.14,-.07,0,.07,.14],step=1.25,candidates=[];
- let best=null,bestScore=-Infinity;
- for(let deg=-90;deg<=90;deg+=15){
-  const a=deg*Math.PI/180,c=Math.cos(a),s=Math.sin(a),cx=fx*c-fz*s,cz=fx*s+fz*c;
-  let total=0,clearRays=0;
-  for(const spread of samples){
-   const ca=Math.cos(spread),sa=Math.sin(spread),rx=cx*ca-cz*sa,rz=cx*sa+cz*ca;
-   let clear=range;
-   for(let d=step;d<=range;d+=step){
-    const end={x:p.x+rx*d,y:p.y,z:p.z+rz*d};
-    let blocked=false;
-    for(const obstacle of shapes){if(vectorNodeSegmentHits(p,end,obstacle,padding)){blocked=true;break}}
-    if(blocked){clear=Math.max(0,d-step);break}
-   }
-   total+=clear;if(clear>=range-step)clearRays++;
+ const shapes=field.shapes||[],padding=Math.max(.12,(Number(field.radius)||.4)*.9),range=2;
+ const candidates=[];let best=null,bestScore=-Infinity;
+ // One 2-unit circular sensor: each direction measures the remaining open
+ // distance through the same circle, rather than selecting among separate wedges.
+ for(let i=0;i<48;i++){
+  const angle=i*Math.PI*2/48,cx=Math.cos(angle),cz=Math.sin(angle);
+  let open=0,firstBlock=range;
+  for(let d=.25;d<=range+.001;d+=.25){
+   const end={x:p.x+cx*d,z:p.z+cz*d,y:p.y};
+   let blocked=false;
+   for(const obstacle of shapes){if(vectorNodeSegmentHits(p,end,obstacle,padding)){blocked=true;break}}
+   if(blocked){firstBlock=d-.25;break}
+   open+=.25;
   }
-  const openness=total/samples.length,alignment=(cx*fx+cz*fz);
-  const score=openness*.78+alignment*5.5;
-  candidates.push({angle:deg,openness,clearRays,score,x:cx,z:cz});
-  if(score>bestScore){bestScore=score;best=candidates[candidates.length-1]}
+  const alignment=cx*fx+cz*fz,score=open*1.25+alignment*.8;
+  const c={angle:angle*180/Math.PI,x:cx,z:cz,openness:open,score};
+  candidates.push(c);if(score>bestScore){bestScore=score;best=c}
  }
  if(!best)return null;
+ let x=best.x*.78+fx*.22,z=best.z*.78+fz*.22,len=Math.hypot(x,z)||1;x/=len;z/=len;
  const ud=actor?.userData||(actor?actor.userData={}:null);
- let x=best.x*.72+fx*.28,z=best.z*.72+fz*.28,len=Math.hypot(x,z)||1;x/=len;z/=len;
  if(ud){
-  const previous=ud._vectorNodeFovAngle;
-  if(Number.isFinite(previous)&&Math.abs(previous-best.angle)<30){
-   const old=previous*Math.PI/180,ox=fx*Math.cos(old)-fz*Math.sin(old),oz=fx*Math.sin(old)+fz*Math.cos(old);
-   x=x*.82+ox*.18;z=z*.82+oz*.18;len=Math.hypot(x,z)||1;x/=len;z/=len;
-  }
-  ud._vectorNodeFovAngle=best.angle;
-  ud._vectorNodeFovPlane={angle:best.angle,openness:best.openness,clearRays:best.clearRays,totalRays:samples.length,range,mode:"multi-plane-free-space",candidates};
+  const old=ud._vectorNodeCircleDirection;
+  if(old&&Number.isFinite(old.x)&&Number.isFinite(old.z)){x=x*.88+old.x*.12;z=z*.88+old.z*.12;len=Math.hypot(x,z)||1;x/=len;z/=len}
+  ud._vectorNodeCircleDirection={x,z};
+  ud._vectorNodeFovPlane={angle:best.angle,openness:best.openness,range,mode:"single-circle-cutouts",candidates,cutouts:shapes.map(s=>({x:s.x-p.x,z:s.z-p.z,hx:s.hx+padding,hz:s.hz+padding}))};
  }
- return {x,z,nearbyNodes:best.clearRays,waypoint:{x:p.x+x*range*.65,z:p.z+z*range*.65},fovPlane:best,candidates};
+ return {x,z,nearbyNodes:best.openness,waypoint:{x:p.x+x*range*.8,z:p.z+z*range*.8},fovPlane:best,candidates};
 }
 function vectorNodeFieldDirection(field,p,target,actor,dt){
  return vectorNodeFovPlaneDirection(field,p,target,actor,dt);
@@ -664,52 +657,36 @@ function updateGlobalVectorGizmos(){
  }
 }
 function drawSampleBridgeDebug(){
- // Keep the indicator geometry synchronized even while hidden so stale
- // wedges are disposed when actors move, despawn, or lose sensor data.
  let group=window.__fovPlaneIndicatorGroup;
- if(!group){group=new THREE.Group();group.name="FOV plane indicators";scene.add(group);window.__fovPlaneIndicatorGroup=group;}
+ if(!group){group=new THREE.Group();group.name="Single circular obstacle indicators";scene.add(group);window.__fovPlaneIndicatorGroup=group;}
  while(group.children.length){
   const child=group.children[group.children.length-1];group.remove(child);
   child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();
  }
- // Discover the actual scene objects carrying sensor data. The old registry
- // can exist but be empty, or contain wrappers rather than the moving root.
  const found=new Set(),actors=[];
- const addActor=a=>{if(a&&a.position&&a.userData?._vectorNodeFovPlane&&!found.has(a)){found.add(a);actors.push(a)}};
- const registry=Array.isArray(window.__vectorNodeActors)?window.__vectorNodeActors:[];
- for(const a of registry)addActor(a);
- if(Array.isArray(window.__sampleNavActors))for(const a of window.__sampleNavActors)addActor(a);
+ const addActor=a=>{if(!a)return;const root=a.root||a.group||a;if(root?.position&&root.userData?._vectorNodeFovPlane&&!found.has(root)){found.add(root);actors.push(root)}};
+ for(const a of (window.__vectorNodeActors||[]))addActor(a);
+ for(const a of (window.__sampleNavActors||[]))addActor(a);
  scene.traverse(o=>addActor(o));
  for(const actor of actors){
-  const info=actor.userData._vectorNodeFovPlane,p=actor.position;
-  if(!info?.candidates?.length)continue;
-  const y=(Number.isFinite(p.y)?p.y:0)+.9,range=Math.max(6,Math.min(14,info.range||10));
-  for(const candidate of info.candidates){
-   const len=Math.hypot(candidate.x,candidate.z)||1,dx=candidate.x/len,dz=candidate.z/len;
-   const half=7.5*Math.PI/180,ratio=Math.max(0,Math.min(1,(candidate.openness||0)/range));
-   const reach=Math.max(2.5,Math.min(range,candidate.openness||range));
-   const rotate=q=>({x:dx*Math.cos(q)-dz*Math.sin(q),z:dx*Math.sin(q)+dz*Math.cos(q)});
-   const l=rotate(-half),r=rotate(half),color=ratio>.8?0x00ff66:ratio>.45?0xffd000:0xff2448;
-   const geo=new THREE.BufferGeometry();
-   geo.setAttribute("position",new THREE.Float32BufferAttribute([
-    p.x,y,p.z,p.x+l.x*reach,y,p.z+l.z*reach,p.x+r.x*reach,y,p.z+r.z*reach
-   ],3));
-   const mat=new THREE.MeshBasicMaterial({color,transparent:true,opacity:.72,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
-   const wedge=new THREE.Mesh(geo,mat);wedge.name="FOV plane "+candidate.angle;wedge.renderOrder=500;group.add(wedge);
-   const lineGeo=new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(p.x,y+.04,p.z),new THREE.Vector3(p.x+l.x*reach,y+.04,p.z+l.z*reach),
-    new THREE.Vector3(p.x+r.x*reach,y+.04,p.z+r.z*reach),new THREE.Vector3(p.x,y+.04,p.z)
-   ]);
-   const line=new THREE.Line(lineGeo,new THREE.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:1}));
-   line.renderOrder=501;group.add(line);
-   if(candidate.angle===info.angle){
-    const marker=new THREE.Mesh(new THREE.SphereGeometry(.32,10,8),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false,depthWrite:false}));
-    marker.position.set(p.x+dx*reach,y+.1,p.z+dz*reach);marker.renderOrder=502;group.add(marker);
-   }
+  const info=actor.userData._vectorNodeFovPlane,p=actor.position;if(!info?.cutouts)continue;
+  const shape=new THREE.Shape();shape.absarc(0,0,1,0,Math.PI*2,false);
+  for(const cut of info.cutouts){
+   const ox=cut.x/2,oz=cut.z/2,rad=Math.min(Math.max(.035,Math.hypot(cut.hx,cut.hz)/2),Math.max(.035,1-Math.hypot(ox,oz)-.015));
+   if(Math.hypot(ox,oz)>=1.02)continue;
+   const hole=new THREE.Path();hole.absarc(ox,oz,rad,0,Math.PI*2,true);shape.holes.push(hole);
   }
+  const geo=new THREE.ShapeGeometry(shape,32);
+  const mat=new THREE.MeshBasicMaterial({color:0x20dfff,transparent:true,opacity:.5,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
+  const circle=new THREE.Mesh(geo,mat);circle.name="2x2x2 circular FOV with live cutouts";
+  circle.rotation.x=-Math.PI/2;circle.scale.set(2,2,2);circle.position.set(p.x,(Number.isFinite(p.y)?p.y:0)+.12,p.z);circle.renderOrder=500;group.add(circle);
+  const edge=new THREE.Mesh(new THREE.RingGeometry(.985,1,64),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.95,side:THREE.DoubleSide,depthTest:false}));
+  edge.rotation.x=-Math.PI/2;edge.scale.set(2,2,2);edge.position.copy(circle.position);edge.position.y+=.025;edge.renderOrder=501;group.add(edge);
+  const direction=new THREE.ArrowHelper(new THREE.Vector3(info.candidates?.reduce((a,c)=>c.score>a.score?c:a,info.candidates[0])?.x||1,0,info.candidates?.reduce((a,c)=>c.score>a.score?c:a,info.candidates[0])?.z||0).normalize(),new THREE.Vector3(p.x,(Number.isFinite(p.y)?p.y:0)+.2,p.z),1.7,0xffffff,.35,.2);
+  direction.renderOrder=502;group.add(direction);
  }
  group.visible=!!window.__fovShow;
- }
+}
 function setFOVDebug(show){window.__fovShow=!!show;if(window.__vector3FloorNavDebugGroup)window.__vector3FloorNavDebugGroup.visible=!!show;drawSampleBridgeDebug()}
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});}
