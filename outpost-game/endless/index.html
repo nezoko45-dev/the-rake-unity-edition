@@ -196,7 +196,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  // All NPCs use close repulsion based on obstacle-edge distance, not target blending.
  // This also catches nearby objects outside the camera projection.
- let nearestClose=null,nearestClearance=8;
+ let nearestClose=null,nearestClearance=3;
  for(const shape of shapes){
   const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
   const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
@@ -211,7 +211,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   const nearby=shapes.filter(shape=>{
    const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
    const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
-   return Math.hypot(p.x-qx,p.z-qz)<=8;
+   return Math.hypot(p.x-qx,p.z-qz)<=3;
   });
   if(nearby.length){
    const preview=localVectorFieldSteering(actor,p,target,records||[],radius,nearby);
@@ -222,7 +222,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(projectedObject){
   const identity=projectedObject.identity||projectedObject.record;
   const sameLock=path.projectedLockIdentity===identity&&path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z);
-  if(projectedDistance<=8){
+  if(projectedDistance<=3){
    path.closeAdjustTimer=(path.closeAdjustTimer??0)-dt;
    if(!sameLock||path.closeAdjustTimer<=0){
     const nearby=shapes.filter(shape=>{
