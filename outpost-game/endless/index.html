@@ -194,7 +194,8 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  let trail=path.splineTrail;
  const targetShift=trail?Math.hypot((trail.targetX??goal.x)-goal.x,(trail.targetZ??goal.z)-goal.z):Infinity;
  // Respawned targets can teleport while LOS remains blocked; discard stale trails.
- const targetRespawned=!!trail&&targetShift>2.5;
+ // Detect teleport/respawn from the TARGET endpoint only (player/survivor), never actor movement.
+ const targetRespawned=!!trail&&targetShift>.75;
  // Clear LOS means direct pursuit: discard/hide the spline and move straight at the target.
  if(losClear){
   path.splineTrail=null;path.continuousTrailPoints=null;
