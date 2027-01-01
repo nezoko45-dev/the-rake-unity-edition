@@ -188,7 +188,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  let trail=path.splineTrail;
  const targetShift=trail?Math.hypot((trail.targetX??target.x)-target.x,(trail.targetZ??target.z)-target.z):Infinity;
- const shouldRebuild=!trail||(losClear&&(trail.losBlocked||now-trail.builtAt>90||targetShift>.22));
+ const shouldRebuild=!trail||losClear;
  if(shouldRebuild){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(target.x,p.y,target.z)];
   // Insert a detour around the first obstacle intersecting each route segment.
