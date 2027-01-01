@@ -192,10 +192,8 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   if(Math.hypot(o.x-(p.x+vx*t),o.z-(p.z+vz*t))<o.r){losClear=false;break;}
  }
  let trail=path.splineTrail;
- const targetShift=trail?Math.hypot((trail.targetX??goal.x)-goal.x,(trail.targetZ??goal.z)-goal.z):Infinity;
- // Respawned targets can teleport while LOS remains blocked; discard stale trails.
- // Detect teleport/respawn from the TARGET endpoint only (player/survivor), never actor movement.
- const targetRespawned=!!trail&&targetShift>.75;
+ // The first blocked-LOS frame snapshots the route from the actor's current spawn/position.
+ // Keep that exact spline frozen until LOS becomes clear; target movement does not rebuild it.
  // Clear LOS means direct pursuit: discard/hide the spline and move straight at the target.
  if(losClear){
   path.splineTrail=null;path.continuousTrailPoints=null;
@@ -211,8 +209,8 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   ud._lastKnownPositionNav={mode:"direct-los-chase",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
   return moved;
  }
- // Blocked LOS always uses a spline; rebuild it when missing or when its target respawns.
- const shouldRebuild=!trail||targetRespawned;
+ // Blocked LOS uses the original frozen spline; create it only once when none exists.
+ const shouldRebuild=!trail;
  if(shouldRebuild){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(goal.x,p.y,goal.z)];
   // Insert a detour around the first obstacle intersecting each route segment.
