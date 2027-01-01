@@ -549,7 +549,7 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  }
  ud._flatPlaneStableDirection={x:dx,z:dz};ud._flatPlaneStableDirectionAt=now;
  const out=new THREE.Vector3(dx,0,dz);
- out.waypoint=meshDirection.waypoint;out.nearestMeshPoint={x:goal.x,z:goal.z};out.randomWeight:0;out.meshWeight=meshWeight;out.targetWeight=targetWeight;out.targetClear=targetClear;
+ out.waypoint=meshDirection.waypoint;out.nearestMeshPoint={x:goal.x,z:goal.z};out.randomWeight=0;out.meshWeight=meshWeight;out.targetWeight=targetWeight;out.targetClear=targetClear;
  return out;
 }function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
