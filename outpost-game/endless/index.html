@@ -536,9 +536,7 @@ function vector3CentroidNavigation(actor,target,speed,dt,moveStep){
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"centroid-to-centroid",centroidCount:nodes.length,currentCentroid:current,targetCentroid:goal,nextCentroid:next,blocked:!moved};return moved;
 }
-function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
-}
+
 function soundBusEmitObstaclePulses(records,now){
  const bus=window.__obstacleSoundBus||(window.__obstacleSoundBus={listeners:new Set(),lastPulse:new Map(),emit(event){for(const fn of this.listeners)fn(event)}});
  for(const r of records||[]){
