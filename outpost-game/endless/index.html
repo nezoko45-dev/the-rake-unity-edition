@@ -10,6 +10,35 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// Core Three.js scene and runtime state (restored as one initialization block).
+const $=id=>document.getElementById(id),scene=new THREE.Scene();
+scene.background=new THREE.Color(0x8db5d3);scene.fog=new THREE.Fog(0x8db5d3,55,190);
+const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.4));
+renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.body.appendChild(renderer.domElement);
+const hemi=new THREE.HemisphereLight(0xc8e4ff,0x34452e,2.1);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xffe3b0,1.8);sun.position.set(-20,35,12);sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);scene.add(sun);
+const moon=new THREE.DirectionalLight(0x8094c9,0);moon.position.set(12,22,-8);scene.add(moon);
+const flashlight=new THREE.SpotLight(0xe4f0ff,0,42,Math.PI/9,.32,1.15);
+flashlight.position.set(0,-.08,-.18);camera.add(flashlight);
+const flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-12);camera.add(flashTarget);
+flashlight.target=flashTarget;scene.add(camera);
+const mats={
+ ground:new THREE.MeshStandardMaterial({color:0x253626,roughness:1}),
+ bark:new THREE.MeshStandardMaterial({color:0x352a20,roughness:1}),
+ leaf:[0x172d20,0x29452d,0x203923].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:1})),
+ rock:new THREE.MeshStandardMaterial({color:0x4a5049,roughness:1}),
+ skin:new THREE.MeshStandardMaterial({color:0xc99c82}),
+ cloth:[0x617b80,0x756c58,0x8c6c56,0x65705e].map(c=>new THREE.MeshStandardMaterial({color:c}))
+};
+const CHUNK=48,chunks=new Map(),obstacles=[],rayObstacleMeshes=[];
+let navmesh=null,navmeshDirty=false,objectAudioContext=null,objectSoundUrl=null;
+const navmeshRaycaster=new THREE.Raycaster(),navRayOrigin=new THREE.Vector3(),navRayDown=new THREE.Vector3(0,-1,0);
+function hash(x,z,n=0){const v=Math.sin(x*127.1+z*311.7+n*74.7)*43758.5453;return v-Math.floor(v)}
 // Expose Three.js for any non-module callbacks or scripts that invoke scene builders.
 window.THREE=THREE;
 window.GLTFLoader=GLTFLoader;
@@ -790,6 +819,7 @@ function drawSampleBridgeDebug(){
 }
 function setFOVDebug(show){
  window.__fovShow=!!show;
+ const toggle=$('toggle');if(toggle)toggle.textContent='AI GIZMOS: '+(show?'ON':'OFF');
  window.__repulsionGizmosVisible=!!show;
  for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){const group=window[key];if(group)group.visible=false;}
  if(scene)for(const root of scene.children){
@@ -813,9 +843,9 @@ loader.load('../../Assets/the%20raker.glb',g=>{const model=g.scene;model.scale.s
 function playRake(type){if(!rakeMixer)return;const names=Object.keys(rakeActions);let n=names.find(s=>type==='attack'?/attack|bite|hit|jump/i.test(s):type==='run'?/run|crawl|charge/i.test(s):type==='walk'?/walk|move/i.test(s):/idle|stand/i.test(s))||names[0];if(!n)return;const a=rakeActions[n];if(a===rakeAction)return;a.reset().fadeIn(.2).play();rakeAction?.fadeOut(.2);rakeAction=a}
 function notice(s){$('notice').textContent=s;$('notice').style.display='block';noticeTimer=4}
 function setMusic(){const day=new Audio(new URL('../../Assets/Welcome%20to%20Whispering%20Pines.mp3',import.meta.url)),night=new Audio(new URL('../../Assets/The%20Calm%20-%20Kazuma%20Jinnouchi%20(Soundtrack%203%20-%20Do%20You%20Copy).mp3',import.meta.url)),hunt=new Audio(new URL('../../Assets/%5BCANCELLED%5D%20SCP%20Unity%20Soundtrack%20-%20The%20Hunt%20Begins%20%5BSCP-939%20Hunt%20Theme%5D.mp3',import.meta.url));for(const a of [day,night,hunt]){a.loop=true;a.volume=.34;a.preload='none'}return {day,night,hunt,current:null}}const music=setMusic();function musicPlay(which){if(music.current===which)return;for(const a of [music.day,music.night,music.hunt]){if(a!==which){a.pause();a.currentTime=0}}music.current=which;which.play().catch(()=>{})}
-function start(){started=true;$('overlay').style.display='none';const playerSpawn=randomSpawnNear(0,14,3,15,.38);if(!playerSpawn){notice('NO SAFE SPAWN FOUND — TRY AGAIN');return}player.x=playerSpawn.x;player.z=playerSpawn.z;yaw=0;pitch=0;for(let i=0;i<allies.length;i++){const a=allies[i],row=Math.floor(i/2),col=i%2===0?-1:1,px=player.x+col*1.45,pz=player.z-4.5-row*2.2;a.group.position.set(px,0,pz);a.group.visible=true;a.alive=true;a.hp=65;a.respawn=0;a.spawnX=px;a.spawnZ=pz;a.goal=null;a.think=8;a.showcaseUntil=elapsed+8;a.group.rotation.set(0,0,0)}camera.rotation.order='YXZ';camera.rotation.set(0,0,0);updateChunks(player);camera.position.set(player.x,player.y+1.7,player.z);renderer.domElement.requestPointerLock?.();musicPlay(music.day)}
+function start(){const playerSpawn=randomSpawnNear(0,14,3,15,.38);if(!playerSpawn){notice('NO SAFE SPAWN FOUND — TRY AGAIN');return}started=true;$('overlay').style.display='none';player.x=playerSpawn.x;player.z=playerSpawn.z;yaw=0;pitch=0;for(let i=0;i<allies.length;i++){const a=allies[i],row=Math.floor(i/2),col=i%2===0?-1:1,px=player.x+col*1.45,pz=player.z-4.5-row*2.2;a.group.position.set(px,0,pz);a.group.visible=true;a.alive=true;a.hp=65;a.respawn=0;a.spawnX=px;a.spawnZ=pz;a.goal=null;a.think=8;a.showcaseUntil=elapsed+8;a.group.rotation.set(0,0,0)}camera.rotation.order='YXZ';camera.rotation.set(0,0,0);updateChunks(player);camera.position.set(player.x,player.y+1.7,player.z);renderer.domElement.requestPointerLock?.();musicPlay(music.day)}
 $('start').onclick=start;renderer.domElement.addEventListener('click',()=>{if(started&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*.0022;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.0016,-.8,.5)});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'&&!e.repeat){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat)setFOVDebug(!window.__fovShow);});addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF'&&!e.repeat){lightOn=!lightOn;flashlight.intensity=lightOn?95:0}if(e.code==='KeyG'&&!e.repeat)setFOVDebug(!window.__fovShow);});addEventListener('keyup',e=>keys[e.code]=false);$('toggle').addEventListener('click',()=>setFOVDebug(!window.__fovShow));
 let gizmos=false;const debugGroup=new THREE.Group();scene.add(debugGroup);debugGroup.visible=false;
 function updateDayNight(){const t=elapsed%PHASE_LENGTH,isNight=t>=DAY_LENGTH;if(isNight!==nightPhase){nightPhase=isNight;notice(isNight?'NIGHT FALLS — THE RAKE IS HUNTING':'DAYBREAK — THE RAKE IS RETREATING');if(rake)rake.visible=isNight;rakeSpawned=false;if(isNight)musicPlay(music.night);else musicPlay(music.day)}const blend=nightPhase?1:0;scene.background.set(nightPhase?0x010306:0x8db5d3);scene.fog.color.copy(scene.background);scene.fog.near=nightPhase?4:55;scene.fog.far=nightPhase?85:190;hemi.intensity=nightPhase?.35:2.1;sun.intensity=nightPhase?0:1.8;moon.intensity=nightPhase?1.05:0;$('phase').textContent=nightPhase?'NIGHT':'DAYBREAK';const remain=nightPhase?NIGHT_LENGTH-(t-DAY_LENGTH):DAY_LENGTH-t;const m=Math.floor(remain/60),s=Math.floor(remain%60);$('clock').textContent=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')}
 function eliminateSurvivor(a){if(!a||!a.alive)return;a.alive=false;a.hp=0;a.respawn=6;a.goal=null;a.think=0;a.group.visible=false;const ud=a.group.userData||(a.group.userData={});ud._objectAudioHeard?.clear();ud._objectAudioSides?.clear();notice('SURVIVOR '+(a.id+1)+' ELIMINATED — RESPAWNING')}
