@@ -188,7 +188,6 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  let trail=path.splineTrail;
  const targetShift=trail?Math.hypot((trail.targetX??target.x)-target.x,(trail.targetZ??target.z)-target.z):Infinity;
- const resumeAfterLOS=!!trail&&trail.losBlocked&&!losClear===false;
  const shouldRebuild=!trail||(losClear&&(trail.losBlocked||now-trail.builtAt>380||targetShift>1.1));
  if(shouldRebuild){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(target.x,p.y,target.z)];
