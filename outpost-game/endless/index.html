@@ -113,15 +113,31 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(distance<.08){path.isSteering=false;ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
  const shapes=vectorNodeShapes(records||[]);
  const hasLOS=!vectorNodePathBlocked(p,target,shapes,Math.max(.08,(Number(radius)||.4)*.7));
- // A newly spawned/switched target gets one fresh steering calculation.
- // Keep that direction locked while moving, then briefly unlock to recalculate.
+ // Give every NPC its own perspective camera. Target visibility time extends its steering lock.
  const targetChanged=path._steerTarget!==target;
  if(targetChanged){
   path._steerTarget=target;
   path._steerRefreshRemaining=0;
+  path._targetVisibleTime=0;
   path.isSteering=false;
   path.direction=null;
  }
+ let viewCamera=path.targetCamera;
+ if(!viewCamera){
+  viewCamera=new THREE.PerspectiveCamera(76,1,.1,120);
+  viewCamera.name="NPC target-awareness perspective camera";
+  path.targetCamera=viewCamera;
+ }
+ viewCamera.position.set(p.x,p.y+1.35,p.z);
+ const facing=actor.rotation?.y??Math.atan2(path.direction?.x||0,path.direction?.z||1);
+ viewCamera.rotation.set(0,facing,0);
+ viewCamera.updateProjectionMatrix();
+ viewCamera.updateMatrixWorld(true);
+ const viewPoint=new THREE.Vector3(target.x,(Number(target.y)||0)+.9,target.z);
+ viewPoint.project(viewCamera);
+ const projected= viewPoint.z>=-1&&viewPoint.z<=1&&Math.abs(viewPoint.x)<=1&&Math.abs(viewPoint.y)<=1;
+ const targetInView=projected&&hasLOS;
+ path._targetVisibleTime=targetInView?(Number(path._targetVisibleTime)||0)+dt:0;
  path._steerRefreshRemaining=Math.max(0,(Number(path._steerRefreshRemaining)||0)-dt);
  const directionValid=path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z);
  const refreshDirection=!path.isSteering||!directionValid||path._steerRefreshRemaining<=0;
@@ -133,7 +149,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   path.lockedRepelStrength=steering.repelStrength||0;
   path.lockedSignals=steering.signals||[];
   path.isSteering=true;
-  path._steerRefreshRemaining=1.5;
+  path._steerRefreshRemaining=1.5+Math.min(8,path._targetVisibleTime)*.5;
  }else{
   const length=Math.hypot(path.direction.x,path.direction.z)||1;
   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"locked-direction"};
@@ -144,7 +160,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(actor.rotation)actor.rotation.y=Math.atan2(steering.x,steering.z);
  ud.isSteering=path.isSteering;
- ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",hasLOS,directionLocked:!!path.isSteering,repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
+ ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",hasLOS,directionLocked:!!path.isSteering,targetInView:!!targetInView,targetVisibleTime:path._targetVisibleTime||0,lockRemaining:path._steerRefreshRemaining||0,repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
  ud._lastKnownPositionNav={mode:"object-repulsion-vector-blend",steeringX:steering.x,steeringZ:steering.z};
  return moved;
 }
