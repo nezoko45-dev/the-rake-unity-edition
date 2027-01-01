@@ -502,43 +502,19 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  if(!p||!plane?.geometry?.attributes?.position?.count||!points.length||!map)return baseDirection;
  const txp=Number(target?.x),tzp=Number(target?.z);
  if(!Number.isFinite(txp)||!Number.isFinite(tzp))return baseDirection;
- let targetClear=true;
- const dxLos=txp-p.x,dzLos=tzp-p.z;
- for(const box of (cache.obstacles||[])){
-  let lo=0,hi=1;
-  const clip=(origin,delta,min,max)=>{if(Math.abs(delta)<1e-8)return origin>=min&&origin<=max;let a=(min-origin)/delta,b=(max-origin)/delta;if(a>b){const t=a;a=b;b=t}lo=Math.max(lo,a);hi=Math.min(hi,b);return lo<=hi};
-  if(clip(p.x,dxLos,box.minX,box.maxX)&&clip(p.z,dzLos,box.minZ,box.maxZ)){targetClear=false;break}
- }
- let goal=null;
- if(targetClear){
-  delete ud._flatPlaneRoamGoal;
-  let nearest=null,nearestD=Infinity;
-  for(const q of points){const dx=q.x-txp,dz=q.z-tzp,d=dx*dx+dz*dz;if(d<nearestD){nearestD=d;nearest=q}}
-  goal=nearest;
- }else{
-  let roam=ud._flatPlaneRoamGoal;
-  if(roam&&Math.hypot(roam.x-p.x,roam.z-p.z)<1.25)roam=null;
-  if(!roam){
-   const heading=ud._flatPlaneStableDirection||baseDirection||{x:1,z:0},hl=Math.hypot(heading.x||0,heading.z||0)||1,hx=(heading.x||0)/hl,hz=(heading.z||0)/hl,candidates=[];
-   for(const q of points){
-    const dx=q.x-p.x,dz=q.z-p.z,d=Math.hypot(dx,dz);
-    if(d<7||d>17)continue;
-    const forward=(dx*hx+dz*hz)/d;
-    if(forward<-.25)continue;
-    candidates.push(q);
-   }
-   if(!candidates.length)for(const q of points){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d>=4&&d<=20)candidates.push(q)}
-   if(candidates.length){roam=candidates[Math.floor(Math.random()*candidates.length)];ud._flatPlaneRoamGoal={x:roam.x,z:roam.z}}
-  }
-  goal=roam;
- }
+ // Always navigate toward the target's nearest walkable mesh point.
+ delete ud._flatPlaneRoamGoal;
+ let goal=null,nearestD=Infinity;
+ for(const q of points){const dx=q.x-txp,dz=q.z-tzp,d=dx*dx+dz*dz;if(d<nearestD){nearestD=d;goal=q}}
  if(!goal)return baseDirection;
  const meshDirection=vector3FlatNavDirectionToPoint(actor,goal,cache,points,map);
  if(!meshDirection)return baseDirection;
- const tx=Number(baseDirection?.x),tz=Number(baseDirection?.z),tl=Math.hypot(tx,tz)||1,txN=Number.isFinite(tx)?tx/tl:0,tzN=Number.isFinite(tz)?tz/tl:0;
- const rx=meshDirection.x,rz=meshDirection.z;
- const meshWeight=targetClear?0:100,targetWeight=targetClear?100:0;
- const vx=rx*meshWeight+txN*targetWeight,vz=rz*meshWeight+tzN*targetWeight,length=Math.hypot(vx,vz)||1;
+ const targetX=txp-p.x,targetZ=tzp-p.z,targetLength=Math.hypot(targetX,targetZ)||1;
+ const bx=Number(baseDirection?.x),bz=Number(baseDirection?.z),baseLength=Math.hypot(bx||0,bz||0);
+ const txN=baseLength>.00001&&Number.isFinite(bx)&&Number.isFinite(bz)?bx/baseLength:targetX/targetLength;
+ const tzN=baseLength>.00001&&Number.isFinite(bx)&&Number.isFinite(bz)?bz/baseLength:targetZ/targetLength;
+ const meshWeight=80,targetWeight=20;
+ const vx=meshDirection.x*meshWeight+txN*targetWeight,vz=meshDirection.z*meshWeight+tzN*targetWeight,length=Math.hypot(vx,vz)||1;
  let dx=vx/length,dz=vz/length;
  const now=performance.now(),previous=ud._flatPlaneStableDirection,lastAt=ud._flatPlaneStableDirectionAt||now,elapsed=Math.max(0,Math.min(.1,(now-lastAt)/1000));
  if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)&&elapsed>0){
@@ -548,7 +524,7 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  }
  ud._flatPlaneStableDirection={x:dx,z:dz};ud._flatPlaneStableDirectionAt=now;
  const out=new THREE.Vector3(dx,0,dz);
- out.waypoint=meshDirection.waypoint;out.nearestMeshPoint={x:goal.x,z:goal.z};out.randomWeight=0;out.meshWeight=meshWeight;out.targetWeight=targetWeight;out.targetClear=targetClear;
+ out.waypoint=meshDirection.waypoint;out.nearestMeshPoint={x:goal.x,z:goal.z};out.meshWeight=meshWeight;out.targetWeight=targetWeight;out.targetClear=true;
  return out;
 }function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
