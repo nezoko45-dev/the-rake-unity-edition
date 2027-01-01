@@ -521,23 +521,33 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const out=new THREE.Vector3(dx,0,dz);
  out.waypoint=meshDirection.waypoint;out.nearestMeshPoint={x:goal.x,z:goal.z};out.meshWeight=100;out.targetWeight=0;out.targetClear=true;
  return out;
-}function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),now=performance.now(),actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);
- if(!actors.includes(actor))actors.push(actor);
- let field=ud._vectorNodeField;
- if(!field||now-(field.builtAt||0)>5000||field.obstacleCount!==(records||[]).length||!field.nodes?.length)ud._vectorNodeField=vectorNodeBuildField(actor,target,records||[],r);
- field=ud._vectorNodeField;const distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.45){ud._vectorNodeWaypoint=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length};return false}
- const rawDir=vectorNodeFieldDirection(field,p,target,actor,dt);const dir=rawDir?vector3FlatNavPlaneDirection(actor,target,rawDir):rawDir;
- if(!dir||!dir.waypoint){ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,blocked:true};return false}
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z,cache=window.__vector3FlatNavPlane,cell=cache?.planeGridCell||.5;
- const currentKey=Math.floor(p.x/cell)+','+Math.floor(p.z/cell);
- if(cache?.planeGrid&&!cache.planeGrid.has(currentKey)){let snap=null,snapD=Infinity;for(const q of cache.waypoints||[]){const d=(q.x-p.x)*(q.x-p.x)+(q.z-p.z)*(q.z-p.z);if(d<snapD){snapD=d;snap=q}}if(snap&&snapD<=2.25){p.x=snap.x;p.z=snap.z;delete ud._flatPlaneNextPoint;}}
- if(step>.0001){const nx=p.x+dir.x*step,nz=p.z+dir.z*step,key=Math.floor(nx/cell)+','+Math.floor(nz/cell);if(cache?.planeGrid?.has(key)){moveStep(dir.x*step,dir.z*step);ud._flatPlaneWaypointMove={x:nx,z:nz,onMesh:true}}else ud._flatPlaneWaypointMove={x:p.x,z:p.z,onMesh:false}}
- const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(dir.x,dir.z);
- ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,nearbyNodes:1,waypoint:{x:dir.waypoint.x,z:dir.waypoint.z},blocked:!moved};return moved;
-}function soundBusEmitObstaclePulses(records,now){
+}function vector3CentroidNavigation(actor,target,speed,dt,moveStep){
+ const floors=vector3SampleNavMeshFloorMeshes(),field=vector3BuildCentroidSteeringField(floors),nodes=field.centroids,p=actor.position,ud=actor.userData||(actor.userData={});
+ if(!nodes.length)return false;
+ const nearest=(x,z)=>{let id=-1,best=Infinity;for(let i=0;i<nodes.length;i++){const q=nodes[i],dx=q.x-x,dz=q.z-z,d=dx*dx+dz*dz;if(d<best){best=d;id=i}}return id};
+ let current=ud._centroidCurrent;
+ if(!Number.isInteger(current)||!nodes[current]||Math.hypot(nodes[current].x-p.x,nodes[current].z-p.z)>1.65)current=nearest(p.x,p.z);
+ if(current<0)return false;
+ let goal=ud._centroidGoal;
+ if(!Number.isInteger(goal)||!nodes[goal]||performance.now()-(ud._centroidGoalAt||0)>350||ud._centroidFieldVersion!==field.version){goal=nearest(target.x,target.z);ud._centroidGoal=goal;ud._centroidGoalAt=performance.now();ud._centroidFieldVersion=field.version}
+ let next=ud._centroidNext;
+ if(!Number.isInteger(next)||!nodes[current].neighbors.includes(next)||Math.hypot(nodes[next].x-p.x,nodes[next].z-p.z)<.24){
+  const here=nodes[current],dest=nodes[goal];let choice=-1,best=Infinity;
+  for(const id of here.neighbors){const q=nodes[id],dx=q.x-dest.x,dz=q.z-dest.z,back=id===ud._centroidPrevious?1e6:0,turn=ud._centroidHeading?((q.x-here.x)*ud._centroidHeading.x+(q.z-here.z)*ud._centroidHeading.z)*-.08:0,score=dx*dx+dz*dz+back+turn;if(score<best){best=score;choice=id}}
+  if(choice<0){ud._centroidCurrent=nearest(p.x,p.z);ud._centroidNext=null;return false}
+  next=choice;ud._centroidNext=next;
+ }
+ const q=nodes[next],dx=q.x-p.x,dz=q.z-p.z,len=Math.hypot(dx,dz);if(len<.0001)return false;
+ const vx=dx/len,vz=dz/len,step=Math.max(0,Number(speed)||0)*dt,amount=Math.min(step,len),bx=p.x,bz=p.z;
+ moveStep(vx*amount,vz*amount);
+ if(actor.rotation)actor.rotation.y=Math.atan2(vx,vz);
+ ud._centroidHeading={x:vx,z:vz};
+ if(Math.hypot(q.x-p.x,q.z-p.z)<.24){ud._centroidPrevious=current;ud._centroidCurrent=next;ud._centroidNext=null}
+ const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"centroid-to-centroid",centroidCount:nodes.length,currentCentroid:current,targetCentroid:goal,nextCentroid:next,blocked:!moved};return moved;
+}
+function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){return vector3CentroidNavigation(actor,target,speed,dt,moveStep);}
+function soundBusEmitObstaclePulses(records,now){
  const bus=window.__obstacleSoundBus||(window.__obstacleSoundBus={listeners:new Set(),lastPulse:new Map(),emit(event){for(const fn of this.listeners)fn(event)}});
  for(const r of records||[]){
   const x=Number(r.x),z=Number(r.z),rad=Math.max(.5,Number(r.r)||.8);
@@ -816,7 +826,7 @@ function updatePlayer(dt){const f=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(y
 function updateHUD(){$('survivors').textContent=allies.filter(a=>a.alive).length+' / '+allies.length}
  drawSampleBridgeDebug();
 let last=performance.now();function tick(){
- vector3FlatNavPlaneGet(); // keep the continuous blue ground mask generated as the world streams
+ 
 requestAnimationFrame(tick);const now=performance.now();if(now-last<1000/45)return;last=now;const dt=Math.min(clock.getDelta(),.05);if(started){elapsed+=dt;updateChunks(player);updateDayNight();updatePlayer(dt);for(const a of allies)if(a.alive)a.group.visible=true;updateSurvivors(dt);updateRake(dt);if(window.__fovShow)updateGlobalVectorGizmos();for(const a of allies)if(a.alive)applyActorGravity(a.group,dt);if(rake)applyActorGravity(rake,dt,rake.userData.groundOffset||0);if(rakeMixer)rakeMixer.update(dt);if(noticeTimer>0){noticeTimer-=dt;if(noticeTimer<=0)$('notice').style.display='none'}if(!nightPhase)$('threat').textContent='DORMANT';updateHUD()}renderer.render(scene,camera)}
 updateChunks(player);camera.position.set(0,1.7,14);tick();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
