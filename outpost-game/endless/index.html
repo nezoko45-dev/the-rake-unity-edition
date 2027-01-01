@@ -230,7 +230,19 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
      return Math.hypot(p.x-qx,p.z-qz)<=8;
     });
     const avoidance=localVectorFieldSteering(actor,p,target,records||[],radius,nearby);
-    path.direction={x:avoidance.x,z:avoidance.z};
+    // Use the actual outward repulsion vector, not the goal-blended movement vector.
+    // If normals cancel in a corner, escape along the strongest nearby obstacle normal.
+    let repelX=avoidance.repelX||0,repelZ=avoidance.repelZ||0;
+    if(Math.hypot(repelX,repelZ)<.0001&&avoidance.signals?.length){
+     const strongest=avoidance.signals.reduce((a,b)=>(b.weight||0)>(a.weight||0)?b:a);
+     repelX=strongest.nx||0;repelZ=strongest.nz||0;
+    }
+    if(Math.hypot(repelX,repelZ)>.0001){
+     const repelLength=Math.hypot(repelX,repelZ);
+     path.direction={x:repelX/repelLength,z:repelZ/repelLength};
+    }else{
+     path.direction={x:dx/(distance||1),z:dz/(distance||1)};
+    }
     path.lockedRepelStrength=avoidance.repelStrength||0;
     path.lockedSignals=avoidance.signals||[];
     path.closeAdjustTimer=1.5;
