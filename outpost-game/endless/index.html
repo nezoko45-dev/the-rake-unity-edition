@@ -170,47 +170,56 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.08){
-  path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;
-  path.splineTrail=null;ud.isSteering=false;
-  ud._vectorNodeNavigation={active:false,arrived:true,mode:"spline-direct-target"};
-  return false;
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
+ if(distance<.12){
+  path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.splineTrail=null;path.repulsionDirection=null;ud.isSteering=false;
+  ud._vectorNodeNavigation={active:false,arrived:true,mode:"continuous-obstacle-trail"};return false;
  }
- // Repulsion steering is removed. The spline is aimed directly at the target;
- // the existing moveStep callback still applies the game's movement/collision rules.
- const steerX=dx/(distance||1),steerZ=dz/(distance||1);
- path.isSteering=false;
- path.direction={x:steerX,z:steerZ};
- path.repulsionDirection=null;
- path.lockedRepelStrength=0;
- path.lockedSignals=[];
- const steering={x:steerX,z:steerZ,repelStrength:0,signals:[],mode:"spline-direct-target"};
- // Animate along a short Catmull-Rom spline using elapsed frame time.
- const travelSpeed=Math.max(.01,Number(speed)||0),bx=p.x,bz=p.z;
+ const bx=p.x,bz=p.z,now=performance.now();
  let trail=path.splineTrail;
- const trailExpired=!trail||trail.progress>=1||trail.replanTimer<=0;
- if(trailExpired){
-  const endDistance=Math.max(2.4,Math.min(5.5,travelSpeed*1.15));
-  const sideX=-steerZ,sideZ=steerX;
-  const start=new THREE.Vector3(p.x,p.y,p.z);
-  const end=new THREE.Vector3(p.x+steerX*endDistance,p.y,p.z+steerZ*endDistance);
-  const bend=new THREE.Vector3(p.x+steerX*endDistance*.48+sideX*endDistance*.10,p.y,p.z+steerZ*endDistance*.48+sideZ*endDistance*.10);
-  const curve=new THREE.CatmullRomCurve3([start,bend,end],false,"centripetal");
-  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),mode:steering.mode,replanTimer:.55,previous:curve.getPointAt(0)};
+ // Build a continuous route through clearance waypoints. The route bends around
+ // obstacle footprints; the actor only follows the resulting curve.
+ if(!trail||now-trail.builtAt>380||Math.hypot((trail.targetX??target.x)-target.x,(trail.targetZ??target.z)-target.z)>1.1){
+  const obs=(Array.isArray(records)?records:[]).map(o=>({x:Number(o.x),z:Number(o.z),r:Math.max(.2,Number(o.r)||.7)+bodyRadius+.72})).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
+  const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(target.x,p.y,target.z)];
+  // Insert a detour around the first obstacle intersecting each route segment.
+  for(let pass=0;pass<Math.min(14,obs.length);pass++){
+   let found=null;
+   for(let si=0;si<points.length-1&&!found;si++){
+    const a=points[si],b=points[si+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
+    if(ll<.01)continue;
+    for(const o of obs){
+     const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,.06,.94),qx=a.x+vx*t,qz=a.z+vz*t,dist=Math.hypot(o.x-qx,o.z-qz);
+     if(dist<o.r){found={si,a,b,o,vx,vz,t};break}
+    }
+   }
+   if(!found)break;
+   const {si,a,b,vx,vz,t,o}=found,len=Math.hypot(vx,vz)||1,nx=-vz/len,nz=vx/len,offset=o.r+Math.max(.45,bodyRadius*.8);
+   const candidates=[new THREE.Vector3(o.x+nx*offset,p.y,o.z+nz*offset),new THREE.Vector3(o.x-nx*offset,p.y,o.z-nz*offset)];
+   let best=candidates[0],bestScore=Infinity;
+   for(const c of candidates){
+    let score=Math.hypot(c.x-a.x,c.z-a.z)+Math.hypot(b.x-c.x,b.z-c.z);
+    for(const other of obs){if(other===o)continue;const dd=Math.hypot(c.x-other.x,c.z-other.z);if(dd<other.r)score+=100+(other.r-dd)*20}
+    if(score<bestScore){bestScore=score;best=c}
+   }
+   points.splice(si+1,0,best);
+  }
+  const curvePoints=points.length>2?[points[0],...points.slice(1,-1),points[points.length-1]]:points;
+  const curve=new THREE.CatmullRomCurve3(curvePoints,false,"centripetal");
+  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:target.x,targetZ:target.z,previous:curve.getPointAt(0),mode:"continuous-obstacle-trail"};
+  path.continuousTrailPoints=curvePoints.map(v=>({x:v.x,y:v.y,z:v.z}));
  }
- trail.replanTimer-=dt;
- const previous=trail.previous||trail.curve.getPointAt(trail.progress);
+ // Progress is driven by dt from the game's requestAnimationFrame update loop.
  trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
- const next=trail.curve.getPointAt(trail.progress);
- const sx=next.x-previous.x,sz=next.z-previous.z;
+ const next=trail.curve.getPointAt(trail.progress),previous=trail.previous||trail.curve.getPointAt(0),sx=next.x-previous.x,sz=next.z-previous.z;
  if(Math.hypot(sx,sz)>.0001)moveStep(sx,sz);
  trail.previous=next.clone();
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
+ path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;
  ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"spline-direct-target",hasLOS:null,directionLocked:false,targetInView:null,projectedObject:null,repulsion:0,nearbyObjects:0,steeringX:steerX,steeringZ:steerZ,blocked:!moved};
- ud._lastKnownPositionNav={mode:"spline-direct-target",steeringX:steerX,steeringZ:steerZ};
+ ud._vectorNodeNavigation={active:moved,mode:"continuous-obstacle-trail",waypointCount:path.continuousTrailPoints?.length||2,trailProgress:trail.progress,blocked:!moved,repulsion:0};
+ ud._lastKnownPositionNav={mode:"continuous-obstacle-trail",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
  return moved;
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
