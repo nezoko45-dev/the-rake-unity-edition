@@ -728,6 +728,13 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
 }
+function getGlobalVectorGizmoActors(){
+ const actors=[];
+ for(const ally of allies||[]){
+  if(!ally?.alive||!ally.group?.position)continue;
+  const target={x:player.x,z:player.z};
+  actors.push({actor:ally.group,target,type:'survivor'});
+ }
  if(rake?.visible&&rakeTarget)actors.push({actor:rake,target:{x:rakeTarget.x,z:rakeTarget.z},type:'rake'});
  return actors;
 }
