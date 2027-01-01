@@ -459,27 +459,42 @@ function setFlatNavMaskVisible(show){
  if(mesh)mesh.visible=window.__flatNavMaskVisible;
 }
 addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)setFlatNavMaskVisible(!window.__flatNavMaskVisible)});
+function vector3FlatNavDirectionToPoint(actor,goal,cache,points,map){
+ const p=actor.position,cell=cache.planeGridCell||.5;
+ const nearest=(x,z)=>{let best=null,bd=Infinity;for(const q of points){const d=(q.x-x)*(q.x-x)+(q.z-z)*(q.z-z);if(d<bd){bd=d;best=q}}return best};
+ const current=nearest(p.x,p.z),finish=nearest(goal.x,goal.z);if(!current||!finish)return null;
+ const gx=Math.floor(current.x/cell),gz=Math.floor(current.z/cell),goalX=finish.x,goalZ=finish.z;
+ let next=current,bestD=(current.x-goalX)**2+(current.z-goalZ)**2;
+ for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){if(!ox&&!oz)continue;const q=map.get((gx+ox)+','+(gz+oz));if(!q)continue;const d=(q.x-goalX)**2+(q.z-goalZ)**2;if(d<bestD-.0001){bestD=d;next=q}}
+ if(next===current){const dx=goal.x-p.x,dz=goal.z-p.z,len=Math.hypot(dx,dz)||1;const out=new THREE.Vector3(dx/len,0,dz/len);out.waypoint={x:current.x,z:current.z};return out}
+ const nx=Math.floor(next.x/cell),nz=Math.floor(next.z/cell);let after=next,afterD=bestD;
+ for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){if(!ox&&!oz)continue;const q=map.get((nx+ox)+','+(nz+oz));if(!q||q===current)continue;const d=(q.x-goalX)**2+(q.z-goalZ)**2;if(d<afterD-.0001){afterD=d;after=q}}
+ const ud=actor.userData||(actor.userData={}),p0=ud._flatPlanePreviousWaypoint||current,p1=current,p2=next,p3=after,t=.42,t2=t*t,t3=t2*t;
+ const curve=new THREE.Vector3(.5*(2*p1.x+(-p0.x+p2.x)*t+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3),.035,.5*(2*p1.z+(-p0.z+p2.z)*t+(2*p0.z-5*p1.z+4*p2.z-p3.z)*t2+(-p0.z+3*p1.z-3*p2.z+p3.z)*t3));
+ let valid=true;for(let k=1;k<=6;k++){const f=k/6,x=p1.x+(curve.x-p1.x)*f,z=p1.z+(curve.z-p1.z)*f;if(!cache.planeGrid.has(Math.floor(x/cell)+','+Math.floor(z/cell))){valid=false;break}}
+ const aim=valid?curve:next,dx=aim.x-p.x,dz=aim.z-p.z,len=Math.hypot(dx,dz)||1,out=new THREE.Vector3(dx/len,0,dz/len);
+ out.waypoint={x:aim.x,z:aim.z};out.flatPlaneSmoothed=valid;ud._flatPlanePreviousWaypoint=current;return out;
+}
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
-  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor.position,ud=actor.userData||(actor.userData={}),now=performance.now(),points=cache.waypoints||[],map=cache.waypointMap;
-  if(!plane?.geometry?.attributes?.position?.count||!points.length||!map)return baseDirection;
-  const memo=ud._flatPlaneSteerCache;if(memo&&now<memo.nextAt&&memo.targetX===target.x&&memo.targetZ===target.z)return memo.direction;
-  const nearest=(x,z)=>{let best=null,bd=Infinity;for(let i=0;i<points.length;i++){const q=points[i],d=(q.x-x)*(q.x-x)+(q.z-z)*(q.z-z);if(d<bd){bd=d;best=q}}return best};
-  const current=nearest(p.x,p.z),goal=nearest(target.x,target.z);if(!current||!goal)return baseDirection;
-  const cell=cache.planeGridCell||.5,gx=Math.floor(current.x/cell),gz=Math.floor(current.z/cell),goalX=goal.x,goalZ=goal.z;
-  let next=current,bestD=(current.x-goalX)**2+(current.z-goalZ)**2;
-  for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){if(!ox&&!oz)continue;const q=map.get((gx+ox)+','+(gz+oz));if(!q)continue;const d=(q.x-goalX)**2+(q.z-goalZ)**2;if(d<bestD-.0001){bestD=d;next=q}}
-  if(next===current){const tx=target.x-p.x,tz=target.z-p.z,len=Math.hypot(tx,tz)||1,out=new THREE.Vector3(tx/len,0,tz/len);out.waypoint={x:current.x,z:current.z};ud._flatPlaneSteerCache={nextAt:now+180,targetX:target.x,targetZ:target.z,direction:out};return out}
-  const ngX=Math.floor(next.x/cell),ngZ=Math.floor(next.z/cell);let after=next,afterD=bestD;
-  for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){if(!ox&&!oz)continue;const q=map.get((ngX+ox)+','+(ngZ+oz));if(!q||q===current)continue;const d=(q.x-goalX)**2+(q.z-goalZ)**2;if(d<afterD-.0001){afterD=d;after=q}}
-  const p0=ud._flatPlanePreviousWaypoint||current,p1=current,p2=next,p3=after,t=.42,t2=t*t,t3=t2*t;
-  const curve=new THREE.Vector3(.5*(2*p1.x+(-p0.x+p2.x)*t+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3),.035,.5*(2*p1.z+(-p0.z+p2.z)*t+(2*p0.z-5*p1.z+4*p2.z-p3.z)*t2+(-p0.z+3*p1.z-3*p2.z+p3.z)*t3));
-  let valid=true;for(let k=1;k<=6;k++){const f=k/6,x=p1.x+(curve.x-p1.x)*f,z=p1.z+(curve.z-p1.z)*f;if(!cache.planeGrid.has(Math.floor(x/cell)+','+Math.floor(z/cell))){valid=false;break}}
-  const aim=valid?curve:next,dx=aim.x-p.x,dz=aim.z-p.z,len=Math.hypot(dx,dz)||1,out=new THREE.Vector3(dx/len,0,dz/len);
-  out.waypoint={x:aim.x,z:aim.z};out.flatPlaneWaypointCount=points.length;out.flatPlaneSmoothed=valid;
-  ud._flatPlanePreviousWaypoint=current;ud._flatPlaneSteerCache={nextAt:now+180,targetX:target.x,targetZ:target.z,direction:out};return out;
+ const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor?.position,ud=actor?.userData||(actor.userData={}),points=cache?.waypoints||[],map=cache?.waypointMap;
+ if(!p||!plane?.geometry?.attributes?.position?.count||!points.length||!map)return baseDirection;
+ let randomGoal=ud._flatPlaneRandomGoal;
+ if(!randomGoal||!points.includes(randomGoal)||Math.hypot(randomGoal.x-p.x,randomGoal.z-p.z)<1.15){
+  let chosen=null;
+  for(let i=0;i<48;i++){const q=points[(Math.random()*points.length)|0],d=Math.hypot(q.x-p.x,q.z-p.z);if(d>=6&&d<=24){chosen=q;break}}
+  if(!chosen)chosen=points[(Math.random()*points.length)|0];
+  if(!chosen)return baseDirection;
+  randomGoal=ud._flatPlaneRandomGoal=chosen;
  }
-
-function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
+ const randomDirection=vector3FlatNavDirectionToPoint(actor,randomGoal,cache,points,map);
+ if(!randomDirection)return baseDirection;
+ const tx=Number(baseDirection?.x),tz=Number(baseDirection?.z),tl=Math.hypot(tx,tz)||1;
+ const rx=randomDirection.x,rz=randomDirection.z;
+ const vx=rx*(70/115)+(Number.isFinite(tx)?tx/tl:0)*(45/115),vz=rz*(70/115)+(Number.isFinite(tz)?tz/tl:0)*(45/115),length=Math.hypot(vx,vz)||1;
+ const out=new THREE.Vector3(vx/length,0,vz/length);
+ out.waypoint=randomDirection.waypoint;out.randomGoal={x:randomGoal.x,z:randomGoal.z};out.randomWeight=70;out.targetWeight=45;
+ return out;
+}function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),now=performance.now(),actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);
  if(!actors.includes(actor))actors.push(actor);
@@ -682,7 +697,7 @@ function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep)
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};return false}
- const f=localVectorFieldSteering(actor,p,target,records,radius),pathVector=f,step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ const f=localVectorFieldSteering(actor,p,target,records,radius),pathVector=vector3FlatNavPlaneDirection(actor,target,f)||f,step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
  if(step>.0001)moveStep(pathVector.x*step,pathVector.z*step);
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(actor.rotation)actor.rotation.y=Math.atan2(pathVector.x,pathVector.z);
