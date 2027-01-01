@@ -490,11 +490,23 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  }
  const randomDirection=vector3FlatNavDirectionToPoint(actor,randomGoal,cache,points,map);
  if(!randomDirection)return baseDirection;
- const tx=Number(baseDirection?.x),tz=Number(baseDirection?.z),tl=Math.hypot(tx,tz)||1;
- const rx=randomDirection.x,rz=randomDirection.z;
- const vx=rx*(70/115)+(Number.isFinite(tx)?tx/tl:0)*(45/115),vz=rz*(70/115)+(Number.isFinite(tz)?tz/tl:0)*(45/115),length=Math.hypot(vx,vz)||1;
- const out=new THREE.Vector3(vx/length,0,vz/length);
- out.waypoint=randomDirection.waypoint;out.randomGoal={x:randomGoal.x,z:randomGoal.z};out.randomWeight=70;out.targetWeight=45;
+ const tx=Number(baseDirection?.x),tz=Number(baseDirection?.z),tl=Math.hypot(tx,tz)||1,txN=Number.isFinite(tx)?tx/tl:0,tzN=Number.isFinite(tz)?tz/tl:0;
+ const rx=randomDirection.x,rz=randomDirection.z,dot=rx*txN+rz*tzN;
+ // When the roaming goal points against the target, fade it out instead of allowing near-cancelling vectors to flip direction.
+ const opposition=Math.max(0,Math.min(1,(dot+0.25)/0.75)),rw=70*opposition,tw=45;
+ const vx=rx*rw+txN*tw,vz=rz*rw+tzN*tw,length=Math.hypot(vx,vz)||1;
+ let dx=vx/length,dz=vz/length;
+ // Limit heading changes so small steering fluctuations cannot make the NPC snap left/right.
+ const previous=ud._flatPlaneStableDirection,lastAt=ud._flatPlaneStableDirectionAt||now,elapsed=Math.max(0,Math.min(.1,(now-lastAt)/1000));
+ if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)&&elapsed>0){
+  const cross=previous.x*dz-previous.z*dx,forward=previous.x*dx+previous.z*dz,angle=Math.atan2(cross,forward),maxTurn=7*elapsed,turn=Math.max(-maxTurn,Math.min(maxTurn,angle)),c=Math.cos(turn),s=Math.sin(turn);
+  const sx=previous.x*c-previous.z*s,sz=previous.x*s+previous.z*c,sl=Math.hypot(sx,sz)||1;
+  dx=sx/sl;dz=sz/sl;
+ }
+ ud._flatPlaneStableDirection={x:dx,z:dz};
+ ud._flatPlaneStableDirectionAt=now;
+ const out=new THREE.Vector3(dx,0,dz);
+ out.waypoint=randomDirection.waypoint;out.randomGoal={x:randomGoal.x,z:randomGoal.z};out.randomWeight=rw;out.targetWeight=tw;
  return out;
 }function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
