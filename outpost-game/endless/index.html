@@ -167,8 +167,9 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  for(const shape of shapes){
   const d=Math.hypot(shape.x-p.x,shape.z-p.z);
   if(d>40||d>=projectedDistance)continue;
-  const centerY=shape.yMin+(shape.yMax-shape.yMin)*.5;
-  if(isProjected({x:shape.x,y:Number.isFinite(centerY)?centerY:1,z:shape.z})){
+  const low=Number.isFinite(shape.yMin)?shape.yMin:0,high=Number.isFinite(shape.yMax)?shape.yMax:3;
+  const ys=[low+.25,low+(high-low)*.5,Math.max(low,high-.25)];
+  if(ys.some(y=>isProjected({x:shape.x,y,z:shape.z}))){
    projectedObject=shape;projectedDistance=d;
   }
  }
