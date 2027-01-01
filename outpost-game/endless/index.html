@@ -466,43 +466,36 @@ function setFlatNavMaskVisible(show){
 }
 addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat)setFlatNavMaskVisible(!window.__flatNavMaskVisible)});
 function vector3FlatNavDirectionToPoint(actor,goal,cache,points,map){
- const p=actor.position,cell=cache.planeGridCell||.5;
+ const p=actor.position,cell=cache.planeGridCell||.5,ud=actor.userData||(actor.userData={});
  const nearest=(x,z)=>{let best=null,bd=Infinity;for(const q of points){const d=(q.x-x)*(q.x-x)+(q.z-z)*(q.z-z);if(d<bd){bd=d;best=q}}return best};
  const current=nearest(p.x,p.z),finish=nearest(goal.x,goal.z);if(!current||!finish)return null;
  const gx=Math.floor(current.x/cell),gz=Math.floor(current.z/cell),goalX=finish.x,goalZ=finish.z;
- const ud=actor.userData||(actor.userData={}),previous=ud._flatPlanePreviousWaypoint,heading=ud._flatPlaneStableDirection;
- let candidates=[];
- for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){
-  if(!ox&&!oz)continue;
-  const q=map.get((gx+ox)+','+(gz+oz));if(!q)continue;
-  const dx=q.x-current.x,dz=q.z-current.z,len=Math.hypot(dx,dz)||1;
-  const towardX=goalX-q.x,towardZ=goalZ-q.z,d=towardX*towardX+towardZ*towardZ;
-  const turnPenalty=heading?Math.max(0,1-(heading.x*dx+heading.z*dz)/len)*cell*cell*.18:0;
-  const backtrackPenalty=previous&&Math.hypot(q.x-previous.x,q.z-previous.z)<cell*.2?cell*cell*3:0;
-  candidates.push({q,d,score:d+turnPenalty+backtrackPenalty});
+ let next=ud._flatPlaneNextPoint;
+ if(next){
+  const live=map.get(Math.floor(next.x/cell)+','+Math.floor(next.z/cell));
+  if(!live||live!==next||Math.hypot(p.x-next.x,p.z-next.z)<.16)next=null;
  }
- if(!candidates.length){
-  const out=new THREE.Vector3(0,0,0);out.waypoint={x:current.x,z:current.z};return out;
+ if(!next){
+  let best=null,bestScore=Infinity;
+  for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){
+   if(!ox&&!oz)continue;
+   const q=map.get((gx+ox)+','+(gz+oz));if(!q)continue;
+   const dx=q.x-current.x,dz=q.z-current.z,len=Math.hypot(dx,dz)||1;
+   const towardX=goalX-q.x,towardZ=goalZ-q.z,d=towardX*towardX+towardZ*towardZ;
+   const heading=ud._flatPlaneStableDirection;
+   const turnPenalty=heading?Math.max(0,1-(heading.x*dx+heading.z*dz)/len)*cell*cell*.12:0;
+   const backtrack=ud._flatPlanePreviousWaypoint&&Math.hypot(q.x-ud._flatPlanePreviousWaypoint.x,q.z-ud._flatPlanePreviousWaypoint.z)<cell*.2?cell*cell*2:0;
+   const score=d+turnPenalty+backtrack;
+   if(score<bestScore){bestScore=score;best=q}
+  }
+  next=best;
+  if(next)ud._flatPlaneNextPoint={x:next.x,z:next.z};
  }
- const forward=candidates.filter(v=>!previous||Math.hypot(v.q.x-previous.x,v.q.z-previous.z)>=cell*.2);
- const pool=forward.length?forward:candidates;
- pool.sort((a,b)=>a.score-b.score);
- const next=pool[0].q;
- if(next===current){
-  const dx=goal.x-p.x,dz=goal.z-p.z,len=Math.hypot(dx,dz)||1,out=new THREE.Vector3(dx/len,0,dz/len);
-  out.waypoint={x:current.x,z:current.z};return out;
- }
- const nx=Math.floor(next.x/cell),nz=Math.floor(next.z/cell);let after=next,afterScore=Infinity;
- for(let ox=-1;ox<=1;ox++)for(let oz=-1;oz<=1;oz++){
-  if(!ox&&!oz)continue;
-  const q=map.get((nx+ox)+','+(nz+oz));if(!q||q===current)continue;
-  const d=(q.x-goalX)**2+(q.z-goalZ)**2;if(d<afterScore){afterScore=d;after=q}
- }
- const p0=previous||current,p1=current,p2=next,p3=after,t=.42,t2=t*t,t3=t2*t;
- const curve=new THREE.Vector3(.5*(2*p1.x+(-p0.x+p2.x)*t+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3),.035,.5*(2*p1.z+(-p0.z+p2.z)*t+(2*p0.z-5*p1.z+4*p2.z-p3.z)*t2+(-p0.z+3*p1.z-3*p2.z+p3.z)*t3));
- let valid=true;for(let k=1;k<=6;k++){const f=k/6,x=p1.x+(curve.x-p1.x)*f,z=p1.z+(curve.z-p1.z)*f;if(!cache.planeGrid.has(Math.floor(x/cell)+','+Math.floor(z/cell))){valid=false;break}}
- const aim=valid?curve:next,dx=aim.x-p.x,dz=aim.z-p.z,len=Math.hypot(dx,dz)||1,out=new THREE.Vector3(dx/len,0,dz/len);
- out.waypoint={x:aim.x,z:aim.z};out.flatPlaneSmoothed=valid;ud._flatPlanePreviousWaypoint={x:current.x,z:current.z};return out;
+ if(!next){const out=new THREE.Vector3(0,0,0);out.waypoint={x:current.x,z:current.z};return out}
+ const dx=next.x-p.x,dz=next.z-p.z,len=Math.hypot(dx,dz)||1,out=new THREE.Vector3(dx/len,0,dz/len);
+ out.waypoint={x:next.x,z:next.z};out.flatPlanePointToPoint=true;
+ if(Math.hypot(p.x-next.x,p.z-next.z)<.16){ud._flatPlanePreviousWaypoint={x:current.x,z:current.z};delete ud._flatPlaneNextPoint}
+ return out;
 }
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor?.position,ud=actor?.userData||(actor.userData={}),points=cache?.waypoints||[],map=cache?.waypointMap;
@@ -567,8 +560,10 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  if(distance<.45){ud._vectorNodeWaypoint=null;ud._vectorNodeNavigation={active:false,arrived:true,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length};return false}
  const rawDir=vectorNodeFieldDirection(field,p,target,actor,dt);const dir=rawDir?vector3FlatNavPlaneDirection(actor,target,rawDir):rawDir;
  if(!dir||!dir.waypoint){ud._vectorNodeNavigation={active:false,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,blocked:true};return false}
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
- if(step>.0001){const nx=p.x+dir.x*step,nz=p.z+dir.z*step,cache=window.__vector3FlatNavPlane,cell=cache?.planeGridCell||.5,key=Math.floor(nx/cell)+','+Math.floor(nz/cell);if(cache?.planeGrid?.has(key)){moveStep(dir.x*step,dir.z*step);ud._flatPlaneWaypointMove={x:nx,z:nz,onMesh:true}}else ud._flatPlaneWaypointMove={x:p.x,z:p.z,onMesh:false}}
+ const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z,cache=window.__vector3FlatNavPlane,cell=cache?.planeGridCell||.5;
+ const currentKey=Math.floor(p.x/cell)+','+Math.floor(p.z/cell);
+ if(cache?.planeGrid&&!cache.planeGrid.has(currentKey)){let snap=null,snapD=Infinity;for(const q of cache.waypoints||[]){const d=(q.x-p.x)*(q.x-p.x)+(q.z-p.z)*(q.z-p.z);if(d<snapD){snapD=d;snap=q}}if(snap&&snapD<=2.25){p.x=snap.x;p.z=snap.z;delete ud._flatPlaneNextPoint;}}
+ if(step>.0001){const nx=p.x+dir.x*step,nz=p.z+dir.z*step,key=Math.floor(nx/cell)+','+Math.floor(nz/cell);if(cache?.planeGrid?.has(key)){moveStep(dir.x*step,dir.z*step);ud._flatPlaneWaypointMove={x:nx,z:nz,onMesh:true}}else ud._flatPlaneWaypointMove={x:p.x,z:p.z,onMesh:false}}
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(actor.rotation)actor.rotation.y=Math.atan2(dir.x,dir.z);
  ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"node-to-node-position-navigation",nodeCount:field.nodes.length,nearbyNodes:1,waypoint:{x:dir.waypoint.x,z:dir.waypoint.z},blocked:!moved};return moved;
 }function soundBusEmitObstaclePulses(records,now){
