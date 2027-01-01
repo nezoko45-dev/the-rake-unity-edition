@@ -171,17 +171,12 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   path.lockedRepelStrength=0;
   path.lockedSignals=[];
  }else{
-  // No visible target: use the blended local field, holding its direction until refreshed.
-  if(!path.isSteering||!directionValid){
-   steering=localVectorFieldSteering(actor,p,target,records||[],radius);
-   path.direction={x:steering.x,z:steering.z};
-   path.lockedRepelStrength=steering.repelStrength||0;
-   path.lockedSignals=steering.signals||[];
-  }else{
-   const length=Math.hypot(path.direction.x,path.direction.z)||1;
-   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"locked-direction"};
-  }
-  path.isSteering=true;
+  // When no obstacle is projected, release the old direction lock and refresh navigation.
+  steering=localVectorFieldSteering(actor,p,target,records||[],radius);
+  path.direction={x:steering.x,z:steering.z};
+  path.lockedRepelStrength=steering.repelStrength||0;
+  path.lockedSignals=steering.signals||[];
+  path.isSteering=false;
  }
  path._projectedObjectDistance=projectedObjectDistance;
  path._projectedObject=projectedObject?.record?.key||projectedObject?.record?.name||null;
