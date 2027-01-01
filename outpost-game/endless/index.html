@@ -193,16 +193,17 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(typeof rake!=="undefined"&&actor===rake){
   const rakeHasLOS=!shapes.some(shape=>vectorNodeSegmentHits(p,target,shape,Math.max(.12,(Number(radius)||.4)*.35)));
   if(rakeHasLOS){projectedObject=null;projectedDistance=Infinity;}
-  // Always engage close repulsion based on obstacle-edge distance, independent of LOS/projection.
-  let nearestClose=null,nearestClearance=8;
-  for(const shape of shapes){
-   const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
-   const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
-   const clearance=Math.hypot(p.x-qx,p.z-qz);
-   if(clearance<=nearestClearance){nearestClearance=clearance;nearestClose=shape;}
-  }
-  if(nearestClose){projectedObject=nearestClose;projectedDistance=nearestClearance;}
  }
+ // All NPCs use close repulsion based on obstacle-edge distance, not target blending.
+ // This also catches nearby objects outside the camera projection.
+ let nearestClose=null,nearestClearance=8;
+ for(const shape of shapes){
+  const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
+  const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
+  const clearance=Math.hypot(p.x-qx,p.z-qz);
+  if(clearance<=nearestClearance){nearestClearance=clearance;nearestClose=shape;}
+ }
+ if(nearestClose){projectedObject=nearestClose;projectedDistance=nearestClearance;}
  let steerX=dx/(distance||1),steerZ=dz/(distance||1),mode="normal-target-navigation",repelStrength=0,signals=[];
  // Keep Rake repulsion vectors visible near obstacles even when target LOS is clear.
  // This preview draws the local field without changing the current movement heading.
