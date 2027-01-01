@@ -269,10 +269,33 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  const steering={x:steerX,z:steerZ,repelStrength,signals,mode};
  updateRepulsionVectorGizmo(actor,p,target,steering);
- const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
- if(step>.0001)moveStep(steerX*step,steerZ*step);
+ // Animate along a short Catmull-Rom spline trail. The trail is replanned
+ // periodically from the current position, preserving the chosen steering heading.
+ const travelSpeed=Math.max(.01,Number(speed)||0),bx=p.x,bz=p.z;
+ let trail=path.splineTrail;
+ const headingX=steerX,headingZ=steerZ;
+ const trailExpired=!trail||trail.mode!==mode||trail.progress>=1||trail.replanTimer<=0;
+ if(trailExpired){
+  const forward=mode==="normal-target-navigation"?.72:0;
+  const endDistance=Math.max(2.4,Math.min(5.5,travelSpeed*1.15));
+  const endX=p.x+headingX*endDistance+(dx/(distance||1))*endDistance*forward*.28;
+  const endZ=p.z+headingZ*endDistance+(dz/(distance||1))*endDistance*forward*.28;
+  const start=new THREE.Vector3(p.x,p.y,p.z);
+  const end=new THREE.Vector3(endX,p.y,endZ);
+  const bend=new THREE.Vector3(p.x+headingX*endDistance*.48,p.y,p.z+headingZ*endDistance*.48);
+  const curve=new THREE.CatmullRomCurve3([start,bend,end],false,"centripetal");
+  const length=Math.max(.01,curve.getLength());
+  trail=path.splineTrail={curve,progress:0,length,mode,replanTimer:.55,previous:curve.getPointAt(0)};
+ }
+ trail.replanTimer-=dt;
+ const previous=trail.previous||trail.curve.getPointAt(trail.progress);
+ trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
+ const next=trail.curve.getPointAt(trail.progress);
+ const sx=next.x-previous.x,sz=next.z-previous.z,curveStep=Math.hypot(sx,sz);
+ if(curveStep>.0001)moveStep(sx,sz);
+ trail.previous=next.clone();
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
- if(actor.rotation)actor.rotation.y=Math.atan2(steerX,steerZ);
+ if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  ud.isSteering=path.isSteering;
  ud._vectorNodeNavigation={active:moved,mode,hasLOS:!projectedObject,directionLocked:!!projectedObject,projectedObjectDistance:Number.isFinite(projectedDistance)?projectedDistance:null,projectedObject:projectedObject?.record?.key||projectedObject?.record?.name||null,repulsion:repelStrength,nearbyObjects:signals.length,steeringX:steerX,steeringZ:steerZ,blocked:!moved};
  ud._lastKnownPositionNav={mode,steeringX:steerX,steeringZ:steerZ};
