@@ -169,8 +169,10 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
 }
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
+ const goal=target.position||target.pos||target;
+ if(!Number.isFinite(goal?.x)||!Number.isFinite(goal?.z))return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
+ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
  if(distance<.12){
   path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.splineTrail=null;path.repulsionDirection=null;ud.isSteering=false;
   ud._vectorNodeNavigation={active:false,arrived:true,mode:"continuous-obstacle-trail"};return false;
@@ -181,7 +183,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  // Once blocked, keep the existing spline and its gizmo fixed until LOS returns.
  let losClear=true;
  for(const o of obs){
-  const vx=target.x-p.x,vz=target.z-p.z,ll=vx*vx+vz*vz;
+  const vx=goal.x-p.x,vz=goal.z-p.z,ll=vx*vx+vz*vz;
   if(ll<1e-6)continue;
   const rawT=((o.x-p.x)*vx+(o.z-p.z)*vz)/ll;
   // Ignore obstacles touching the actor/target endpoints; only blockers between them count.
@@ -190,10 +192,10 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   if(Math.hypot(o.x-(p.x+vx*t),o.z-(p.z+vz*t))<o.r){losClear=false;break;}
  }
  let trail=path.splineTrail;
- const targetShift=trail?Math.hypot((trail.targetX??target.x)-target.x,(trail.targetZ??target.z)-target.z):Infinity;
+ const targetShift=trail?Math.hypot((trail.targetX??goal.x)-goal.x,(trail.targetZ??goal.z)-goal.z):Infinity;
  const shouldRebuild=!trail||losClear;
  if(shouldRebuild){
-  const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(target.x,p.y,target.z)];
+  const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(goal.x,p.y,goal.z)];
   // Insert a detour around the first obstacle intersecting each route segment.
   for(let pass=0;pass<Math.min(14,obs.length);pass++){
    let found=null;
@@ -218,7 +220,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   }
   const curvePoints=points.length>2?[points[0],...points.slice(1,-1),points[points.length-1]]:points;
   const curve=new THREE.CatmullRomCurve3(curvePoints,false,"centripetal");
-  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:target.x,targetZ:target.z,previous:curve.getPointAt(0),losBlocked:!losClear,mode:"continuous-obstacle-trail"};
+  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:goal.x,targetZ:goal.z,previous:curve.getPointAt(0),losBlocked:!losClear,mode:"continuous-obstacle-trail"};
   path.continuousTrailPoints=curvePoints.map(v=>({x:v.x,y:v.y,z:v.z}));
  }
  // Keep the route snapshot locked while the target is occluded.
@@ -242,7 +244,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;
  ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"continuous-obstacle-trail",waypointCount:path.continuousTrailPoints?.length||2,trailProgress:trail.progress,blocked:!moved,repulsion:0};
+ ud._vectorNodeNavigation={active:moved,mode:"continuous-obstacle-trail",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:goal.x,z:goal.z},waypointCount:path.continuousTrailPoints?.length||2,trailProgress:trail.progress,blocked:!moved,repulsion:0};
  ud._lastKnownPositionNav={mode:"continuous-obstacle-trail",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
  return moved;
 }
