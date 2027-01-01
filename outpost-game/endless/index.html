@@ -193,7 +193,9 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  let trail=path.splineTrail;
  const targetShift=trail?Math.hypot((trail.targetX??goal.x)-goal.x,(trail.targetZ??goal.z)-goal.z):Infinity;
- const shouldRebuild=!trail||losClear;
+ // Respawned targets can teleport while LOS remains blocked; discard stale trails.
+ const targetRespawned=!!trail&&targetShift>2.5;
+ const shouldRebuild=!trail||losClear||targetRespawned;
  if(shouldRebuild){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(goal.x,p.y,goal.z)];
   // Insert a detour around the first obstacle intersecting each route segment.
