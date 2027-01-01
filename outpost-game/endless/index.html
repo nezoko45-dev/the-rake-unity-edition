@@ -200,7 +200,9 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(losClear){
   path.splineTrail=null;path.continuousTrailPoints=null;
   const line=ud._splineTrailGizmo;if(line)line.visible=false;
-  const moved=moveStep(dx,dz);
+  // Move only this frame's travel distance; never pass the full target offset to collision movement.
+  const directStep=Math.min(distance,travelSpeed*dt);
+  const moved=moveStep(dx/(distance||1)*directStep,dz/(distance||1)*directStep);
   const didMove=Math.hypot(p.x-bx,p.z-bz)>.001;
   if(didMove&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
   path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;
@@ -255,8 +257,10 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }else if(trailLine){trailLine.visible=false;}
 
  const next=trail.curve.getPointAt(trail.progress),previous=trail.previous||trail.curve.getPointAt(0),sx=next.x-previous.x,sz=next.z-previous.z;
- if(Math.hypot(sx,sz)>.0001)moveStep(sx,sz);
- trail.previous=next.clone();
+ const splineStep=Math.hypot(sx,sz),maxSplineStep=travelSpeed*dt*1.15;
+ if(splineStep>.0001){const scale=Math.min(1,maxSplineStep/splineStep);moveStep(sx*scale,sz*scale);}
+ // Track the actor's real position after collision resolution, not the ideal curve sample.
+ trail.previous=p.clone();
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;
