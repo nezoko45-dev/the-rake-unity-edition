@@ -488,7 +488,7 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  if(!meshDirection)return baseDirection;
  const tx=Number(baseDirection?.x),tz=Number(baseDirection?.z),tl=Math.hypot(tx,tz)||1,txN=Number.isFinite(tx)?tx/tl:0,tzN=Number.isFinite(tz)?tz/tl:0;
  const rx=meshDirection.x,rz=meshDirection.z,dot=rx*txN+rz*tzN;
- const alignment=Math.max(0,Math.min(1,(dot+0.25)/0.75)),meshWeight=70*alignment,targetWeight=23;
+ const alignment=Math.max(0,Math.min(1,(dot+0.25)/0.75)),meshWeight=70*alignment,targetWeight=10;
  const vx=rx*meshWeight+txN*targetWeight,vz=rz*meshWeight+tzN*targetWeight,length=Math.hypot(vx,vz)||1;
  let dx=vx/length,dz=vz/length;
  const now=performance.now(),previous=ud._flatPlaneStableDirection,lastAt=ud._flatPlaneStableDirectionAt||now,elapsed=Math.max(0,Math.min(.1,(now-lastAt)/1000));
