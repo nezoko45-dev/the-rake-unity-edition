@@ -109,15 +109,15 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
 }
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
- const steering=localVectorFieldSteering(actor,p,target,records||[],radius);
+ const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(distance<.08){path.isSteering=false;ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
+ path.isSteering=true;const steering=localVectorFieldSteering(actor,p,target,records||[],radius);
  updateRepulsionVectorGizmo(actor,p,target,steering);
  const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
  if(step>.0001)moveStep(steering.x*step,steering.z*step);
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(actor.rotation)actor.rotation.y=Math.atan2(steering.x,steering.z);
- ud.isSteering=(steering.repelStrength||0)>.04;
+ ud.isSteering=true;
  ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
  ud._lastKnownPositionNav={mode:"object-repulsion-vector-blend",steeringX:steering.x,steeringZ:steering.z};
  return moved;
