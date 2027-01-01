@@ -424,6 +424,12 @@ function vector3FlatNavPlaneGet(){
   for(let j=0;j<pos.count;j++){q.fromBufferAttribute(pos,j).applyMatrix4(o.matrixWorld);if(q.x<minX)minX=q.x;if(q.x>maxX)maxX=q.x;if(q.y<minY)minY=q.y;if(q.y>maxY)maxY=q.y;if(q.z<minZ)minZ=q.z;if(q.z>maxZ)maxZ=q.z}
   const width=maxX-minX,depth=maxZ-minZ,height=maxY-minY;
   if(![minX,maxX,minY,maxY,minZ,maxZ].every(Number.isFinite)||height<.18||minY>1.25||maxY<-.35||width>28||depth>28)return;
+  // Moving NPC/player geometry must never become a nav-mesh cutout.
+  const actorRoots=window.__vectorNodeActors||[];
+  for(const actor of actorRoots){
+   const ap=actor?.position;if(!ap)continue;
+   if(ap.x>=minX-.9&&ap.x<=maxX+.9&&ap.z>=minZ-.9&&ap.z<=maxZ+.9&&ap.y>=minY-1&&ap.y<=maxY+1)return;
+  }
   obstacles.push({minX:minX-.28,maxX:maxX+.28,minZ:minZ-.28,maxZ:maxZ+.28});
  });
  const planeGrid=new Set(),planeCell=.5,blockedCells=new Set();
