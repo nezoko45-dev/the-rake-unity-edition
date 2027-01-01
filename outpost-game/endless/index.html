@@ -111,8 +111,16 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.08){path.isSteering=false;ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
+ const shapes=vectorNodeShapes(records||[]);
+ const hasLOS=!vectorNodePathBlocked(p,target,shapes,Math.max(.08,(Number(radius)||.4)*.7));
  let steering;
- if(path.isSteering&&path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z)){
+ if(hasLOS){
+  path.isSteering=false;
+  path.direction=null;
+  path.lockedRepelStrength=0;
+  path.lockedSignals=[];
+  steering=localVectorFieldSteering(actor,p,target,records||[],radius);
+ }else if(path.isSteering&&path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z)){
   const length=Math.hypot(path.direction.x,path.direction.z)||1;
   steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"locked-direction"};
  }else{
@@ -128,7 +136,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  if(actor.rotation)actor.rotation.y=Math.atan2(steering.x,steering.z);
  ud.isSteering=path.isSteering;
- ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",directionLocked:!!path.isSteering,repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
+ ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",hasLOS,directionLocked:!!path.isSteering,repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
  ud._lastKnownPositionNav={mode:"object-repulsion-vector-blend",steeringX:steering.x,steeringZ:steering.z};
  return moved;
 }
