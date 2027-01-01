@@ -183,7 +183,10 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  for(const o of obs){
   const vx=target.x-p.x,vz=target.z-p.z,ll=vx*vx+vz*vz;
   if(ll<1e-6)continue;
-  const t=THREE.MathUtils.clamp(((o.x-p.x)*vx+(o.z-p.z)*vz)/ll,0,1);
+  const rawT=((o.x-p.x)*vx+(o.z-p.z)*vz)/ll;
+  // Ignore obstacles touching the actor/target endpoints; only blockers between them count.
+  if(rawT<=.035||rawT>=.965)continue;
+  const t=THREE.MathUtils.clamp(rawT,0,1);
   if(Math.hypot(o.x-(p.x+vx*t),o.z-(p.z+vz*t))<o.r){losClear=false;break;}
  }
  let trail=path.splineTrail;
