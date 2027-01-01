@@ -509,13 +509,8 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  if(!goal)return baseDirection;
  const meshDirection=vector3FlatNavDirectionToPoint(actor,goal,cache,points,map);
  if(!meshDirection)return baseDirection;
- const targetX=txp-p.x,targetZ=tzp-p.z,targetLength=Math.hypot(targetX,targetZ)||1;
- const bx=Number(baseDirection?.x),bz=Number(baseDirection?.z),baseLength=Math.hypot(bx||0,bz||0);
- const txN=baseLength>.00001&&Number.isFinite(bx)&&Number.isFinite(bz)?bx/baseLength:targetX/targetLength;
- const tzN=baseLength>.00001&&Number.isFinite(bx)&&Number.isFinite(bz)?bz/baseLength:targetZ/targetLength;
- const meshWeight=80,targetWeight=20;
- const vx=meshDirection.x*meshWeight+txN*targetWeight,vz=meshDirection.z*meshWeight+tzN*targetWeight,length=Math.hypot(vx,vz)||1;
- let dx=vx/length,dz=vz/length;
+ let dx=meshDirection.x,dz=meshDirection.z,length=Math.hypot(dx,dz)||1;
+ dx/=length;dz/=length;
  const now=performance.now(),previous=ud._flatPlaneStableDirection,lastAt=ud._flatPlaneStableDirectionAt||now,elapsed=Math.max(0,Math.min(.1,(now-lastAt)/1000));
  if(previous&&Number.isFinite(previous.x)&&Number.isFinite(previous.z)&&elapsed>0){
   const cross=previous.x*dz-previous.z*dx,forward=previous.x*dx+previous.z*dz,angle=Math.atan2(cross,forward),maxTurn=7*elapsed,turn=Math.max(-maxTurn,Math.min(maxTurn,angle)),c=Math.cos(turn),s=Math.sin(turn);
@@ -524,7 +519,7 @@ function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  }
  ud._flatPlaneStableDirection={x:dx,z:dz};ud._flatPlaneStableDirectionAt=now;
  const out=new THREE.Vector3(dx,0,dz);
- out.waypoint=meshDirection.waypoint;out.nearestMeshPoint={x:goal.x,z:goal.z};out.meshWeight=meshWeight;out.targetWeight=targetWeight;out.targetClear=true;
+ out.waypoint=meshDirection.waypoint;out.nearestMeshPoint={x:goal.x,z:goal.z};out.meshWeight=100;out.targetWeight=0;out.targetClear=true;
  return out;
 }function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
