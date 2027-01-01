@@ -478,13 +478,15 @@ function vector3FlatNavDirectionToPoint(actor,goal,cache,points,map){
 function vector3FlatNavPlaneDirection(actor,target,baseDirection){
  const plane=vector3FlatNavPlaneGet(),cache=window.__vector3FlatNavPlane,p=actor?.position,ud=actor?.userData||(actor.userData={}),points=cache?.waypoints||[],map=cache?.waypointMap;
  if(!p||!plane?.geometry?.attributes?.position?.count||!points.length||!map)return baseDirection;
+ const now=performance.now();
  let randomGoal=ud._flatPlaneRandomGoal;
- if(!randomGoal||!points.includes(randomGoal)||Math.hypot(randomGoal.x-p.x,randomGoal.z-p.z)<1.15){
+ if(!randomGoal||now>=(ud._flatPlaneNextRandomGoalAt||0)){
   let chosen=null;
   for(let i=0;i<48;i++){const q=points[(Math.random()*points.length)|0],d=Math.hypot(q.x-p.x,q.z-p.z);if(d>=6&&d<=24){chosen=q;break}}
   if(!chosen)chosen=points[(Math.random()*points.length)|0];
   if(!chosen)return baseDirection;
   randomGoal=ud._flatPlaneRandomGoal=chosen;
+  ud._flatPlaneNextRandomGoalAt=now+1500;
  }
  const randomDirection=vector3FlatNavDirectionToPoint(actor,randomGoal,cache,points,map);
  if(!randomDirection)return baseDirection;
