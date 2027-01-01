@@ -38,6 +38,8 @@ const mats={
 const CHUNK=48,chunks=new Map(),obstacles=[],rayObstacleMeshes=[];
 let navmesh=null,navmeshDirty=false,objectAudioContext=null,objectSoundUrl=null;
 const navmeshRaycaster=new THREE.Raycaster(),navRayOrigin=new THREE.Vector3(),navRayDown=new THREE.Vector3(0,-1,0);
+function registerNavmeshObjects(root,record={}){if(!root)return root;root.updateMatrixWorld(true);root.traverse(object=>{if(!object.isMesh||!object.geometry)return;const geometry=object.geometry;if(!geometry.boundingBox)geometry.computeBoundingBox();const bounds=geometry.boundingBox.clone().applyMatrix4(object.matrixWorld);if(!Number.isFinite(bounds.min.x)||!Number.isFinite(bounds.max.z))return;const hx=Math.max(.08,(bounds.max.x-bounds.min.x)*.5),hz=Math.max(.08,(bounds.max.z-bounds.min.z)*.5);if(hx<.12&&hz<.12)return;const item={x:(bounds.min.x+bounds.max.x)*.5,z:(bounds.min.z+bounds.max.z)*.5,hx,hz,r:Math.max(hx,hz),yMin:bounds.min.y,yMax:bounds.max.y,key:object,identity:object,record:{...record,key:object,name:object.name||"firetower"}};obstacles.push(item);rayObstacleMeshes.push(object)});return root}
+function vectorNodeShapes(records){return (records||[]).map(record=>{const x=Number(record.x)||0,z=Number(record.z)||0;const hx=Math.max(.08,Number(record.hx)||Number(record.r)||.5),hz=Math.max(.08,Number(record.hz)||Number(record.r)||.5);return {...record,x,z,hx,hz,yMin:Number.isFinite(record.yMin)?record.yMin:0,yMax:Number.isFinite(record.yMax)?record.yMax:3,identity:record.identity||record.key||record,record}})}
 function hash(x,z,n=0){const v=Math.sin(x*127.1+z*311.7+n*74.7)*43758.5453;return v-Math.floor(v)}
 // Expose Three.js for any non-module callbacks or scripts that invoke scene builders.
 window.THREE=THREE;
