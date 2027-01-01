@@ -113,22 +113,30 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(distance<.08){path.isSteering=false;ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
  const shapes=vectorNodeShapes(records||[]);
  const hasLOS=!vectorNodePathBlocked(p,target,shapes,Math.max(.08,(Number(radius)||.4)*.7));
- let steering;
- if(hasLOS){
+ // A newly spawned/switched target gets one fresh steering calculation.
+ // Keep that direction locked while moving, then briefly unlock to recalculate.
+ const targetChanged=path._steerTarget!==target;
+ if(targetChanged){
+  path._steerTarget=target;
+  path._steerRefreshRemaining=0;
   path.isSteering=false;
   path.direction=null;
-  path.lockedRepelStrength=0;
-  path.lockedSignals=[];
-  steering=localVectorFieldSteering(actor,p,target,records||[],radius);
- }else if(path.isSteering&&path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z)){
-  const length=Math.hypot(path.direction.x,path.direction.z)||1;
-  steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"locked-direction"};
- }else{
+ }
+ path._steerRefreshRemaining=Math.max(0,(Number(path._steerRefreshRemaining)||0)-dt);
+ const directionValid=path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z);
+ const refreshDirection=!path.isSteering||!directionValid||path._steerRefreshRemaining<=0;
+ let steering;
+ if(refreshDirection){
+  path.isSteering=false;
   steering=localVectorFieldSteering(actor,p,target,records||[],radius);
   path.direction={x:steering.x,z:steering.z};
   path.lockedRepelStrength=steering.repelStrength||0;
   path.lockedSignals=steering.signals||[];
   path.isSteering=true;
+  path._steerRefreshRemaining=1.5;
+ }else{
+  const length=Math.hypot(path.direction.x,path.direction.z)||1;
+  steering={x:path.direction.x/length,z:path.direction.z/length,repelStrength:path.lockedRepelStrength||0,signals:path.lockedSignals||[],mode:"locked-direction"};
  }
  updateRepulsionVectorGizmo(actor,p,target,steering);
  const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
