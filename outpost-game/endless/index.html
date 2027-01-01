@@ -176,11 +176,21 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   ud._vectorNodeNavigation={active:false,arrived:true,mode:"continuous-obstacle-trail"};return false;
  }
  const bx=p.x,bz=p.z,now=performance.now();
+ const obs=(Array.isArray(records)?records:[]).map(o=>({x:Number(o.x),z:Number(o.z),r:Math.max(.2,Number(o.r)||.7)+bodyRadius+.72})).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
+ // LOS is tested against the same obstacle footprints used to build the route.
+ // Once blocked, keep the existing spline and its gizmo fixed until LOS returns.
+ let losClear=true;
+ for(const o of obs){
+  const vx=target.x-p.x,vz=target.z-p.z,ll=vx*vx+vz*vz;
+  if(ll<1e-6)continue;
+  const t=THREE.MathUtils.clamp(((o.x-p.x)*vx+(o.z-p.z)*vz)/ll,0,1);
+  if(Math.hypot(o.x-(p.x+vx*t),o.z-(p.z+vz*t))<o.r){losClear=false;break;}
+ }
  let trail=path.splineTrail;
- // Build a continuous route through clearance waypoints. The route bends around
- // obstacle footprints; the actor only follows the resulting curve.
- if(!trail||now-trail.builtAt>380||Math.hypot((trail.targetX??target.x)-target.x,(trail.targetZ??target.z)-target.z)>1.1){
-  const obs=(Array.isArray(records)?records:[]).map(o=>({x:Number(o.x),z:Number(o.z),r:Math.max(.2,Number(o.r)||.7)+bodyRadius+.72})).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
+ const targetShift=trail?Math.hypot((trail.targetX??target.x)-target.x,(trail.targetZ??target.z)-target.z):Infinity;
+ const resumeAfterLOS=!!trail&&trail.losBlocked&&!losClear===false;
+ const shouldRebuild=!trail||(losClear&&(trail.losBlocked||now-trail.builtAt>380||targetShift>1.1));
+ if(shouldRebuild){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(target.x,p.y,target.z)];
   // Insert a detour around the first obstacle intersecting each route segment.
   for(let pass=0;pass<Math.min(14,obs.length);pass++){
@@ -206,9 +216,11 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   }
   const curvePoints=points.length>2?[points[0],...points.slice(1,-1),points[points.length-1]]:points;
   const curve=new THREE.CatmullRomCurve3(curvePoints,false,"centripetal");
-  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:target.x,targetZ:target.z,previous:curve.getPointAt(0),mode:"continuous-obstacle-trail"};
+  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:target.x,targetZ:target.z,previous:curve.getPointAt(0),losBlocked:!losClear,mode:"continuous-obstacle-trail"};
   path.continuousTrailPoints=curvePoints.map(v=>({x:v.x,y:v.y,z:v.z}));
  }
+ // Keep the route snapshot locked while the target is occluded.
+ if(trail)trail.losBlocked=!losClear;
  // Progress is driven by dt from the game's requestAnimationFrame update loop.
  trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
  // Draw the live spline path only while trail debug gizmos are enabled.
