@@ -188,6 +188,12 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   const low=Number.isFinite(shape.yMin)?shape.yMin:0,high=Number.isFinite(shape.yMax)?shape.yMax:3;
   if([low+.25,low+(high-low)*.5,Math.max(low,high-.25)].some(y=>isProjected({x:shape.x,y,z:shape.z}))){projectedObject=shape;projectedDistance=d}
  }
+ // Release the Rake's direction lock immediately when its target has clear ground-plane LOS.
+ // Uses the existing segment/rectangle test; no raycasting.
+ if(typeof rake!=="undefined"&&actor===rake){
+  const rakeHasLOS=!shapes.some(shape=>vectorNodeSegmentHits(p,target,shape,Math.max(.12,(Number(radius)||.4)*.35)));
+  if(rakeHasLOS){projectedObject=null;projectedDistance=Infinity;}
+ }
  let steerX=dx/(distance||1),steerZ=dz/(distance||1),mode="normal-target-navigation",repelStrength=0,signals=[];
  if(projectedObject){
   const identity=projectedObject.identity||projectedObject.record;
