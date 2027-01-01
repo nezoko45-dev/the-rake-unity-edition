@@ -195,6 +195,20 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   if(rakeHasLOS){projectedObject=null;projectedDistance=Infinity;}
  }
  let steerX=dx/(distance||1),steerZ=dz/(distance||1),mode="normal-target-navigation",repelStrength=0,signals=[];
+ // Keep Rake repulsion vectors visible near obstacles even when target LOS is clear.
+ // This preview draws the local field without changing the current movement heading.
+ if(typeof rake!=="undefined"&&actor===rake&&!projectedObject){
+  const nearby=shapes.filter(shape=>{
+   const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
+   const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
+   return Math.hypot(p.x-qx,p.z-qz)<=8;
+  });
+  if(nearby.length){
+   const preview=localVectorFieldSteering(actor,p,target,records||[],radius,nearby);
+   signals=preview.signals||[];
+   repelStrength=preview.repelStrength||0;
+  }
+ }
  if(projectedObject){
   const identity=projectedObject.identity||projectedObject.record;
   const sameLock=path.projectedLockIdentity===identity&&path.direction&&Number.isFinite(path.direction.x)&&Number.isFinite(path.direction.z);
