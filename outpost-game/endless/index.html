@@ -211,6 +211,16 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  // Progress is driven by dt from the game's requestAnimationFrame update loop.
  trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
+ // Draw the live spline path only while trail debug gizmos are enabled.
+ let trailLine=ud._splineTrailGizmo;
+ if(window.__repulsionGizmosVisible){
+  const drawPoints=trail.curve.getPoints(48);
+  if(!trailLine){
+   trailLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints(drawPoints),new THREE.LineBasicMaterial({color:0x55eaff,transparent:true,opacity:.95,depthWrite:false}));
+   trailLine.name="NPC_Trail_Gizmos";trailLine.frustumCulled=false;trailLine.renderOrder=3;ud._splineTrailGizmo=trailLine;scene.add(trailLine);
+  }else{trailLine.geometry.setFromPoints(drawPoints);trailLine.visible=true;}
+ }else if(trailLine){trailLine.visible=false;}
+
  const next=trail.curve.getPointAt(trail.progress),previous=trail.previous||trail.curve.getPointAt(0),sx=next.x-previous.x,sz=next.z-previous.z;
  if(Math.hypot(sx,sz)>.0001)moveStep(sx,sz);
  trail.previous=next.clone();
@@ -287,8 +297,8 @@ function setFOVDebug(show){
  window.__repulsionGizmosVisible=!!show;
  for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){const group=window[key];if(group)group.visible=false;}
  if(scene)for(const root of scene.children){
-  if(root?.name==='NPC_Repulsion_Vector_Gizmos')root.visible=!!show;
-  for(const child of root?.children||[])if(child?.name==='NPC_Repulsion_Vector_Gizmos')child.visible=!!show;
+  if(root?.name==='NPC_Repulsion_Vector_Gizmos'||root?.name==='NPC_Trail_Gizmos')root.visible=!!show;
+  for(const child of root?.children||[])if(child?.name==='NPC_Repulsion_Vector_Gizmos'||child?.name==='NPC_Trail_Gizmos')child.visible=!!show;
  }
 }
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
