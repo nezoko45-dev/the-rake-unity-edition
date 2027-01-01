@@ -51,6 +51,23 @@ window.THREE=THREE;
 window.GLTFLoader=GLTFLoader;
 let globalVectorField=null,globalVectorGizmoKey='',globalVectorGizmoArrows=[];
 
+function vectorNodeSegmentHits(start,end,shape,padding=0){
+  if(!start||!end||!shape)return false;
+  const pad=Math.max(0,Number(padding)||0);
+  const minX=shape.x-shape.hx-pad,maxX=shape.x+shape.hx+pad;
+  const minZ=shape.z-shape.hz-pad,maxZ=shape.z+shape.hz+pad;
+  const dx=end.x-start.x,dz=end.z-start.z;
+  let tMin=0,tMax=1;
+  for(const [origin,delta,min,max] of [[start.x,dx,minX,maxX],[start.z,dz,minZ,maxZ]]){
+    if(Math.abs(delta)<1e-9){if(origin<min||origin>max)return false;continue;}
+    let a=(min-origin)/delta,b=(max-origin)/delta;
+    if(a>b){const swap=a;a=b;b=swap;}
+    tMin=Math.max(tMin,a);tMax=Math.min(tMax,b);
+    if(tMin>tMax)return false;
+  }
+  return tMax>=0&&tMin<=1;
+}
+
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
  const body=Math.max(.15,Number(radius)||.4),range=5.2;
