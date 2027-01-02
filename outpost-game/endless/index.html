@@ -314,24 +314,28 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  }
  let moveX=fx,moveZ=fz,lookDelta=0;
  if(blocker){
-  const samples=500,horizon=Math.max(2.8,Math.min(4.8,spd*.8)),stepLen=Math.min(horizon,Math.max(1.8,distance));
-  let bestScore=-Infinity,bestX=fx,bestZ=fz,bestClear=-Infinity;
-  for(let i=0;i<samples;i++){
-   const a=i*Math.PI*2/samples,cx=Math.sin(a),cz=Math.cos(a);
-   let blocked=false,minClear=8;
-   for(const o of list){
-    if(!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
-    const ox=o.x-p.x,oz=o.z-p.z,along=ox*cx+oz*cz;
-    if(along<-.15||along>stepLen)continue;
-    const lateral=Math.abs(ox*cz-oz*cx),clearance=radiusOf(o)-along*.04;
-    minClear=Math.min(minClear,lateral-clearance);
-    if(lateral<clearance+.12){blocked=true;break}
+  const sampleKey=blocker.key||blocker,now=performance.now();
+  if(input.sampleBlocker!==sampleKey||now-(input.sampleAt||0)>120){
+   const samples=500,horizon=Math.max(2.8,Math.min(4.8,spd*.8)),stepLen=Math.min(horizon,Math.max(1.8,distance));
+   let bestScore=-Infinity,bestX=fx,bestZ=fz;
+   for(let i=0;i<samples;i++){
+    const a=i*Math.PI*2/samples,cx=Math.sin(a),cz=Math.cos(a);
+    let blocked=false,minClear=8;
+    for(const o of list){
+     if(!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
+     const ox=o.x-p.x,oz=o.z-p.z,along=ox*cx+oz*cz;
+     if(along<-.15||along>stepLen)continue;
+     const lateral=Math.abs(ox*cz-oz*cx),clearance=radiusOf(o)-along*.04;
+     minClear=Math.min(minClear,lateral-clearance);
+     if(lateral<clearance+.12){blocked=true;break}
+    }
+    const alignment=cx*fx+cz*fz;
+    const score=(blocked?-12:0)+alignment*2.4+Math.max(-3,Math.min(3,minClear))*.65;
+    if(score>bestScore){bestScore=score;bestX=cx;bestZ=cz}
    }
-   const alignment=cx*fx+cz*fz;
-   const score=(blocked?-12:0)+alignment*2.4+Math.max(-3,Math.min(3,minClear))*.65;
-   if(score>bestScore){bestScore=score;bestX=cx;bestZ=cz;bestClear=minClear}
+   input.sampleBlocker=sampleKey;input.sampleAt=now;input.sampleX=bestX;input.sampleZ=bestZ;
   }
-  moveX=bestX;moveZ=bestZ;
+  moveX=input.sampleX??fx;moveZ=input.sampleZ??fz;
   const desiredYaw=Math.atan2(moveX,moveZ);
   lookDelta=Math.atan2(Math.sin(desiredYaw-input.lookYaw),Math.cos(desiredYaw-input.lookYaw));
   if(Math.abs(lookDelta)<.05)lookDelta=0;
