@@ -435,6 +435,7 @@ function chooseTarget(){
  // Prefer a different target in the 8-unit neighborhood; if none exists, search ALL valid targets.
  let choices=near.filter(t=>t.obj!==previous);
  if(!choices.length)choices=list.filter(t=>t.obj!==previous);
+ if(!choices.length)choices=list;
  if(!choices.length){ud._rakeLockedTargetObj=null;ud._rakeDamageFloat=0.0;return null}
  const seed=ud._rakeTargetSeed??(ud._rakeTargetSeed=Math.random()*10000);
  const n=perlinRangeNoise1D(now*.00023+seed+(ud._rakeSwitchCount||0)*7.13);
