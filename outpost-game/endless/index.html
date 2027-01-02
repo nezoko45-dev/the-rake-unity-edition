@@ -174,184 +174,110 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
  const suppliedGoal=target?(target.position||target.pos||target):null;
- if(Number.isFinite(suppliedGoal?.x)&&Number.isFinite(suppliedGoal?.z))path.lastKnownGoal={x:suppliedGoal.x,y:Number.isFinite(suppliedGoal.y)?suppliedGoal.y:p.y,z:suppliedGoal.z};
- const goal=Number.isFinite(suppliedGoal?.x)&&Number.isFinite(suppliedGoal?.z)?suppliedGoal:path.lastKnownGoal;
- if(!Number.isFinite(goal?.x)||!Number.isFinite(goal?.z))return false;
-const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
- if(distance<.12){
-  path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;path.repulsionDirection=null;ud.isSteering=false;
-  ud._vectorNodeNavigation={active:false,arrived:true,mode:"chained-waypoints"};return false;
- }
- const bx=p.x,bz=p.z;
- path.waypoints=Array.isArray(path.waypoints)?path.waypoints:[];path.waypointIndex=Number.isFinite(path.waypointIndex)?path.waypointIndex:0;
- // Preserve each obstacle's rectangular footprint and only add modest body clearance.
+ if(!suppliedGoal||!Number.isFinite(suppliedGoal.x)||!Number.isFinite(suppliedGoal.z))return false;
+ const gx=suppliedGoal.x-p.x,gz=suppliedGoal.z-p.z,distance=Math.hypot(gx,gz);
+ if(distance<.12){path._cameraDirectionLock=null;path._sampledDirection=null;path._sampledUntil=0;ud._vectorNodeNavigation={active:false,arrived:true,mode:"camera-lock-directional-sampling"};return false;}
+ const bodyRadius=Math.max(.15,Number(radius)||.35);
  const obs=(Array.isArray(records)?records:[]).map(o=>{
-  const hx=Number(o.hx),hz=Number(o.hz);
-  if(Number.isFinite(hx)&&Number.isFinite(hz))return {x:Number(o.x),z:Number(o.z),hx:hx+bodyRadius+.08,hz:hz+bodyRadius+.08};
-  const r=Math.max(.2,Number(o.r)||.7)+bodyRadius+.08;
-  return {x:Number(o.x),z:Number(o.z),r};
+  if(o?.bounds&&[o.bounds.minX,o.bounds.maxX,o.bounds.minZ,o.bounds.maxZ].every(Number.isFinite)){
+   return {x:(o.bounds.minX+o.bounds.maxX)*.5,z:(o.bounds.minZ+o.bounds.maxZ)*.5,hx:(o.bounds.maxX-o.bounds.minX)*.5+bodyRadius+.08,hz:(o.bounds.maxZ-o.bounds.minZ)*.5+bodyRadius+.08,r:0};
+  }
+  const hx=Number(o?.hx),hz=Number(o?.hz);
+  if(Number.isFinite(hx)&&Number.isFinite(hz))return {x:Number(o.x),z:Number(o.z),hx:hx+bodyRadius+.08,hz:hz+bodyRadius+.08,r:0};
+  return {x:Number(o?.x),z:Number(o?.z),r:Math.max(.2,Number(o?.r)||.7)+bodyRadius+.08};
  }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
- const segmentHit=(a,b,o)=>{
-  if(Number.isFinite(o.hx)){
-   const dx=b.x-a.x,dz=b.z-a.z;let lo=0,hi=1;
-   for(const [origin,delta,min,max] of [[a.x,dx,o.x-o.hx,o.x+o.hx],[a.z,dz,o.z-o.hz,o.z+o.hz]]){
-    if(Math.abs(delta)<1e-8){if(origin<min||origin>max)return false;}
-    else{let t1=(min-origin)/delta,t2=(max-origin)/delta;if(t1>t2){const q=t1;t1=t2;t2=q;}lo=Math.max(lo,t1);hi=Math.min(hi,t2);if(lo>hi)return false;}
-   }
-   return true;
-  }
-  const vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
-  if(ll<1e-8)return false;
-  const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,0,1);
-  return Math.hypot(o.x-(a.x+vx*t),o.z-(a.z+vz*t))<o.r;
- };
- const segmentClear=(a,b)=>!obs.some(o=>segmentHit(a,b,o));
- const pointClear=c=>obs.every(o=>Number.isFinite(o.hx)?(c.x<o.x-o.hx||c.x>o.x+o.hx||c.z<o.z-o.hz||c.z>o.z+o.hz):Math.hypot(c.x-o.x,c.z-o.z)>=o.r);
- const directClear=!!suppliedGoal&&segmentClear(p,goal);
- // Coherent Perlin steering: goal attraction plus distance-based obstacle repulsion and a smooth tangent bias.
- const perlinFade=t=>t*t*t*(t*(t*6-15)+10);
- const perlinGrad=(ix,iz,x,z)=>{
-  const h=((ix*374761393+iz*668265263+(ud.id||actor.id||1)*1442695041)>>>0),a=(h%8)*Math.PI/4;
-  return Math.cos(a)*(x-ix)+Math.sin(a)*(z-iz);
- };
- const perlin2=(x,z)=>{
-  const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,u=perlinFade(fx),v=perlinFade(fz);
-  const a=perlinGrad(ix,iz,x,z),b=perlinGrad(ix+1,iz,x,z),c=perlinGrad(ix,iz+1,x,z),d=perlinGrad(ix+1,iz+1,x,z);
-  const ab=a+(b-a)*u,cd=c+(d-c)*u;return (ab+(cd-ab)*v)*1.4142;
- };
- const perlinSteer=(tx,tz)=>{
-  const gx=tx-p.x,gz=tz-p.z,gl=Math.hypot(gx,gz)||1,baseX=gx/gl,baseZ=gz/gl;
-  let avoidX=0,avoidZ=0,nearest=Infinity;
-  const clock=performance.now()*.00012,seed=(Number(actor.id)||1)*.013;
+ const segmentClear=(ax,az,bx,bz)=>{
   for(const o of obs){
-   let qx=o.x,qz=o.z,ox=p.x-o.x,oz=p.z-o.z;
-   if(Number.isFinite(o.hx)&&Number.isFinite(o.hz)){
-    qx=THREE.MathUtils.clamp(p.x,o.x-o.hx,o.x+o.hx);qz=THREE.MathUtils.clamp(p.z,o.z-o.hz,o.z+o.hz);
-    ox=p.x-qx;oz=p.z-qz;
-    if(Math.hypot(ox,oz)<1e-5){const fx=o.hx-Math.abs(p.x-o.x),fz=o.hz-Math.abs(p.z-o.z);if(fx<fz){ox=p.x>=o.x?1:-1;oz=0;}else{ox=0;oz=p.z>=o.z?1:-1;}}
+   if(Number.isFinite(o.hx)){
+    const dx=bx-ax,dz=bz-az;let lo=0,hi=1;
+    for(const [origin,delta,min,max] of [[ax,dx,o.x-o.hx,o.x+o.hx],[az,dz,o.z-o.hz,o.z+o.hz]]){
+     if(Math.abs(delta)<1e-8){if(origin<min||origin>max){lo=1;hi=0;break;}}
+     else{let a=(min-origin)/delta,b=(max-origin)/delta;if(a>b){const q=a;a=b;b=q;}lo=Math.max(lo,a);hi=Math.min(hi,b);if(lo>hi)break;}
+    }
+    if(lo<=hi)return false;
+   }else{
+    const dx=bx-ax,dz=bz-az,ll=dx*dx+dz*dz;
+    const t=ll>1e-8?THREE.MathUtils.clamp(((o.x-ax)*dx+(o.z-az)*dz)/ll,0,1):0;
+    if(Math.hypot(o.x-(ax+dx*t),o.z-(az+dz*t))<o.r)return false;
    }
-   const d=Math.hypot(ox,oz);nearest=Math.min(nearest,d);
-   const extent=Number.isFinite(o.hx)?Math.max(o.hx,o.hz):Math.max(.2,Number(o.r)||.7),influence=extent+2.8;
-   if(d>=influence)continue;
-   const nx=ox/(d||1),nz=oz/(d||1),falloff=1-d/influence,strength=falloff*falloff*2.35;
-   const sideNoise=perlin2((p.x+o.x)*.19+clock+seed,(p.z+o.z)*.19-clock*.73-seed),side=sideNoise>=0?1:-1;
-   avoidX+=nx*strength-nz*strength*.72*side;avoidZ+=nz*strength+nx*strength*.72*side;
   }
-  const field=perlin2(p.x*.115+clock+seed,p.z*.115-clock*.81-seed),angle=field*.24,c=Math.cos(angle),s=Math.sin(angle);
-  const nx=baseX*c-baseZ*s+avoidX,nz=baseZ*c+baseX*s+avoidZ,nl=Math.hypot(nx,nz)||1;
-  return {x:nx/nl,z:nz/nl,clearance:nearest,noise:field};
+  return true;
  };
- // A missing or occluded target must not cancel the cached waypoint chain.
+ const directClear=segmentClear(p.x,p.z,suppliedGoal.x,suppliedGoal.z);
+ const now=performance.now();
+ let heading=path._cameraDirectionLock;
+ if(!heading||!Number.isFinite(heading.x)||!Number.isFinite(heading.z)){
+  const old=path.direction;
+  const ox=Number(old?.x),oz=Number(old?.z),ol=Math.hypot(ox,oz);
+  heading=ol>.01?{x:ox/ol,z:oz/ol}:{x:gx/distance,z:gz/distance};
+ }
+ // Each NPC owns a perspective sensor; its view is aligned with its current travel heading.
+ let sensor=ud._navPerspectiveCamera;
+ if(!sensor){
+  sensor=new THREE.PerspectiveCamera(110,1,.05,60);
+  sensor.name="NPC obstacle-visibility sensor";
+  ud._navPerspectiveCamera=sensor;
+ }
+ const yaw=Math.atan2(heading.x,heading.z)+Math.PI;
+ sensor.position.set(p.x,p.y+Math.max(.55,bodyRadius*1.8),p.z);
+ sensor.rotation.set(0,yaw,0);
+ sensor.updateProjectionMatrix();
+ sensor.updateMatrixWorld(true);
+ const viewProjection=new THREE.Matrix4().multiplyMatrices(sensor.projectionMatrix,sensor.matrixWorldInverse);
+ const frustum=new THREE.Frustum().setFromProjectionMatrix(viewProjection);
+ const visible=[];
+ for(const o of obs){
+  const center=new THREE.Vector3(o.x,p.y+Math.max(.55,bodyRadius*1.8),o.z);
+  const d=Math.hypot(o.x-p.x,o.z-p.z);
+  if(d<=60&&frustum.containsPoint(center))visible.push({obstacle:o,distance:d});
+ }
+ // If nothing remains in front of the sensor, release the heading lock.
+ const obstacleAhead=visible.length>0;
  if(directClear){
-  if(path._trailLine){path._trailLine.parent?.remove(path._trailLine);path._trailLine.geometry?.dispose();path._trailLine.material?.dispose();path._trailLine=null;}
-  path._trailFrozen=false;
-  path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;
-  const step=Math.min(distance,travelSpeed*dt);
-  const moved=moveStep(dx/(distance||1)*step,dz/(distance||1)*step);
-  const didMove=Math.hypot(p.x-bx,p.z-bz)>.001;
-  if(didMove&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
-  path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;ud.isSteering=false;
-  ud._vectorNodeNavigation={active:didMove,mode:"direct-los-chase",targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:goal.x,z:goal.z},waypointCount:0,blocked:!didMove,repulsion:0};
-  ud._lastKnownPositionNav={mode:"direct-los-chase",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
-  if(didMove)return true;
- }
- let route=path.waypointChain;
- // A blocked-LOS trail is frozen until direct LOS returns.
- if(!route){
-  const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(goal.x,p.y,goal.z)];
-  let valid=true,passes=0;
-  while(passes++<Math.min(64,Math.max(16,obs.length*8))){
-   let hit=null;
-   for(let si=0;si<points.length-1&&!hit;si++){
-    const a=points[si],b=points[si+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
-    if(ll<.01)continue;
-    let nearest=Infinity;
+  path._cameraDirectionLock=null;
+  path._sampledDirection=null;
+  path._sampledUntil=0;
+  heading={x:gx/distance,z:gz/distance};
+ }else if(obstacleAhead){
+  path._cameraDirectionLock=heading;
+  const nearest=visible.reduce((a,b)=>a.distance<b.distance?a:b);
+  // Within eight units, evaluate 100 candidate headings and hold the winner for 1.5 seconds.
+  if(nearest.distance<=8&&(!path._sampledDirection||now>=(path._sampledUntil||0))){
+   let best=null,bestScore=-Infinity;
+   for(let i=0;i<100;i++){
+    const angle=i*(Math.PI*2/100),cx=Math.sin(angle),cz=Math.cos(angle);
+    const probeX=p.x+cx*8,probeZ=p.z+cz*8;
+    if(!segmentClear(p.x,p.z,probeX,probeZ))continue;
+    let clearance=8;
     for(const o of obs){
-     if(!segmentHit(a,b,o))continue;
-     const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,0,1);
-     if(t<nearest){nearest=t;hit={si,a,b,o};}
+     let d;
+     if(Number.isFinite(o.hx)){
+      const qx=THREE.MathUtils.clamp(probeX,o.x-o.hx,o.x+o.hx),qz=THREE.MathUtils.clamp(probeZ,o.z-o.hz,o.z+o.hz);
+      d=Math.hypot(probeX-qx,probeZ-qz);
+     }else d=Math.max(0,Math.hypot(probeX-o.x,probeZ-o.z)-o.r);
+     clearance=Math.min(clearance,d);
     }
+    const targetAlignment=(cx*gx+cz*gz)/distance;
+    const headingAlignment=cx*heading.x+cz*heading.z;
+    const score=targetAlignment*2.2+headingAlignment*.45+Math.min(clearance,4)*.32;
+    if(score>bestScore){bestScore=score;best={x:cx,z:cz};}
    }
-   if(!hit)break;
-   const {si,a,b,o}=hit;
-   let best=null,candidates=[];
-   const base=Math.max(.3,bodyRadius*.35);
-   for(const scale of [1,1.18,1.42,1.75,2.15,2.6,3.2]){
-    const ring=base*scale;
-    for(let k=0;k<32;k++){
-     const angle=(Math.PI*2*k)/32;
-     const c=new THREE.Vector3(o.x+Math.cos(angle)*(Number.isFinite(o.hx)?o.hx+ring:ring),p.y,o.z+Math.sin(angle)*(Number.isFinite(o.hz)?o.hz+ring:ring));
-     if(!pointClear(c)||!segmentClear(a,c))continue;
-     const remaining=segmentClear(c,b)?0:1;
-     const score=Math.hypot(c.x-a.x,c.z-a.z)+Math.hypot(b.x-c.x,b.z-c.z)+remaining*2+Math.hypot(c.x-goal.x,c.z-goal.z)*.08;
-     candidates.push(c);
-    }
-    if(candidates.length){best=candidates[Math.floor(Math.random()*candidates.length)];break;}
-   }
-   if(!best){
-    const step=Math.max(.18,Math.min(travelSpeed*dt,.62));let escape=null,escapeScore=-Infinity;
-    for(let k=0;k<64;k++){
-     const angle=k*Math.PI*2/64,candidate=new THREE.Vector3(p.x+Math.cos(angle)*step,p.y,p.z+Math.sin(angle)*step);
-     if(!pointClear(candidate)||!segmentClear(p,candidate))continue;
-     const gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz)||1;
-     const progress=((candidate.x-p.x)*gx+(candidate.z-p.z)*gz)/step/gl;
-     let clearance=Infinity;for(const obstacle of obs){const gap=Number.isFinite(obstacle.hx)?Math.max(0,Math.max(Math.abs(candidate.x-obstacle.x)-obstacle.hx,Math.abs(candidate.z-obstacle.z)-obstacle.hz)):Math.max(0,Math.hypot(candidate.x-obstacle.x,candidate.z-obstacle.z)-obstacle.r);clearance=Math.min(clearance,gap)}
-     const score=progress*.72+Math.min(1,clearance/1.5)*.28;
-     if(score>escapeScore){escapeScore=score;escape=candidate;}
-    }
-    if(escape){moveStep(escape.x-p.x,escape.z-p.z);const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);ud._vectorNodeNavigation={active:moved,mode:"local-escape-replan",blocked:!moved,waypointCount:0};return moved;}
-    valid=false;break;
-   }
-   points.splice(si+1,0,best);
+   if(best){path._sampledDirection=best;path._sampledUntil=now+1500;}
   }
-  if(valid)for(let i=0;i<points.length-1;i++)if(!segmentClear(points[i],points[i+1])){valid=false;break;}
-  if(valid){
-   const chained=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
-   route=path.waypointChain={points:chained,index:1,builtAt:performance.now(),targetX:goal.x,targetZ:goal.z,mode:"chained-waypoints"};
-   path.waypointChainPoints=chained;path.waypoints=chained;path.waypointIndex=1;
-  }else{
-   path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;
-   ud._vectorNodeNavigation={active:false,mode:"detour-unavailable",blocked:true,waypointCount:0};
-   return false;
-  }
+  if(path._sampledDirection)heading=path._sampledDirection;
+ }else{
+  path._cameraDirectionLock=null;
+  path._sampledDirection=null;
+  path._sampledUntil=0;
+  heading={x:gx/distance,z:gz/distance};
  }
- // Freeze one continuous line for this blocked-LOS interval.
- if(!path._trailLine){
-  const trailPoints=route.points.map(v=>new THREE.Vector3(v.x,v.y,p.z===undefined?v.z:v.z));
-  if(trailPoints.length<2)trailPoints.push(new THREE.Vector3(goal.x,p.y,goal.z));
-  const geometry=new THREE.BufferGeometry().setFromPoints(trailPoints);
-  const material=new THREE.LineBasicMaterial({color:0x62e8ff,transparent:true,opacity:.9,depthTest:false});
-  const line=new THREE.Line(geometry,material);line.name="NPC_Frozen_Target_Trail";line.frustumCulled=false;
-  line.visible=!!window.__npcTrailVisible;scene.add(line);
-  path._trailLine=line;path._trailPoints=trailPoints;path._trailSegment=0;path._trailFrozen=true;
- }
- const pts=path._trailPoints||route.points;
- let seg=Math.max(0,Math.min(pts.length-2,path._trailSegment||0));
- // Project onto the closest remaining segment, then move toward a point ahead on the line.
- let bestSeg=seg,bestD=Infinity;
- for(let j=seg;j<pts.length-1;j++){
-  const a=pts[j],b=pts[j+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz||1;
-  const t=THREE.MathUtils.clamp(((p.x-a.x)*vx+(p.z-a.z)*vz)/ll,0,1);
-  const qx=a.x+vx*t,qz=a.z+vz*t,d=Math.hypot(p.x-qx,p.z-qz);
-  if(d<bestD){bestD=d;bestSeg=j;}
- }
- seg=bestSeg;
- const a=pts[seg],b=pts[seg+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz||1;
- const t=THREE.MathUtils.clamp(((p.x-a.x)*vx+(p.z-a.z)*vz)/ll,0,1);
- const lookAhead=Math.min(1,t+Math.max(.08,travelSpeed*dt/Math.sqrt(ll)));
- const tx=a.x+vx*lookAhead,tz=a.z+vz*lookAhead,wx=tx-p.x,wz=tz-p.z,wd=Math.hypot(wx,wz);
- path._trailSegment=seg;
- let moved=false,steerX=wx/(wd||1),steerZ=wz/(wd||1),steering=null;
- if(wd>.001){
-  steering=perlinSteer(tx,tz);steerX=steering.x;steerZ=steering.z;
-  const step=Math.min(wd,travelSpeed*dt);
-  moveStep(steerX*step,steerZ*step);
-  moved=Math.hypot(p.x-bx,p.z-bz)>.001;
- }
- if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- path.isSteering=false;path.direction={x:steerX,z:steerZ};path.repulsionDirection=steering?{x:steerX,z:steerZ}:null;ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"perlin-obstacle-steering",perlinNoise:steering?.noise??0,obstacleClearance:steering?.clearance??Infinity,targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:route.targetX,z:route.targetZ},trailSegments:pts.length-1,trailSegment:seg,blocked:!moved,repulsion:0};
- ud._lastKnownPositionNav={mode:"frozen-line-trail",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
+ const step=Math.min(distance,Math.max(.01,Number(speed)||0)*dt);
+ const beforeX=p.x,beforeZ=p.z;
+ moveStep(heading.x*step,heading.z*step);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
+ if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ path.direction={x:heading.x,z:heading.z};
+ ud._vectorNodeNavigation={active:moved,mode:"camera-lock-directional-sampling",cameraVisible:obstacleAhead,visibleObstacleCount:visible.length,nearestVisibleObstacle:visible.length?Math.min(...visible.map(v=>v.distance)):null,samplingActive:obstacleAhead&&visible.some(v=>v.distance<=8),sampleCount:100,sampleIntervalMs:1500,targetLOS:directClear,lockedDirection:{x:heading.x,z:heading.z}};
  return moved;
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
