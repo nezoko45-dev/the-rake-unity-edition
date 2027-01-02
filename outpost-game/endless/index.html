@@ -383,8 +383,8 @@ function perlinCrowdTarget(actor,candidates,current,now,positionOf){
  const p=actor?.position||actor?.root?.position||actor?.group?.position;
  const alive=t=>{const q=t&&positionOf(t);return !!q&&Number.isFinite(q.x)&&Number.isFinite(q.z)&&(!t.survivor||(!t.survivor.respawnAt&&t.survivor.health>0))};
  const all=candidates.filter(alive);
- const near=all.filter(t=>Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=45);
- // Prefer targets inside 45 units; if none are nearby, keep searching and pursue valid distant targets.
+ const near=all.filter(t=>Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=8);
+ // Perlin target variation uses an 8-unit neighborhood; if none are nearby, keep searching and pursue valid distant targets.
  const pool=near.length?near:all;
  const ud=actor.userData||(actor.userData={});
  const currentValid=pool.includes(current);
