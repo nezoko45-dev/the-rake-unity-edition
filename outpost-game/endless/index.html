@@ -254,7 +254,20 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
     }
     if(candidates.length){best=candidates[Math.floor(Math.random()*candidates.length)];break;}
    }
-   if(!best){valid=false;break;}
+   if(!best){
+    const step=Math.max(.18,Math.min(travelSpeed*dt,.62));let escape=null,escapeScore=-Infinity;
+    for(let k=0;k<64;k++){
+     const angle=k*Math.PI*2/64,candidate=new THREE.Vector3(p.x+Math.cos(angle)*step,p.y,p.z+Math.sin(angle)*step);
+     if(!pointClear(candidate)||!segmentClear(p,candidate))continue;
+     const gx=goal.x-p.x,gz=goal.z-p.z,gl=Math.hypot(gx,gz)||1;
+     const progress=((candidate.x-p.x)*gx+(candidate.z-p.z)*gz)/step/gl;
+     let clearance=Infinity;for(const obstacle of obs){const gap=Number.isFinite(obstacle.hx)?Math.max(0,Math.max(Math.abs(candidate.x-obstacle.x)-obstacle.hx,Math.abs(candidate.z-obstacle.z)-obstacle.hz)):Math.max(0,Math.hypot(candidate.x-obstacle.x,candidate.z-obstacle.z)-obstacle.r);clearance=Math.min(clearance,gap)}
+     const score=progress*.72+Math.min(1,clearance/1.5)*.28;
+     if(score>escapeScore){escapeScore=score;escape=candidate;}
+    }
+    if(escape){moveStep(escape.x-p.x,escape.z-p.z);const moved=Math.hypot(p.x-bx,p.z-bz)>.001;if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);ud._vectorNodeNavigation={active:moved,mode:"local-escape-replan",blocked:!moved,waypointCount:0};return moved;}
+    valid=false;break;
+   }
    points.splice(si+1,0,best);
   }
   if(valid)for(let i=0;i<points.length-1;i++)if(!segmentClear(points[i],points[i+1])){valid=false;break;}
@@ -390,11 +403,14 @@ function perlinRangeNoise1D(x){
 function enemyTargetInRange(actor,target,now){
  const ud=actor.userData||(actor.userData={});
  if(!Number.isFinite(ud._rangeNoiseSeed))ud._rangeNoiseSeed=Math.random()*10000;
- const u=perlinRangeNoise1D(now*.00011+ud._rangeNoiseSeed);
- // A low Perlin trough briefly collapses detection range to zero and drops the lock.
- if(u<=.045){ud._rangeDropout=true;return false}
+ // Guaranteed Perlin-timed lock breaks make target dropping visible, not a rare near-zero coincidence.
+ if(!Number.isFinite(ud._nextRangeDropAt))ud._nextRangeDropAt=now+2200+(ud._rangeNoiseSeed%3600);
+ if(now>=ud._nextRangeDropAt){ud._rangeDropUntil=now+650;ud._nextRangeDropAt=now+5200+(ud._rangeNoiseSeed%4800);}
+ if(now<(ud._rangeDropUntil||0)){ud._rangeDropout=true;return false;}
+ const u=perlinRangeNoise1D(now*.00042+ud._rangeNoiseSeed);
+ if(u<=.12){ud._rangeDropout=true;return false}
  ud._rangeDropout=false;
- const range=u>=1?Infinity:-Math.log1p(-u)*35;
+ const range=u>=.999?Infinity:-Math.log1p(-u)*48;
  const dx=target.x-actor.position.x,dz=target.z-actor.position.z;
  return Math.hypot(dx,dz)<=range;
 }
