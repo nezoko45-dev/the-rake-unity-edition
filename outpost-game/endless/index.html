@@ -171,7 +171,7 @@ window.__repulsionGizmosVisible=false;
 window.__npcTrailVisible=false;
 window.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){window.__npcTrailVisible=!window.__npcTrailVisible;for(const line of scene?.children||[])if(line?.name==='NPC_Frozen_Target_Trail')line.visible=window.__npcTrailVisible;}});
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
- return breadcrumbDirectMove(actor,target,speed,dt,moveStep);
+ return virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep);
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
@@ -244,7 +244,7 @@ function setFOVDebug(show){
  }
 }
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,hx:o.hx,hz:o.hz,r:o.r,key:o}))}
-function breadcrumbDirectMove(actor,target,speed,dt,moveStep){
+function plainDirectMove(actor,target,speed,dt,moveStep){
  if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const goal=target?(target.position||target.pos||target):null;
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -270,7 +270,8 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  const input=ud.softwareInput||(ud.softwareInput={keyboard:{w:false,a:false,s:false,d:false},mouse:{dx:0,dy:0,buttons:{left:false,right:false}},turnRemaining:0,turnCooldown:0,bypassKey:null,bypassSide:0,yaw:actor.rotation?.y||0});
  const keys=input.keyboard,mouse=input.mouse;
  keys.w=keys.a=keys.s=keys.d=false;mouse.buttons.left=mouse.buttons.right=false;
- if(distance<=.15){ud._softwareInputNavigation={active:false,arrived:true,mode:"virtual-wasd"};return false}
+ if(distance<=.15){if(actor.path)actor.path.completed=true;ud._softwareInputNavigation={active:false,arrived:true,mode:"virtual-wasd"};return false}
+ if(actor.path)actor.path.completed=false;
  const fx=dx/distance,fz=dz/distance,sideX=-fz,sideZ=fx,spd=Math.max(.5,Number(speed)||0);
  const radiusOf=o=>(Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Math.max(.45,Number(o.r)||.6))+radius;
  let blocker=null,bestAlong=Infinity;
