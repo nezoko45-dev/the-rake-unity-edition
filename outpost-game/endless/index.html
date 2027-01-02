@@ -208,6 +208,39 @@ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.ma
  const segmentClear=(a,b)=>!obs.some(o=>segmentHit(a,b,o));
  const pointClear=c=>obs.every(o=>Number.isFinite(o.hx)?(c.x<o.x-o.hx||c.x>o.x+o.hx||c.z<o.z-o.hz||c.z>o.z+o.hz):Math.hypot(c.x-o.x,c.z-o.z)>=o.r);
  const directClear=!!suppliedGoal&&segmentClear(p,goal);
+ // Coherent Perlin steering: goal attraction plus distance-based obstacle repulsion and a smooth tangent bias.
+ const perlinFade=t=>t*t*t*(t*(t*6-15)+10);
+ const perlinGrad=(ix,iz,x,z)=>{
+  const h=((ix*374761393+iz*668265263+(ud.id||actor.id||1)*1442695041)>>>0),a=(h%8)*Math.PI/4;
+  return Math.cos(a)*(x-ix)+Math.sin(a)*(z-iz);
+ };
+ const perlin2=(x,z)=>{
+  const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,u=perlinFade(fx),v=perlinFade(fz);
+  const a=perlinGrad(ix,iz,x,z),b=perlinGrad(ix+1,iz,x,z),c=perlinGrad(ix,iz+1,x,z),d=perlinGrad(ix+1,iz+1,x,z);
+  const ab=a+(b-a)*u,cd=c+(d-c)*u;return (ab+(cd-ab)*v)*1.4142;
+ };
+ const perlinSteer=(tx,tz)=>{
+  const gx=tx-p.x,gz=tz-p.z,gl=Math.hypot(gx,gz)||1,baseX=gx/gl,baseZ=gz/gl;
+  let avoidX=0,avoidZ=0,nearest=Infinity;
+  const clock=performance.now()*.00012,seed=(Number(actor.id)||1)*.013;
+  for(const o of obs){
+   let qx=o.x,qz=o.z,ox=p.x-o.x,oz=p.z-o.z;
+   if(Number.isFinite(o.hx)&&Number.isFinite(o.hz)){
+    qx=THREE.MathUtils.clamp(p.x,o.x-o.hx,o.x+o.hx);qz=THREE.MathUtils.clamp(p.z,o.z-o.hz,o.z+o.hz);
+    ox=p.x-qx;oz=p.z-qz;
+    if(Math.hypot(ox,oz)<1e-5){const fx=o.hx-Math.abs(p.x-o.x),fz=o.hz-Math.abs(p.z-o.z);if(fx<fz){ox=p.x>=o.x?1:-1;oz=0;}else{ox=0;oz=p.z>=o.z?1:-1;}}
+   }
+   const d=Math.hypot(ox,oz);nearest=Math.min(nearest,d);
+   const extent=Number.isFinite(o.hx)?Math.max(o.hx,o.hz):Math.max(.2,Number(o.r)||.7),influence=extent+2.8;
+   if(d>=influence)continue;
+   const nx=ox/(d||1),nz=oz/(d||1),falloff=1-d/influence,strength=falloff*falloff*2.35;
+   const sideNoise=perlin2((p.x+o.x)*.19+clock+seed,(p.z+o.z)*.19-clock*.73-seed),side=sideNoise>=0?1:-1;
+   avoidX+=nx*strength-nz*strength*.72*side;avoidZ+=nz*strength+nx*strength*.72*side;
+  }
+  const field=perlin2(p.x*.115+clock+seed,p.z*.115-clock*.81-seed),angle=field*.24,c=Math.cos(angle),s=Math.sin(angle);
+  const nx=baseX*c-baseZ*s+avoidX,nz=baseZ*c+baseX*s+avoidZ,nl=Math.hypot(nx,nz)||1;
+  return {x:nx/nl,z:nz/nl,clearance:nearest,noise:field};
+ };
  // A missing or occluded target must not cancel the cached waypoint chain.
  if(directClear){
   if(path._trailLine){path._trailLine.parent?.remove(path._trailLine);path._trailLine.geometry?.dispose();path._trailLine.material?.dispose();path._trailLine=null;}
@@ -308,24 +341,16 @@ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.ma
  const lookAhead=Math.min(1,t+Math.max(.08,travelSpeed*dt/Math.sqrt(ll)));
  const tx=a.x+vx*lookAhead,tz=a.z+vz*lookAhead,wx=tx-p.x,wz=tz-p.z,wd=Math.hypot(wx,wz);
  path._trailSegment=seg;
- let moved=false,steerX=wx/(wd||1),steerZ=wz/(wd||1);
- const velocity=ud._persistentNpcVelocity||(ud._persistentNpcVelocity={x:0,z:0,blockedTime:0});
- const velocityLength=Math.hypot(velocity.x,velocity.z);
- if(velocityLength>.001&&velocity.blockedTime<.5){
-  const blendX=steerX*.78+(velocity.x/velocityLength)*.22,blendZ=steerZ*.78+(velocity.z/velocityLength)*.22,blendLength=Math.hypot(blendX,blendZ)||1;
-  steerX=blendX/blendLength;steerZ=blendZ/blendLength;
- }
+ let moved=false,steerX=wx/(wd||1),steerZ=wz/(wd||1),steering=null;
  if(wd>.001){
+  steering=perlinSteer(tx,tz);steerX=steering.x;steerZ=steering.z;
   const step=Math.min(wd,travelSpeed*dt);
   moveStep(steerX*step,steerZ*step);
-  const actualX=p.x-bx,actualZ=p.z-bz,actualLength=Math.hypot(actualX,actualZ);
-  moved=actualLength>.001;
-  if(moved){velocity.x=actualX/actualLength;velocity.z=actualZ/actualLength;velocity.blockedTime=0;}
-  else{velocity.blockedTime=(velocity.blockedTime||0)+dt;if(velocity.blockedTime>=.5){velocity.x=0;velocity.z=0;}}
+  moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"frozen-line-trail",targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:route.targetX,z:route.targetZ},trailSegments:pts.length-1,trailSegment:seg,blocked:!moved,repulsion:0};
+ path.isSteering=false;path.direction={x:steerX,z:steerZ};path.repulsionDirection=steering?{x:steerX,z:steerZ}:null;ud.isSteering=false;
+ ud._vectorNodeNavigation={active:moved,mode:"perlin-obstacle-steering",perlinNoise:steering?.noise??0,obstacleClearance:steering?.clearance??Infinity,targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:route.targetX,z:route.targetZ},trailSegments:pts.length-1,trailSegment:seg,blocked:!moved,repulsion:0};
  ud._lastKnownPositionNav={mode:"frozen-line-trail",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
  return moved;
 }
