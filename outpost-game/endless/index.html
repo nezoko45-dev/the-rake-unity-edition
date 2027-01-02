@@ -188,8 +188,8 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
   }
   let moveX=fx,moveZ=fz,lookDelta=0,sampleRadius=0;
   if(blocker){
-    const proximity=THREE.MathUtils.clamp(1-bestAlong/Math.max(5.5,radiusOf(blocker)+3),0,1);
-    sampleRadius=2+proximity*6;
+    const clearanceGap=Math.max(0,bestAlong-radiusOf(blocker));
+    sampleRadius=1+1/Math.max(clearanceGap,0.01);
     const now=performance.now(),stepLen=Math.min(Math.max(3,Math.min(5,spd*.85)),Math.max(1.8,distance));
     if(input.sampleBlocker!==blocker||now-(input.sampleAt||0)>100){
       let bestScore=-Infinity,bestX=fx,bestZ=fz;
