@@ -176,7 +176,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
  if(distance<.12){
   path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.waypointChain=null;path.waypointChainPoints=null;path.repulsionDirection=null;ud.isSteering=false;
-  const line=ud._waypointChainGizmo;if(line)line.visible=false;
+  
   ud._vectorNodeNavigation={active:false,arrived:true,mode:"chained-waypoints"};return false;
  }
  const bx=p.x,bz=p.z;
@@ -194,7 +194,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  // Clear sight always cancels the waypoint chain and resumes ordinary direct pursuit.
  if(losClear){
   path.waypointChain=null;path.waypointChainPoints=null;
-  const line=ud._waypointChainGizmo;if(line)line.visible=false;
+  
   const step=Math.min(distance,travelSpeed*dt);
   const moved=moveStep(dx/(distance||1)*step,dz/(distance||1)*step);
   const didMove=Math.hypot(p.x-bx,p.z-bz)>.001;
@@ -248,13 +248,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  // G draws the Vector3 waypoint chain as straight segments.
- let line=ud._waypointChainGizmo;
- if(window.__repulsionGizmosVisible){
-  if(!line){
-   line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(route.points),new THREE.LineBasicMaterial({color:0x55eaff,transparent:true,opacity:.95,depthWrite:false}));
-   line.name="NPC_Waypoint_Chain_Gizmos";line.frustumCulled=false;line.renderOrder=3;ud._waypointChainGizmo=line;scene.add(line);
-  }else{line.geometry.setFromPoints(route.points);line.visible=true;}
- }else if(line){line.visible=false;}
+ // Vector3 waypoint chains are data-only; no visible trail is created.
  path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
  ud._vectorNodeNavigation={active:moved,mode:"chained-waypoints",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:route.targetX,z:route.targetZ},waypointCount:route.points.length,waypointIndex:index,blocked:!moved,repulsion:0};
  ud._lastKnownPositionNav={mode:"chained-waypoints",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
@@ -325,8 +319,8 @@ function setFOVDebug(show){
  window.__repulsionGizmosVisible=!!show;
  for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){const group=window[key];if(group)group.visible=false;}
  if(scene)for(const root of scene.children){
-  if(root?.name==='NPC_Repulsion_Vector_Gizmos'||root?.name==='NPC_Waypoint_Chain_Gizmos')root.visible=!!show;
-  for(const child of root?.children||[])if(child?.name==='NPC_Repulsion_Vector_Gizmos'||child?.name==='NPC_Waypoint_Chain_Gizmos')child.visible=!!show;
+  if(root?.name==='NPC_Repulsion_Vector_Gizmos')root.visible=!!show;
+  for(const child of root?.children||[])if(child?.name==='NPC_Repulsion_Vector_Gizmos')child.visible=!!show;
  }
 }
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
