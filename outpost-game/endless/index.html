@@ -227,6 +227,7 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"object-generated-500",blocked:!!blocker,samples:blocker?500:0,lookDelta,side:input.bypassSide||0};
  return moved;
 }
+function moveActor(actor,target,speed,dt,radius=.4){const p=actor?.position;if(!p)return false;return virtualKeyboardMove(actor,target,speed,dt,rakeObstacleRecords(),radius,(dx,dz)=>{const q=moveXZ(p.x,p.z,dx,dz,radius);p.x=q[0];p.z=q[1]});}
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  return virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep);
 }
