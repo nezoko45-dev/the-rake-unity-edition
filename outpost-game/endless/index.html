@@ -176,25 +176,24 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
  if(distance<.12){
   path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.waypointChain=null;path.waypointChainPoints=null;path.repulsionDirection=null;ud.isSteering=false;
-  
   ud._vectorNodeNavigation={active:false,arrived:true,mode:"chained-waypoints"};return false;
  }
  const bx=p.x,bz=p.z;
  const obs=(Array.isArray(records)?records:[]).map(o=>({x:Number(o.x),z:Number(o.z),r:Math.max(.2,Number(o.r)||.7)+bodyRadius+.72})).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
- // LOS uses the same obstacle footprints as waypoint generation.
- let losClear=true;
- for(const o of obs){
-  const vx=goal.x-p.x,vz=goal.z-p.z,ll=vx*vx+vz*vz;
-  if(ll<1e-6)continue;
-  const rawT=((o.x-p.x)*vx+(o.z-p.z)*vz)/ll;
-  if(rawT<=.035||rawT>=.965)continue;
-  const t=THREE.MathUtils.clamp(rawT,0,1);
-  if(Math.hypot(o.x-(p.x+vx*t),o.z-(p.z+vz*t))<o.r){losClear=false;break;}
- }
- // Clear sight always cancels the waypoint chain and resumes ordinary direct pursuit.
- if(losClear){
+ const segmentHit=(a,b,o)=>{
+  const vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
+  if(ll<1e-8)return false;
+  const startInside=Math.hypot(a.x-o.x,a.z-o.z)<o.r*.96;
+  if(startInside)return false;
+  const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,0,1);
+  if(t<.035||t>.965)return false;
+  return Math.hypot(o.x-(a.x+vx*t),o.z-(a.z+vz*t))<o.r;
+ };
+ const segmentClear=(a,b)=>!obs.some(o=>segmentHit(a,b,o));
+ const pointClear=c=>obs.every(o=>Math.hypot(c.x-o.x,c.z-o.z)>=o.r+.06);
+ const directClear=segmentClear(p,goal);
+ if(directClear){
   path.waypointChain=null;path.waypointChainPoints=null;
-  
   const step=Math.min(distance,travelSpeed*dt);
   const moved=moveStep(dx/(distance||1)*step,dz/(distance||1)*step);
   const didMove=Math.hypot(p.x-bx,p.z-bz)>.001;
@@ -204,42 +203,75 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   ud._lastKnownPositionNav={mode:"direct-los-chase",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
   return moved;
  }
- // Snapshot a linked list of straight waypoints once per blocked-LOS episode.
- // Detours are extra points inserted around intersecting obstacle footprints.
  let route=path.waypointChain;
- if(!route||!Array.isArray(route.points)||route.points.length<2){
+ const routeValid=r=>{
+  if(!r||!Array.isArray(r.points)||r.points.length<2)return false;
+  const i=Math.max(1,Math.min(r.points.length-1,r.index||1));
+  if(!segmentClear(p,r.points[i]))return false;
+  for(let j=i;j<r.points.length-1;j++)if(!segmentClear(r.points[j],r.points[j+1]))return false;
+  return segmentClear(r.points[r.points.length-1],goal);
+ };
+ if(!routeValid(route)){
+  path.waypointChain=null;path.waypointChainPoints=null;route=null;
+ }
+ if(!route){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(goal.x,p.y,goal.z)];
-  for(let pass=0;pass<Math.min(20,obs.length*2);pass++){
-   let found=null;
-   for(let si=0;si<points.length-1&&!found;si++){
+  let valid=true,passes=0;
+  // Resolve the first blocked leg at a time. A candidate is accepted only when
+  // the incoming leg is clear and the waypoint lies outside every obstacle.
+  while(passes++<Math.min(64,Math.max(16,obs.length*8))){
+   let hit=null;
+   for(let si=0;si<points.length-1&&!hit;si++){
     const a=points[si],b=points[si+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
     if(ll<.01)continue;
+    let nearest=Infinity;
     for(const o of obs){
-     const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,.06,.94),qx=a.x+vx*t,qz=a.z+vz*t;
-     if(Math.hypot(o.x-qx,o.z-qz)<o.r){found={si,a,b,o,vx,vz};break;}
+     if(!segmentHit(a,b,o))continue;
+     const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,0,1);
+     if(t<nearest){nearest=t;hit={si,a,b,o};}
     }
    }
-   if(!found)break;
-   const {si,a,b,o,vx,vz}=found,len=Math.hypot(vx,vz)||1,nx=-vz/len,nz=vx/len,offset=o.r+Math.max(.45,bodyRadius*.8);
-   const candidates=[new THREE.Vector3(o.x+nx*offset,p.y,o.z+nz*offset),new THREE.Vector3(o.x-nx*offset,p.y,o.z-nz*offset)];
-   let best=candidates[0],bestScore=Infinity;
-   for(const c of candidates){
-    let score=Math.hypot(c.x-a.x,c.z-a.z)+Math.hypot(b.x-c.x,b.z-c.z);
-    for(const other of obs){if(other===o)continue;const dd=Math.hypot(c.x-other.x,c.z-other.z);if(dd<other.r)score+=100+(other.r-dd)*20;}
-    if(score<bestScore){bestScore=score;best=c;}
+   if(!hit)break;
+   const {si,a,b,o}=hit;
+   let best=null,bestScore=Infinity;
+   const base=o.r+Math.max(.3,bodyRadius*.35);
+   for(const scale of [1,1.18,1.42]){
+    const ring=base*scale;
+    for(let k=0;k<32;k++){
+     const angle=(Math.PI*2*k)/32;
+     const c=new THREE.Vector3(o.x+Math.cos(angle)*ring,p.y,o.z+Math.sin(angle)*ring);
+     if(!pointClear(c)||!segmentClear(a,c))continue;
+     const remaining=segmentClear(c,b)?0:1;
+     const score=Math.hypot(c.x-a.x,c.z-a.z)+Math.hypot(b.x-c.x,b.z-c.z)+remaining*2+Math.hypot(c.x-goal.x,c.z-goal.z)*.08;
+     if(score<bestScore){bestScore=score;best=c;}
+    }
+    if(best)break;
    }
+   if(!best){valid=false;break;}
    points.splice(si+1,0,best);
   }
-  // Remove duplicate neighbours; retain an ordinary point array, not a curve.
-  const chained=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
-  route=path.waypointChain={points:chained,index:1,builtAt:performance.now(),targetX:goal.x,targetZ:goal.z,mode:"chained-waypoints"};
-  path.waypointChainPoints=chained;
+  // Never publish or follow a partially resolved route.
+  if(valid){
+   for(let i=0;i<points.length-1;i++)if(!segmentClear(points[i],points[i+1])){valid=false;break;}
+  }
+  if(valid){
+   const chained=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
+   route=path.waypointChain={points:chained,index:1,builtAt:performance.now(),targetX:goal.x,targetZ:goal.z,mode:"chained-waypoints"};
+   path.waypointChainPoints=chained;
+  }else{
+   path.waypointChain=null;path.waypointChainPoints=null;
+   ud._vectorNodeNavigation={active:false,mode:"detour-unavailable",blocked:true,waypointCount:0};
+   return false;
+  }
  }
- // Advance through the chain one point at a time. Each point is a real corner/target.
  let index=Math.max(1,Math.min(route.points.length-1,route.index||1));
  while(index<route.points.length-1&&Math.hypot(route.points[index].x-p.x,route.points[index].z-p.z)<Math.max(.22,travelSpeed*dt*.8))index++;
  route.index=index;
  const waypoint=route.points[index],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wd=Math.hypot(wx,wz);
+ if(wd>.001&&!segmentClear(p,waypoint)){
+  path.waypointChain=null;path.waypointChainPoints=null;
+  ud._vectorNodeNavigation={active:false,mode:"detour-rejected",blocked:true,waypointCount:route.points.length};return false;
+ }
  let moved=false;
  if(wd>.001){
   const step=Math.min(wd,travelSpeed*dt);
@@ -247,11 +279,10 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- // G draws the Vector3 waypoint chain as straight segments.
- // Vector3 waypoint chains are data-only; no visible trail is created.
+ if(!moved&&wd>.001){path.waypointChain=null;path.waypointChainPoints=null;}
  path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"chained-waypoints",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:route.targetX,z:route.targetZ},waypointCount:route.points.length,waypointIndex:index,blocked:!moved,repulsion:0};
- ud._lastKnownPositionNav={mode:"chained-waypoints",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
+ ud._vectorNodeNavigation={active:moved,mode:"validated-chained-waypoints",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:route.targetX,z:route.targetZ},waypointCount:route.points.length,waypointIndex:index,blocked:!moved,repulsion:0};
+ ud._lastKnownPositionNav={mode:"validated-chained-waypoints",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
  return moved;
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
