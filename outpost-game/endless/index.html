@@ -168,85 +168,6 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
  group.visible=true;
 }
 window.__repulsionGizmosVisible=false;
-function cameraProjectedSampleMove(actor,goal,speed,dt,records,radius,moveStep){
- const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12){ud.isSteering=false;path.isSteering=false;return false;}
- const baseX=dx/distance,baseZ=dz/distance,body=Math.max(.15,Number(radius)||.35),step=Math.min(distance,Math.max(.01,Number(speed)||0)*dt);
- let cam=ud._steeringCamera;
- if(!cam){
-  cam=new THREE.PerspectiveCamera(72,1.6,.08,8.25);
-  cam.name="NPC_Perspective_Steering_Camera";
-  cam.position.set(0,1.25,0);
-  if(typeof actor.add==="function")actor.add(cam);
-  ud._steeringCamera=cam;
- }
- cam.fov=72;cam.aspect=1.6;cam.near=.08;cam.far=8.25;
- const actorYaw=Number(actor.rotation?.y)||0;
- const worldYaw=Math.atan2(-baseX,-baseZ);
- cam.rotation.set(0,worldYaw-actorYaw,0);
- cam.updateMatrixWorld(true);
- const projected=[],locks=path.projectedSteeringLocks||(path.projectedSteeringLocks=new Map());
- for(const o of (Array.isArray(records)?records:[])){
-  const ox=Number(o.x),oz=Number(o.z);if(!Number.isFinite(ox)||!Number.isFinite(oz))continue;
-  const gap=Math.hypot(ox-p.x,oz-p.z);if(gap>8)continue;
-  const center=new THREE.Vector3(ox,p.y+1.1,oz).project(cam);
-  if(center.z< -1||center.z>1||Math.abs(center.x)>1.18||Math.abs(center.y)>1.25)continue;
-  const key=o.key||o.bounds||o,screenSide=center.x>=0?1:-1;
-  let lock=locks.get(key);
-  if(!lock){lock={side:screenSide,at:performance.now()};locks.set(key,lock);}
-  else if(Math.abs(center.x)>.12)lock.side=screenSide;
-  const hx=Math.max(.25,Number(o.hx)||Number(o.r)||.6),hz=Math.max(.25,Number(o.hz)||Number(o.r)||.6);
-  const radiusScreen=Math.min(.65,(hx+hz)*.075);
-  projected.push({key,x:ox,z:oz,screenX:center.x,screenY:center.y,side:lock.side,gap,radiusScreen});
- }
- for(const [key,lock] of locks)if(performance.now()-lock.at>1800)locks.delete(key);
- let chosen={x:baseX,z:baseZ},best=-Infinity;
- const candidates=Array.from({length:100},(_,i)=>{
-  const offset=(-89+(178*i/99))*Math.PI/180;
-  const a=Math.atan2(baseZ,baseX)+offset;
-  return {x:Math.cos(a),z:Math.sin(a),offset};
- });
- for(const c of candidates){
-  const nx=p.x+c.x*step,nz=p.z+c.z*step;
-  let score=c.x*baseX+c.z*baseZ-Math.abs(c.offset)*.012;
-  for(const o of projected){
-   const ox=o.x-p.x,oz=o.z-p.z,ol=Math.hypot(ox,oz)||1,alignment=(c.x*ox+c.z*oz)/ol;
-   const near=Math.max(0,1-o.gap/8);
-   const screenBias=Math.max(0,1-Math.abs(o.screenX));
-   if(alignment>.45)score-=near*(.45+screenBias*.55)*(o.side===1&&c.offset>0||o.side===-1&&c.offset<0?1.2:.85);
-  }
-  if(score>best){best=score;chosen=c;}
- }
- if(window.__repulsionGizmosVisible){
-  let sampleGroup=ud._sampleDirectionGizmo;
-  if(!sampleGroup){sampleGroup=new THREE.Group();sampleGroup.name="NPC_Sample_Direction_Gizmos";ud._sampleDirectionGizmo=sampleGroup;scene.add(sampleGroup);}
-  if(sampleGroup.children.length){const old=sampleGroup.children.pop();old.geometry?.dispose();if(Array.isArray(old.material))old.material.forEach(m=>m.dispose());else old.material?.dispose();}
-  const points=[],colors=[];
-  const chosenIndex=candidates.indexOf(chosen);
-  for(let i=0;i<candidates.length;i++){
-   const sample=candidates[i],length=2.8,isChosen=i===chosenIndex;
-   points.push(new THREE.Vector3(p.x,p.y+.28,p.z),new THREE.Vector3(p.x+sample.x*length,p.y+.28,p.z+sample.z*length));
-   const color=new THREE.Color(isChosen?0x72ff83:0x4aa8d8);
-   colors.push(color,color);
-  }
-  const geometry=new THREE.BufferGeometry().setFromPoints(points);
-  geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors.flatMap(color=>[color.r,color.g,color.b]),3));
-  sampleGroup.add(new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.72})));
-  sampleGroup.visible=true;
- }
- const bx=p.x,bz=p.z;
- moveStep(chosen.x*step,chosen.z*step);
- const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
- if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;
- path.projectedSteeringLocks=locks;path.movementVector=new THREE.Vector3(chosen.x,0,chosen.z);
- path.boundarySignalMode="camera-projected-8u-sample-steering";
- path.projectedObjects=projected;
- ud.isSteering=projected.length>0;
- ud._vectorNodeNavigation={active:moved,mode:"camera-projected-sample-steering",projectedCount:projected.length,range:8,blocked:!moved};
- return moved;
-}
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
@@ -254,8 +175,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(Number.isFinite(suppliedGoal?.x)&&Number.isFinite(suppliedGoal?.z))path.lastKnownGoal={x:suppliedGoal.x,y:Number.isFinite(suppliedGoal.y)?suppliedGoal.y:p.y,z:suppliedGoal.z};
  const goal=Number.isFinite(suppliedGoal?.x)&&Number.isFinite(suppliedGoal?.z)?suppliedGoal:path.lastKnownGoal;
  if(!Number.isFinite(goal?.x)||!Number.isFinite(goal?.z))return false;
- return cameraProjectedSampleMove(actor,goal,speed,dt,records,radius,moveStep);
- const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
+const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
  if(distance<.12){
   path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;path.repulsionDirection=null;ud.isSteering=false;
   ud._vectorNodeNavigation={active:false,arrived:true,mode:"chained-waypoints"};return false;
