@@ -218,6 +218,23 @@ function cameraProjectedSampleMove(actor,goal,speed,dt,records,radius,moveStep){
   }
   if(score>best){best=score;chosen=c;}
  }
+ if(window.__repulsionGizmosVisible){
+  let sampleGroup=ud._sampleDirectionGizmo;
+  if(!sampleGroup){sampleGroup=new THREE.Group();sampleGroup.name="NPC_Sample_Direction_Gizmos";ud._sampleDirectionGizmo=sampleGroup;scene.add(sampleGroup);}
+  if(sampleGroup.children.length){const old=sampleGroup.children.pop();old.geometry?.dispose();if(Array.isArray(old.material))old.material.forEach(m=>m.dispose());else old.material?.dispose();}
+  const points=[],colors=[];
+  const chosenIndex=candidates.indexOf(chosen);
+  for(let i=0;i<candidates.length;i++){
+   const sample=candidates[i],length=2.8,isChosen=i===chosenIndex;
+   points.push(new THREE.Vector3(p.x,p.y+.28,p.z),new THREE.Vector3(p.x+sample.x*length,p.y+.28,p.z+sample.z*length));
+   const color=new THREE.Color(isChosen?0x72ff83:0x4aa8d8);
+   colors.push(color,color);
+  }
+  const geometry=new THREE.BufferGeometry().setFromPoints(points);
+  geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors.flatMap(color=>[color.r,color.g,color.b]),3));
+  sampleGroup.add(new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.72})));
+  sampleGroup.visible=true;
+ }
  const bx=p.x,bz=p.z;
  moveStep(chosen.x*step,chosen.z*step);
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
@@ -433,6 +450,7 @@ function setFOVDebug(show){
  const toggle=$('toggle');if(toggle)toggle.textContent='AI GIZMOS: '+(show?'ON':'OFF');
  window.__repulsionGizmosVisible=!!show;
  for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){const group=window[key];if(group)group.visible=false;}
+ if(scene)for(const root of scene.children){if(root?.name==='NPC_Sample_Direction_Gizmos')root.visible=!!show;for(const child of root?.children||[])if(child?.name==='NPC_Sample_Direction_Gizmos')child.visible=!!show;}
  if(scene)for(const root of scene.children){
   if(root?.name==='NPC_Repulsion_Vector_Gizmos')root.visible=!!show;
   for(const child of root?.children||[])if(child?.name==='NPC_Repulsion_Vector_Gizmos')child.visible=!!show;
