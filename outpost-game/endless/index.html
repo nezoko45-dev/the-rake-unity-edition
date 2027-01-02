@@ -309,6 +309,7 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  const step=Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(mx*step,mz*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
+ ud.moving=moved;ud._gait=moved?1:0;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
  ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"virtual-wasd",keys:{...keys},turnRemaining:input.turnRemaining,side:input.bypassSide};
  return moved;
