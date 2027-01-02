@@ -250,76 +250,70 @@ function breadcrumbDirectMove(actor,target,speed,dt,moveStep){
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.position,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  const ud=actor.userData||(actor.userData={});
- if(distance<=.12){ud._vectorNodeNavigation={active:false,arrived:true,mode:"breadcrumb-trail-direct"};return false}
+ if(distance<=.12){ud._vectorNodeNavigation={active:false,arrived:true,mode:"virtual-wasd"};return false}
  const step=Math.min(distance,Math.max(0,Number(speed)||0)*dt);
  if(step<=1e-6)return false;
  const beforeX=p.x,beforeZ=p.z;
  moveStep(dx/distance*step,dz/distance*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
- ud._vectorNodeNavigation={active:moved,arrived:distance<=step+.12,mode:"breadcrumb-trail-direct"};
+ ud._vectorNodeNavigation={active:moved,arrived:distance<=step+.12,mode:"virtual-wasd"};
  return moved;
 }
 
-function breadcrumbObstacleRadius(o,actorRadius=.4){return (Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Number(o.r)||.5)+actorRadius+.65}
-function breadcrumbSegmentClear(a,b,records,actorRadius=.4){
- const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;
- for(const o of records||[]){const r=breadcrumbObstacleRadius(o,actorRadius),t=len2>1e-8?THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1):0,qx=a.x+dx*t,qz=a.z+dz*t;if((qx-o.x)**2+(qz-o.z)**2<r*r*.94)return false}
- return true;
-}
-function breadcrumbBuildRoute(start,goal,records,actorRadius=.4){
- const route=[],findBlock=(a,b)=>{let hit=null,hitT=Infinity;const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;if(len2<1e-8)return null;for(const o of records||[]){const t=THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1),qx=a.x+dx*t,qz=a.z+dz*t,r=breadcrumbObstacleRadius(o,actorRadius);if((qx-o.x)**2+(qz-o.z)**2<r*r&&t<hitT){hit=o;hitT=t}}return hit?{o:hit,t:hitT}:null};
- let cursor={x:start.x,z:start.z};
- for(let pass=0;pass<16;pass++){
-  const hit=findBlock(cursor,goal);if(!hit)break;
-  const o=hit.o,dx=goal.x-cursor.x,dz=goal.z-cursor.z,len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len,nx=-uz,nz=ux,r=breadcrumbObstacleRadius(o,actorRadius),along=Math.max(.4,r*.72),side=r*1.65;
-  const options=[];
-  for(const sign of [1,-1]){
-   const entry={x:o.x-ux*along+nx*side*sign,z:o.z-uz*along+nz*side*sign};
-   const exit={x:o.x+ux*along+nx*side*sign,z:o.z+uz*along+nz*side*sign};
-   const clearIn=breadcrumbSegmentClear(cursor,entry,records,actorRadius),clearOut=breadcrumbSegmentClear(exit,goal,records,actorRadius);
-   const score=Math.hypot(entry.x-cursor.x,entry.z-cursor.z)+Math.hypot(exit.x-entry.x,exit.z-entry.z)+Math.hypot(goal.x-exit.x,goal.z-exit.z)+(clearIn?0:10000)+(clearOut?0:10000);
-   options.push({entry,exit,score,clearIn});
-  }
-  options.sort((a,b)=>a.score-b.score);const chosen=options[0];
-  if(!chosen||!chosen.clearIn)break;
-  route.push(chosen.entry,chosen.exit);cursor=chosen.exit;
+function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
+ const goal=target?(target.position||target.pos||target):null;
+ if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.position,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
+ const ud=actor.userData||(actor.userData={});
+ const input=ud.softwareInput||(ud.softwareInput={keyboard:{w:false,a:false,s:false,d:false},mouse:{dx:0,dy:0,buttons:{left:false,right:false}},turnRemaining:0,turnCooldown:0,bypassKey:null,bypassSide:0,yaw:actor.rotation?.y||0});
+ const keys=input.keyboard,mouse=input.mouse;
+ keys.w=keys.a=keys.s=keys.d=false;mouse.buttons.left=mouse.buttons.right=false;
+ if(distance<=.15){ud._softwareInputNavigation={active:false,arrived:true,mode:"virtual-wasd"};return false}
+ const fx=dx/distance,fz=dz/distance,sideX=-fz,sideZ=fx,spd=Math.max(.5,Number(speed)||0);
+ const radiusOf=o=>(Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Math.max(.45,Number(o.r)||.6))+radius;
+ let blocker=null,bestAlong=Infinity;
+ for(const o of records||[]){
+  if(!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
+  const ox=o.x-p.x,oz=o.z-p.z,along=ox*fx+oz*fz,lateral=Math.abs(ox*sideX+oz*sideZ),clearance=radiusOf(o);
+  if(along>-.25&&along<Math.max(4.5,clearance+2.4)&&lateral<clearance+.75&&along<bestAlong){blocker=o;bestAlong=along}
  }
- route.push({x:goal.x,z:goal.z});
- return route;
-}
-function breadcrumbTrailTarget(actor,target,spacing=2.2,reach=.85,records=[],actorRadius=.4){
- if(!actor?.position)return target||null;
- const p=actor.position,path=actor.path||(actor.path={}),now=performance.now();
- const finite=q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z);
- if(finite(target)){
-  const y=Number.isFinite(target.y)?target.y:0;
-  const moved=!path._breadcrumbTarget||Math.hypot(target.x-path._breadcrumbTarget.x,target.z-path._breadcrumbTarget.z)>2.6;
-  const obstaclesChanged=path._breadcrumbObstacleCount!==(records||[]).length,refresh=now-(path.breadcrumbBuiltAt||0)>1800;
-  path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());path.lastKnownGoal.set(target.x,y,target.z);
-  if(!Array.isArray(path.breadcrumbs)||!path.breadcrumbs.length||moved||obstaclesChanged||refresh){
-   path._breadcrumbTarget||(path._breadcrumbTarget=new THREE.Vector3());path._breadcrumbTarget.set(target.x,y,target.z);
-   const route=breadcrumbBuildRoute({x:p.x,z:p.z},{x:target.x,z:target.z},records,actorRadius);
-   path.breadcrumbs=[];let from={x:p.x,z:p.z};
-   for(const node of route){
-    const dx=node.x-from.x,dz=node.z-from.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/Math.max(.5,spacing)));
-    for(let i=1;i<=count;i++){const f=i/count;path.breadcrumbs.push(new THREE.Vector3(from.x+dx*f,y,from.z+dz*f))}
-    from=node;
+ input.turnRemaining=Math.max(0,(input.turnRemaining||0)-dt);
+ input.turnCooldown=Math.max(0,(input.turnCooldown||0)-dt);
+ if(!blocker){input.bypassKey=null;input.bypassSide=0;input.turnRemaining=0}
+ else{
+  if(input.bypassKey!==blocker.key&&input.bypassKey!==blocker){
+   let bestSide=1,bestScore=-Infinity;
+   for(const sign of [1,-1]){
+    const qx=p.x+fx*Math.max(1,bestAlong)+sideX*sign*(radiusOf(blocker)+radius+.9);
+    const qz=p.z+fz*Math.max(1,bestAlong)+sideZ*sign*(radiusOf(blocker)+radius+.9);
+    let clearance=99;
+    for(const o of records||[]){if(o===blocker)continue;const gap=Math.hypot(qx-o.x,qz-o.z)-radiusOf(o);clearance=Math.min(clearance,gap)}
+    if(clearance>bestScore){bestScore=clearance;bestSide=sign}
    }
-   path.breadcrumbIndex=0;path.completed=false;path.breadcrumbBuiltAt=now;path._breadcrumbObstacleCount=(records||[]).length;
+   input.bypassKey=blocker.key||blocker;input.bypassSide=bestSide;
+  }
+  if(input.turnRemaining<=0&&input.turnCooldown<=0){
+   input.turnRemaining=THREE.MathUtils.clamp((radiusOf(blocker)+radius+.9)*1.65/spd,.28,1.35);
+   input.turnCooldown=input.turnRemaining+.22;
   }
  }
- const goal=path.lastKnownGoal||target;if(!finite(goal))return null;
- const trail=path.breadcrumbs;if(!Array.isArray(trail)||!trail.length){path.completed=true;return goal}
- let index=Math.max(0,path.breadcrumbIndex||0);
- while(index<trail.length&&Math.hypot(trail[index].x-p.x,trail[index].z-p.z)<=reach)index++;
- path.breadcrumbIndex=index;
- if(index>=trail.length){path.completed=true;return goal}
- path.breadcrumbTrail=true;
- return trail[index];
+ keys.w=true;
+ if(blocker&&input.turnRemaining>0){if(input.bypassSide<0)keys.a=true;else keys.d=true}
+ const steer=blocker&&input.turnRemaining>0?input.bypassSide*.95:0;
+ let mx=fx+sideX*steer,mz=fz+sideZ*steer,ml=Math.hypot(mx,mz)||1;mx/=ml;mz/=ml;
+ const targetYaw=Math.atan2(fx,fz),yawDelta=Math.atan2(Math.sin(targetYaw-input.yaw),Math.cos(targetYaw-input.yaw));
+ mouse.dx=yawDelta;mouse.dy=0;input.yaw+=THREE.MathUtils.clamp(yawDelta,-3.2*dt,3.2*dt);
+ const step=Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;
+ if(step>1e-6)moveStep(mx*step,mz*step);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
+ if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"virtual-wasd",keys:{...keys},turnRemaining:input.turnRemaining,side:input.bypassSide};
+ return moved;
 }
-function moveAIOnSamples(actor,target,speed,r,dt){target=breadcrumbTrailTarget(actor,target,2.2,.85,rakeObstacleRecords(),r);return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
-function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position)return false;return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z,candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestScore=-Infinity;for(const [x,z] of candidates){const score=(x-ox)*dx+(z-oz)*dz;if(score>bestScore){bestScore=score;best=[x,z]}}actor.position.x=best[0];actor.position.z=best[1]})}
+function moveAIOnSamples(actor,target,speed,r,dt){return virtualKeyboardMove(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
+function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position)return false;return virtualKeyboardMove(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z,candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestScore=-Infinity;for(const [x,z] of candidates){const score=(x-ox)*dx+(z-oz)*dz;if(score>bestScore){bestScore=score;best=[x,z]}}actor.position.x=best[0];actor.position.z=best[1]})}
 function applyActorGravity(actor,dt,baseOffset=0){const p=actor.position||actor,ud=actor.userData||(actor.userData={}),x=p.x,z=p.z,prevZ=ud._towerPrevZ??z,dz=z-prevZ,t=TOWER_STAIRS,inWidth=x>=t.minX&&x<=t.maxX,inRun=z>=t.topZ&&z<=t.bottomZ;let stairs=!!ud._towerStairs,platform=!!ud._towerPlatform;if(!stairs&&!platform&&inWidth&&prevZ>t.bottomZ&&z<=t.bottomZ&&dz<0)stairs=true;if(!stairs&&platform&&inWidth&&prevZ<t.topZ&&z>=t.topZ&&dz>0)stairs=true;if(stairs&&inWidth&&inRun){const depth=(t.bottomZ-t.topZ)/16,stepIndex=Math.min(15,Math.floor((t.bottomZ-z)/depth)),foot=(stepIndex+1)*t.height/16;p.y=baseOffset+THREE.MathUtils.clamp(foot,0,t.height);ud._towerStairs=true;ud._towerPlatform=false;ud._towerVy=0}else if(stairs&&z<t.topZ&&Math.abs(x)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerStairs=false;ud._towerPlatform=true;ud._towerVy=0}else if(stairs){ud._towerStairs=false;ud._towerPlatform=false}else if(platform&&Math.abs(x)<=t.platformHalf&&Math.abs(z)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerVy=0}else{ud._towerPlatform=false;ud._towerVy=(ud._towerVy||0)-24*dt;p.y+=ud._towerVy*dt;if(p.y<baseOffset){p.y=baseOffset;ud._towerVy=0}}ud._towerPrevZ=z;}
 
 const TOWER_STAIRS={minX:-1.25,maxX:1.25,bottomZ:14.5,topZ:3.5,height:10.175,platformHalf:3.5};function buildFiretower(){const g=new THREE.Group();scene.add(g);const metal=new THREE.MeshStandardMaterial({color:0x4a514c,metalness:.55,roughness:.55}),wood=new THREE.MeshStandardMaterial({color:0x5b4937});function box(x,y,z,w,h,d,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;g.add(o);return o}for(const x of [-3,3])for(const z of [-3,3]){box(x,5,z,.28,10,.28,metal);box(x,10,z,.42,.35,.42,metal)}box(0,10,0,7,.35,7,wood);box(0,12.3,0,7,.22,7,metal);for(let i=0;i<16;i++){const rise=TOWER_STAIRS.height/16,depth=(TOWER_STAIRS.bottomZ-TOWER_STAIRS.topZ)/16,z=TOWER_STAIRS.bottomZ-(i+.5)*depth;box(0,(i+.5)*rise,z,2.5,rise,depth+.08,wood);box(-1.31,(i+.5)*rise+.55,z,.12,.12,depth+.12,metal);box(1.31,(i+.5)*rise+.55,z,.12,.12,depth+.12,metal)}for(const x of [-1.31,1.31]){const rail=box(x,5.55,9,.12,.12,11.5,metal);rail.rotation.x=Math.atan2(10,11)}box(0,10.7,0,6,.12,.12,metal);box(0,11.4,0,6,.12,.12,metal);g.position.set(0,0,0);return g}
