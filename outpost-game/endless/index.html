@@ -468,21 +468,21 @@ function perlinRangeNoise1D(x){
 }
 function perlinCrowdTarget(actor,candidates,current,now,positionOf){
  const p=actor?.position||actor?.root?.position||actor?.group?.position;
- const alive=t=>!!t&&!!positionOf(t)&&Number.isFinite(positionOf(t).x)&&Number.isFinite(positionOf(t).z)&&(!t.survivor||(!t.survivor.respawnAt&&t.survivor.health>0));
- const within=candidates.filter(t=>alive(t)&&Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=45);
- const currentValid=alive(current)&&Math.hypot(positionOf(current).x-p.x,positionOf(current).z-p.z)<=45;
+ const alive=t=>{const q=t&&positionOf(t);return !!q&&Number.isFinite(q.x)&&Number.isFinite(q.z)&&(!t.survivor||(!t.survivor.respawnAt&&t.survivor.health>0))};
+ const all=candidates.filter(alive);
+ const near=all.filter(t=>Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=45);
+ // Prefer targets inside 45 units; if none are nearby, keep searching and pursue valid distant targets.
+ const pool=near.length?near:all;
  const ud=actor.userData||(actor.userData={});
- if(within.length<=1){
-  ud._perlinCrowdNext=0;
-  return currentValid?current:(within[0]||null);
- }
- if(!currentValid||!within.includes(current)||now>=(ud._perlinCrowdNext||0)){
-  let pool=within.filter(t=>t!==current);if(!pool.length)pool=within;
+ const currentValid=pool.includes(current);
+ if(pool.length<=1){ud._perlinCrowdNext=0;return currentValid?current:(pool[0]||null)}
+ if(!currentValid||now>=(ud._perlinCrowdNext||0)){
+  let choices=pool.filter(t=>t!==current);if(!choices.length)choices=pool;
   const seed=ud._perlinCrowdSeed??(ud._perlinCrowdSeed=(actor.id||1)*.137+Math.random()*10);
   const n=perlinRangeNoise1D(now*.00023+seed);
-  const index=Math.min(pool.length-1,Math.floor((n+1)*.5*pool.length));
+  const index=Math.min(choices.length-1,Math.floor((n+1)*.5*choices.length));
   ud._perlinCrowdNext=now+1400+(perlinRangeNoise1D(now*.00011+seed+19)+1)*1900;
-  return pool[index];
+  return choices[index];
  }
  return current;
 }
