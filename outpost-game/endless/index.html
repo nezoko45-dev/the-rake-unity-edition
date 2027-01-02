@@ -168,6 +168,8 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
  group.visible=true;
 }
 window.__repulsionGizmosVisible=false;
+window.__npcTrailVisible=false;
+window.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){window.__npcTrailVisible=!window.__npcTrailVisible;for(const line of scene?.children||[])if(line?.name==='NPC_Frozen_Target_Trail')line.visible=window.__npcTrailVisible;}});
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
@@ -208,6 +210,8 @@ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.ma
  const directClear=!!suppliedGoal&&segmentClear(p,goal);
  // A missing or occluded target must not cancel the cached waypoint chain.
  if(directClear){
+  if(path._trailLine){path._trailLine.parent?.remove(path._trailLine);path._trailLine.geometry?.dispose();path._trailLine.material?.dispose();path._trailLine=null;}
+  path._trailFrozen=false;
   path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;
   const step=Math.min(distance,travelSpeed*dt);
   const moved=moveStep(dx/(distance||1)*step,dz/(distance||1)*step);
@@ -219,14 +223,7 @@ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.ma
   if(didMove)return true;
  }
  let route=path.waypointChain;
- const routeValid=r=>{
-  if(!r||!Array.isArray(r.points)||r.points.length<2)return false;
-  const i=Math.max(1,Math.min(r.points.length-1,r.index||1));
-  if(!segmentClear(p,r.points[i]))return false;
-  for(let j=i;j<r.points.length-1;j++)if(!segmentClear(r.points[j],r.points[j+1]))return false;
-  return segmentClear(r.points[r.points.length-1],goal);
- };
- if(!routeValid(route)){path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;route=null;}
+ // A blocked-LOS trail is frozen until direct LOS returns.
  if(!route){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(goal.x,p.y,goal.z)];
   let valid=true,passes=0;
@@ -285,14 +282,32 @@ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.ma
    return false;
   }
  }
- let index=Math.max(1,Math.min(route.points.length-1,route.index||1));
- while(index<route.points.length-1&&Math.hypot(route.points[index].x-p.x,route.points[index].z-p.z)<Math.max(.22,travelSpeed*dt*.8))index++;
- route.index=index;path.waypoints=route.points;path.waypointIndex=index;
- const waypoint=path.waypoints[index]||route.points[index],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wd=Math.hypot(wx,wz);
- if(wd>.001&&!segmentClear(p,waypoint)){
-  path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;
-  ud._vectorNodeNavigation={active:false,mode:"detour-rejected",blocked:true,waypointCount:route.points.length};return false;
+ // Freeze one continuous line for this blocked-LOS interval.
+ if(!path._trailLine){
+  const trailPoints=route.points.map(v=>new THREE.Vector3(v.x,v.y,p.z===undefined?v.z:v.z));
+  if(trailPoints.length<2)trailPoints.push(new THREE.Vector3(goal.x,p.y,goal.z));
+  const geometry=new THREE.BufferGeometry().setFromPoints(trailPoints);
+  const material=new THREE.LineBasicMaterial({color:0x62e8ff,transparent:true,opacity:.9,depthTest:false});
+  const line=new THREE.Line(geometry,material);line.name="NPC_Frozen_Target_Trail";line.frustumCulled=false;
+  line.visible=!!window.__npcTrailVisible;scene.add(line);
+  path._trailLine=line;path._trailPoints=trailPoints;path._trailSegment=0;path._trailFrozen=true;
  }
+ const pts=path._trailPoints||route.points;
+ let seg=Math.max(0,Math.min(pts.length-2,path._trailSegment||0));
+ // Project onto the closest remaining segment, then move toward a point ahead on the line.
+ let bestSeg=seg,bestD=Infinity;
+ for(let j=seg;j<pts.length-1;j++){
+  const a=pts[j],b=pts[j+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz||1;
+  const t=THREE.MathUtils.clamp(((p.x-a.x)*vx+(p.z-a.z)*vz)/ll,0,1);
+  const qx=a.x+vx*t,qz=a.z+vz*t,d=Math.hypot(p.x-qx,p.z-qz);
+  if(d<bestD){bestD=d;bestSeg=j;}
+ }
+ seg=bestSeg;
+ const a=pts[seg],b=pts[seg+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz||1;
+ const t=THREE.MathUtils.clamp(((p.x-a.x)*vx+(p.z-a.z)*vz)/ll,0,1);
+ const lookAhead=Math.min(1,t+Math.max(.08,travelSpeed*dt/Math.sqrt(ll)));
+ const tx=a.x+vx*lookAhead,tz=a.z+vz*lookAhead,wx=tx-p.x,wz=tz-p.z,wd=Math.hypot(wx,wz);
+ path._trailSegment=seg;
  let moved=false;
  if(wd>.001){
   const step=Math.min(wd,travelSpeed*dt);
@@ -300,10 +315,9 @@ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.ma
   moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- // Keep the current waypoint chain through transient collision-blocked frames; retry/revalidate next tick.
  path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"validated-chained-waypoints",targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:route.targetX,z:route.targetZ},waypointCount:route.points.length,waypointIndex:index,blocked:!moved,repulsion:0};
- ud._lastKnownPositionNav={mode:"validated-chained-waypoints",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
+ ud._vectorNodeNavigation={active:moved,mode:"frozen-line-trail",targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:route.targetX,z:route.targetZ},trailSegments:pts.length-1,trailSegment:seg,blocked:!moved,repulsion:0};
+ ud._lastKnownPositionNav={mode:"frozen-line-trail",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
  return moved;
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
