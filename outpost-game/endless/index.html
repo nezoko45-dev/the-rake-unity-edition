@@ -429,7 +429,7 @@ function chooseTarget(){
  const now=performance.now(),list=[{x:player.x,y:player.y,z:player.z,type:'player',obj:player},...allies.filter(a=>a.alive).map(a=>({x:a.group.position.x,y:a.group.position.y,z:a.group.position.z,type:'survivor',obj:a}))].filter(t=>enemyTargetInRange(rake,t,now));
  const ud=rake.userData||(rake.userData={});
  const locked=list.find(t=>t.obj===ud._rakeLockedTargetObj)||null;
- if(locked&&(ud._rakeDamageFloat||0)<=2)return locked;
+ if(locked&&now<(ud._rakeTargetLockUntil||0))return locked;
  const previous=ud._rakeLockedTargetObj;
  const p=rake.position,near=list.filter(t=>Math.hypot(t.x-p.x,t.z-p.z)<=8);
  // Prefer a different target in the 8-unit neighborhood; if none exists, search ALL valid targets.
@@ -441,6 +441,7 @@ function chooseTarget(){
  const index=Math.min(choices.length-1,Math.floor((n+1)*.5*choices.length));
  const selected=choices[index];
  ud._rakeLockedTargetObj=selected.obj;
+ ud._rakeTargetLockUntil=now+11000;
  // Reset the damage meter immediately after a successful target switch.
  ud._rakeDamageFloat=0.0;
  ud._rakeHitsOnTarget=0;
