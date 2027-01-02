@@ -169,10 +169,12 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
 }
 window.__repulsionGizmosVisible=false;
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
- const goal=target.position||target.pos||target;
- if(!Number.isFinite(goal?.x)||!Number.isFinite(goal?.z))return false;
+ if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
+ const suppliedGoal=target?(target.position||target.pos||target):null;
+ if(Number.isFinite(suppliedGoal?.x)&&Number.isFinite(suppliedGoal?.z))path.lastKnownGoal={x:suppliedGoal.x,y:Number.isFinite(suppliedGoal.y)?suppliedGoal.y:p.y,z:suppliedGoal.z};
+ const goal=Number.isFinite(suppliedGoal?.x)&&Number.isFinite(suppliedGoal?.z)?suppliedGoal:path.lastKnownGoal;
+ if(!Number.isFinite(goal?.x)||!Number.isFinite(goal?.z))return false;
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
  if(distance<.12){
   path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;path.repulsionDirection=null;ud.isSteering=false;
@@ -203,7 +205,8 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  };
  const segmentClear=(a,b)=>!obs.some(o=>segmentHit(a,b,o));
  const pointClear=c=>obs.every(o=>Number.isFinite(o.hx)?(c.x<o.x-o.hx||c.x>o.x+o.hx||c.z<o.z-o.hz||c.z>o.z+o.hz):Math.hypot(c.x-o.x,c.z-o.z)>=o.r);
- const directClear=segmentClear(p,goal);
+ const directClear=!!suppliedGoal&&segmentClear(p,goal);
+ // A missing or occluded target must not cancel the cached waypoint chain.
  if(directClear){
   path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;
   const step=Math.min(distance,travelSpeed*dt);
