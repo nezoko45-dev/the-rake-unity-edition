@@ -260,7 +260,37 @@ function waypointDirectMove(actor,target,speed,dt,moveStep){
  ud._vectorNodeNavigation={active:moved,arrived:distance<=step+.12,mode:"waypoint-chain-direct"};
  return moved;
 }
-function waypointChainTarget(actor,target,spacing=5,reach=1.05){
+
+function waypointObstacleRadius(o,actorRadius=.4){return (Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Number(o.r)||.5)+actorRadius+.65}
+function waypointSegmentClear(a,b,records,actorRadius=.4,ignore=null){
+ const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;
+ for(const o of records||[]){if(o===ignore)continue;const r=waypointObstacleRadius(o,actorRadius),t=len2>1e-8?THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1):0,qx=a.x+dx*t,qz=a.z+dz*t;if((qx-o.x)**2+(qz-o.z)**2<r*r*.94)return false}
+ return true;
+}
+function waypointBuildObstacleRoute(start,goal,records,actorRadius=.4){
+ const route=[],blocked=(a,b)=>{let hit=null,hitT=Infinity;const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;if(len2<1e-8)return null;for(const o of records||[]){const t=THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1),qx=a.x+dx*t,qz=a.z+dz*t,r=waypointObstacleRadius(o,actorRadius);if((qx-o.x)**2+(qz-o.z)**2<r*r&&t<hitT){hit=o;hitT=t}}return hit?{o:hit,t:hitT}:null};
+ let cursor={x:start.x,z:start.z};
+ for(let pass=0;pass<10;pass++){
+  const hit=blocked(cursor,goal);if(!hit)break;
+  const o=hit.o,dx=goal.x-cursor.x,dz=goal.z-cursor.z,len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len,nx=-uz,nz=ux,r=waypointObstacleRadius(o,actorRadius),along=Math.max(.35,r*.72),side=r*1.18;
+  const cx=o.x,cz=o.z,options=[];
+  for(const sign of [1,-1]){
+   const entry={x:cx-ux*along+nx*side*sign,z:cz-uz*along+nz*side*sign};
+   const exit={x:cx+ux*along+nx*side*sign,z:cz+uz*along+nz*side*sign};
+   const clearIn=waypointSegmentClear(cursor,entry,records,actorRadius),clearOut=waypointSegmentClear(exit,goal,records,actorRadius);
+   const score=Math.hypot(entry.x-cursor.x,entry.z-cursor.z)+Math.hypot(exit.x-entry.x,exit.z-entry.z)+Math.hypot(goal.x-exit.x,goal.z-exit.z)+(clearIn?0:10000)+(clearOut?0:10000);
+   options.push({entry,exit,score,clearIn,clearOut});
+  }
+  options.sort((a,b)=>a.score-b.score);const chosen=options[0];
+  if(!chosen||!chosen.clearIn)break;
+  route.push(new THREE.Vector3(chosen.entry.x,Number.isFinite(goal.y)?goal.y:0,chosen.entry.z),new THREE.Vector3(chosen.exit.x,Number.isFinite(goal.y)?goal.y:0,chosen.exit.z));
+  cursor=chosen.exit;
+ }
+ route.push(new THREE.Vector3(goal.x,Number.isFinite(goal.y)?goal.y:0,goal.z));
+ return route;
+}
+
+function waypointChainTarget(actor,target,spacing=5,reach=1.05,records=[],actorRadius=.4){
  if(!actor?.position)return target||null;
  const p=actor.position,path=actor.path||(actor.path={}),now=performance.now();
  const finite=q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z);
@@ -273,8 +303,9 @@ function waypointChainTarget(actor,target,spacing=5,reach=1.05){
    path._chainTarget||(path._chainTarget=new THREE.Vector3());
    path._chainTarget.set(target.x,y,target.z);
    const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/spacing));
-   path.waypoints=[];
-   for(let i=1;i<=count;i++){const f=i/count;path.waypoints.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
+   const coarse=[];for(let i=1;i<=count;i++){const f=i/count;coarse.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
+   path.waypoints=[];let cursor=new THREE.Vector3(p.x,y,p.z);
+   for(const point of coarse){const detours=waypointBuildObstacleRoute(cursor,point,records,actorRadius);for(const detour of detours)path.waypoints.push(detour);cursor=point;}
    path.waypointIndex=0;path.completed=false;path.builtAt=now;
   }
  }
@@ -289,7 +320,7 @@ function waypointChainTarget(actor,target,spacing=5,reach=1.05){
  path.waypointChain=true;
  return points[index];
 }
-function moveAIOnSamples(actor,target,speed,r,dt){target=waypointChainTarget(actor,target);return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
+function moveAIOnSamples(actor,target,speed,r,dt){target=waypointChainTarget(actor,target,5,1.05,rakeObstacleRecords(),r);return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
 function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position)return false;return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z,candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestScore=-Infinity;for(const [x,z] of candidates){const score=(x-ox)*dx+(z-oz)*dz;if(score>bestScore){bestScore=score;best=[x,z]}}actor.position.x=best[0];actor.position.z=best[1]})}
 function applyActorGravity(actor,dt,baseOffset=0){const p=actor.position||actor,ud=actor.userData||(actor.userData={}),x=p.x,z=p.z,prevZ=ud._towerPrevZ??z,dz=z-prevZ,t=TOWER_STAIRS,inWidth=x>=t.minX&&x<=t.maxX,inRun=z>=t.topZ&&z<=t.bottomZ;let stairs=!!ud._towerStairs,platform=!!ud._towerPlatform;if(!stairs&&!platform&&inWidth&&prevZ>t.bottomZ&&z<=t.bottomZ&&dz<0)stairs=true;if(!stairs&&platform&&inWidth&&prevZ<t.topZ&&z>=t.topZ&&dz>0)stairs=true;if(stairs&&inWidth&&inRun){const depth=(t.bottomZ-t.topZ)/16,stepIndex=Math.min(15,Math.floor((t.bottomZ-z)/depth)),foot=(stepIndex+1)*t.height/16;p.y=baseOffset+THREE.MathUtils.clamp(foot,0,t.height);ud._towerStairs=true;ud._towerPlatform=false;ud._towerVy=0}else if(stairs&&z<t.topZ&&Math.abs(x)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerStairs=false;ud._towerPlatform=true;ud._towerVy=0}else if(stairs){ud._towerStairs=false;ud._towerPlatform=false}else if(platform&&Math.abs(x)<=t.platformHalf&&Math.abs(z)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerVy=0}else{ud._towerPlatform=false;ud._towerVy=(ud._towerVy||0)-24*dt;p.y+=ud._towerVy*dt;if(p.y<baseOffset){p.y=baseOffset;ud._towerVy=0}}ud._towerPrevZ=z;}
 
