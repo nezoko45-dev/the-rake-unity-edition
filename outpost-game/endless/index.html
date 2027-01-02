@@ -233,7 +233,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   // Remove duplicate neighbours; retain an ordinary point array, not a curve.
   const chained=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
   route=path.waypointChain={points:chained,index:1,builtAt:performance.now(),targetX:goal.x,targetZ:goal.z,mode:"chained-waypoints"};
-  path.waypointChainPoints=chained.map(v=>({x:v.x,y:v.y,z:v.z}));
+  path.waypointChainPoints=chained;
  }
  // Advance through the chain one point at a time. Each point is a real corner/target.
  let index=Math.max(1,Math.min(route.points.length-1,route.index||1));
@@ -247,7 +247,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- // G draws the linked waypoint chain as straight segments; no spline interpolation.
+ // G draws the Vector3 waypoint chain as straight segments.
  let line=ud._waypointChainGizmo;
  if(window.__repulsionGizmosVisible){
   if(!line){
