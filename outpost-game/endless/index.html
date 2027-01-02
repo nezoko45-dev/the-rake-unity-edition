@@ -174,114 +174,89 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  const p=actor.position,ud=actor.userData||(actor.userData={}),path=actor.path&&typeof actor.path==="object"?actor.path:(actor.path={});
  const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.max(.01,Number(speed)||0),bodyRadius=Math.max(.15,Number(radius)||.35);
  if(distance<.12){
-  path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.splineTrail=null;path.repulsionDirection=null;ud.isSteering=false;
-  ud._vectorNodeNavigation={active:false,arrived:true,mode:"continuous-obstacle-trail"};return false;
+  path.isSteering=false;path.direction=null;path.projectedLockIdentity=null;path.splineTrail=null;path.continuousTrailPoints=null;path.repulsionDirection=null;ud.isSteering=false;
+  const line=ud._splineTrailGizmo;if(line)line.visible=false;
+  ud._vectorNodeNavigation={active:false,arrived:true,mode:"chained-waypoints"};return false;
  }
- const bx=p.x,bz=p.z,now=performance.now();
+ const bx=p.x,bz=p.z;
  const obs=(Array.isArray(records)?records:[]).map(o=>({x:Number(o.x),z:Number(o.z),r:Math.max(.2,Number(o.r)||.7)+bodyRadius+.72})).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
- // LOS is tested against the same obstacle footprints used to build the route.
- // Once blocked, keep the existing spline and its gizmo fixed until LOS returns.
+ // LOS uses the same obstacle footprints as waypoint generation.
  let losClear=true;
  for(const o of obs){
   const vx=goal.x-p.x,vz=goal.z-p.z,ll=vx*vx+vz*vz;
   if(ll<1e-6)continue;
   const rawT=((o.x-p.x)*vx+(o.z-p.z)*vz)/ll;
-  // Ignore obstacles touching the actor/target endpoints; only blockers between them count.
   if(rawT<=.035||rawT>=.965)continue;
   const t=THREE.MathUtils.clamp(rawT,0,1);
   if(Math.hypot(o.x-(p.x+vx*t),o.z-(p.z+vz*t))<o.r){losClear=false;break;}
  }
- let trail=path.splineTrail;
- // The first blocked-LOS frame snapshots the route from the actor's current spawn/position.
- // Keep that exact spline frozen until LOS becomes clear; target movement does not rebuild it.
- // Clear LOS means direct pursuit: discard/hide the spline and move straight at the target.
+ // Clear sight always cancels the waypoint chain and resumes ordinary direct pursuit.
  if(losClear){
   path.splineTrail=null;path.continuousTrailPoints=null;
   const line=ud._splineTrailGizmo;if(line)line.visible=false;
-  // Move only this frame's travel distance; never pass the full target offset to collision movement.
-  const directStep=Math.min(distance,travelSpeed*dt);
-  const moved=moveStep(dx/(distance||1)*directStep,dz/(distance||1)*directStep);
+  const step=Math.min(distance,travelSpeed*dt);
+  const moved=moveStep(dx/(distance||1)*step,dz/(distance||1)*step);
   const didMove=Math.hypot(p.x-bx,p.z-bz)>.001;
   if(didMove&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
-  path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;
-  ud.isSteering=false;
+  path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;ud.isSteering=false;
   ud._vectorNodeNavigation={active:didMove,mode:"direct-los-chase",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:goal.x,z:goal.z},waypointCount:0,blocked:!didMove,repulsion:0};
   ud._lastKnownPositionNav={mode:"direct-los-chase",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
   return moved;
  }
- // Blocked LOS uses the original frozen spline; create it only once when none exists.
- const shouldRebuild=!trail;
- if(shouldRebuild){
+ // Snapshot a linked list of straight waypoints once per blocked-LOS episode.
+ // Detours are extra points inserted around intersecting obstacle footprints.
+ let route=path.splineTrail;
+ if(!route||!Array.isArray(route.points)||route.points.length<2){
   const points=[new THREE.Vector3(p.x,p.y,p.z),new THREE.Vector3(goal.x,p.y,goal.z)];
-  // Insert a detour around the first obstacle intersecting each route segment.
-  for(let pass=0;pass<Math.min(14,obs.length);pass++){
+  for(let pass=0;pass<Math.min(20,obs.length*2);pass++){
    let found=null;
    for(let si=0;si<points.length-1&&!found;si++){
     const a=points[si],b=points[si+1],vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
     if(ll<.01)continue;
     for(const o of obs){
-     const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,.06,.94),qx=a.x+vx*t,qz=a.z+vz*t,dist=Math.hypot(o.x-qx,o.z-qz);
-     if(dist<o.r){found={si,a,b,o,vx,vz,t};break}
+     const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,.06,.94),qx=a.x+vx*t,qz=a.z+vz*t;
+     if(Math.hypot(o.x-qx,o.z-qz)<o.r){found={si,a,b,o,vx,vz};break;}
     }
    }
    if(!found)break;
-   const {si,a,b,vx,vz,t,o}=found,len=Math.hypot(vx,vz)||1,nx=-vz/len,nz=vx/len,offset=o.r+Math.max(.45,bodyRadius*.8);
+   const {si,a,b,o,vx,vz}=found,len=Math.hypot(vx,vz)||1,nx=-vz/len,nz=vx/len,offset=o.r+Math.max(.45,bodyRadius*.8);
    const candidates=[new THREE.Vector3(o.x+nx*offset,p.y,o.z+nz*offset),new THREE.Vector3(o.x-nx*offset,p.y,o.z-nz*offset)];
    let best=candidates[0],bestScore=Infinity;
    for(const c of candidates){
     let score=Math.hypot(c.x-a.x,c.z-a.z)+Math.hypot(b.x-c.x,b.z-c.z);
-    for(const other of obs){if(other===o)continue;const dd=Math.hypot(c.x-other.x,c.z-other.z);if(dd<other.r)score+=100+(other.r-dd)*20}
-    if(score<bestScore){bestScore=score;best=c}
+    for(const other of obs){if(other===o)continue;const dd=Math.hypot(c.x-other.x,c.z-other.z);if(dd<other.r)score+=100+(other.r-dd)*20;}
+    if(score<bestScore){bestScore=score;best=c;}
    }
    points.splice(si+1,0,best);
   }
-  // Preserve straight path sections and round only the immediate 0.5 m around
-  // actual detour corners. The spawn/start section is never curved.
-  const curvePoints=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
-  const curve=new THREE.CurvePath();
-  let cursor=curvePoints[0].clone();
-  for(let i=1;i<curvePoints.length-1;i++){
-   const before=curvePoints[i-1],corner=curvePoints[i],after=curvePoints[i+1];
-   const inLen=before.distanceTo(corner),outLen=corner.distanceTo(after);
-   const trim=Math.min(.5,inLen*.4,outLen*.4);
-   if(trim<.025){curve.add(new THREE.LineCurve3(cursor,corner.clone()));cursor=corner.clone();continue;}
-   const entry=corner.clone().add(before.clone().sub(corner).normalize().multiplyScalar(trim));
-   const exit=corner.clone().add(after.clone().sub(corner).normalize().multiplyScalar(trim));
-   if(cursor.distanceTo(entry)>.001)curve.add(new THREE.LineCurve3(cursor,entry));
-   curve.add(new THREE.QuadraticBezierCurve3(entry,corner.clone(),exit));
-   cursor=exit;
-  }
-  const end=curvePoints[curvePoints.length-1];
-  if(cursor.distanceTo(end)>.001)curve.add(new THREE.LineCurve3(cursor,end));
-  if(curve.curves.length===0)curve.add(new THREE.LineCurve3(curvePoints[0],end));
-  trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:goal.x,targetZ:goal.z,previous:curve.getPointAt(0),losBlocked:!losClear,mode:"continuous-obstacle-trail"};
-  path.continuousTrailPoints=curvePoints.map(v=>({x:v.x,y:v.y,z:v.z}));
+  // Remove duplicate neighbours; retain an ordinary point array, not a curve.
+  const chained=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
+  route=path.splineTrail={points:chained,index:1,builtAt:performance.now(),targetX:goal.x,targetZ:goal.z,mode:"chained-waypoints"};
+  path.continuousTrailPoints=chained.map(v=>({x:v.x,y:v.y,z:v.z}));
  }
- // Keep the route snapshot locked while the target is occluded.
- if(trail)trail.losBlocked=!losClear;
- // Progress is driven by dt from the game's requestAnimationFrame update loop.
- trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
- // Draw the live spline path only while trail debug gizmos are enabled.
- let trailLine=ud._splineTrailGizmo;
- if(window.__repulsionGizmosVisible){
-  const drawPoints=trail.curve.getPoints(48);
-  if(!trailLine){
-   trailLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints(drawPoints),new THREE.LineBasicMaterial({color:0x55eaff,transparent:true,opacity:.95,depthWrite:false}));
-   trailLine.name="NPC_Trail_Gizmos";trailLine.frustumCulled=false;trailLine.renderOrder=3;ud._splineTrailGizmo=trailLine;scene.add(trailLine);
-  }else{trailLine.geometry.setFromPoints(drawPoints);trailLine.visible=true;}
- }else if(trailLine){trailLine.visible=false;}
-
- const next=trail.curve.getPointAt(trail.progress),previous=trail.previous||trail.curve.getPointAt(0),sx=next.x-previous.x,sz=next.z-previous.z;
- const splineStep=Math.hypot(sx,sz),maxSplineStep=travelSpeed*dt*1.15;
- if(splineStep>.0001){const scale=Math.min(1,maxSplineStep/splineStep);moveStep(sx*scale,sz*scale);}
- // Track the actor's real position after collision resolution, not the ideal curve sample.
- trail.previous=p.clone();
- const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ // Advance through the chain one point at a time. Each point is a real corner/target.
+ let index=Math.max(1,Math.min(route.points.length-1,route.index||1));
+ while(index<route.points.length-1&&Math.hypot(route.points[index].x-p.x,route.points[index].z-p.z)<Math.max(.22,travelSpeed*dt*.8))index++;
+ route.index=index;
+ const waypoint=route.points[index],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wd=Math.hypot(wx,wz);
+ let moved=false;
+ if(wd>.001){
+  const step=Math.min(wd,travelSpeed*dt);
+  moveStep(wx/wd*step,wz/wd*step);
+  moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;
- ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"continuous-obstacle-trail",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:goal.x,z:goal.z},waypointCount:path.continuousTrailPoints?.length||2,trailProgress:trail.progress,blocked:!moved,repulsion:0};
- ud._lastKnownPositionNav={mode:"continuous-obstacle-trail",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
+ // G draws the linked waypoint chain as straight segments; no spline interpolation.
+ let line=ud._splineTrailGizmo;
+ if(window.__repulsionGizmosVisible){
+  if(!line){
+   line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(route.points),new THREE.LineBasicMaterial({color:0x55eaff,transparent:true,opacity:.95,depthWrite:false}));
+   line.name="NPC_Chained_Waypoint_Gizmos";line.frustumCulled=false;line.renderOrder=3;ud._splineTrailGizmo=line;scene.add(line);
+  }else{line.geometry.setFromPoints(route.points);line.visible=true;}
+ }else if(line){line.visible=false;}
+ path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
+ ud._vectorNodeNavigation={active:moved,mode:"chained-waypoints",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:route.targetX,z:route.targetZ},waypointCount:route.points.length,waypointIndex:index,blocked:!moved,repulsion:0};
+ ud._lastKnownPositionNav={mode:"chained-waypoints",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
  return moved;
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
