@@ -214,7 +214,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   const didMove=Math.hypot(p.x-bx,p.z-bz)>.001;
   if(didMove&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
   path.isSteering=false;path.direction={x:dx/(distance||1),z:dz/(distance||1)};path.repulsionDirection=null;ud.isSteering=false;
-  ud._vectorNodeNavigation={active:didMove,mode:"direct-los-chase",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:goal.x,z:goal.z},waypointCount:0,blocked:!didMove,repulsion:0};
+  ud._vectorNodeNavigation={active:didMove,mode:"direct-los-chase",targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:goal.x,z:goal.z},waypointCount:0,blocked:!didMove,repulsion:0};
   ud._lastKnownPositionNav={mode:"direct-los-chase",steeringX:dx/(distance||1),steeringZ:dz/(distance||1)};
   return moved;
  }
@@ -302,7 +302,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  if(!moved&&wd>.001){path.waypointChain=null;path.waypointChainPoints=null;path.waypoints=[];path.waypointIndex=0;}
  path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
- ud._vectorNodeNavigation={active:moved,mode:"validated-chained-waypoints",targetKind:target.type||target.kind||target.userData?.trailKind||"destination",destination:{x:route.targetX,z:route.targetZ},waypointCount:route.points.length,waypointIndex:index,blocked:!moved,repulsion:0};
+ ud._vectorNodeNavigation={active:moved,mode:"validated-chained-waypoints",targetKind:target?.type||target?.kind||target?.userData?.trailKind||(suppliedGoal?"destination":"last-known-goal"),destination:{x:route.targetX,z:route.targetZ},waypointCount:route.points.length,waypointIndex:index,blocked:!moved,repulsion:0};
  ud._lastKnownPositionNav={mode:"validated-chained-waypoints",steeringX:wx/(wd||1),steeringZ:wz/(wd||1)};
  return moved;
 }
