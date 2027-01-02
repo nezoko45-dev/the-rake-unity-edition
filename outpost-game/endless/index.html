@@ -171,7 +171,7 @@ window.__repulsionGizmosVisible=false;
 window.__npcTrailVisible=false;
 window.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){window.__npcTrailVisible=!window.__npcTrailVisible;for(const line of scene?.children||[])if(line?.name==='NPC_Frozen_Target_Trail')line.visible=window.__npcTrailVisible;}});
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
- return waypointDirectMove(actor,target,speed,dt,moveStep);
+ return breadcrumbDirectMove(actor,target,speed,dt,moveStep);
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
  return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
@@ -244,83 +244,81 @@ function setFOVDebug(show){
  }
 }
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,hx:o.hx,hz:o.hz,r:o.r,key:o}))}
-function waypointDirectMove(actor,target,speed,dt,moveStep){
+function breadcrumbDirectMove(actor,target,speed,dt,moveStep){
  if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const goal=target?(target.position||target.pos||target):null;
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.position,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  const ud=actor.userData||(actor.userData={});
- if(distance<=.12){ud._vectorNodeNavigation={active:false,arrived:true,mode:"waypoint-chain-direct"};return false}
+ if(distance<=.12){ud._vectorNodeNavigation={active:false,arrived:true,mode:"breadcrumb-trail-direct"};return false}
  const step=Math.min(distance,Math.max(0,Number(speed)||0)*dt);
  if(step<=1e-6)return false;
  const beforeX=p.x,beforeZ=p.z;
  moveStep(dx/distance*step,dz/distance*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
- ud._vectorNodeNavigation={active:moved,arrived:distance<=step+.12,mode:"waypoint-chain-direct"};
+ ud._vectorNodeNavigation={active:moved,arrived:distance<=step+.12,mode:"breadcrumb-trail-direct"};
  return moved;
 }
 
-function waypointObstacleRadius(o,actorRadius=.4){return (Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Number(o.r)||.5)+actorRadius+.65}
-function waypointSegmentClear(a,b,records,actorRadius=.4,ignore=null){
+function breadcrumbObstacleRadius(o,actorRadius=.4){return (Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Number(o.r)||.5)+actorRadius+.65}
+function breadcrumbSegmentClear(a,b,records,actorRadius=.4){
  const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;
- for(const o of records||[]){if(o===ignore)continue;const r=waypointObstacleRadius(o,actorRadius),t=len2>1e-8?THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1):0,qx=a.x+dx*t,qz=a.z+dz*t;if((qx-o.x)**2+(qz-o.z)**2<r*r*.94)return false}
+ for(const o of records||[]){const r=breadcrumbObstacleRadius(o,actorRadius),t=len2>1e-8?THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1):0,qx=a.x+dx*t,qz=a.z+dz*t;if((qx-o.x)**2+(qz-o.z)**2<r*r*.94)return false}
  return true;
 }
-function waypointBuildObstacleRoute(start,goal,records,actorRadius=.4){
- const route=[],blocked=(a,b)=>{let hit=null,hitT=Infinity;const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;if(len2<1e-8)return null;for(const o of records||[]){const t=THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1),qx=a.x+dx*t,qz=a.z+dz*t,r=waypointObstacleRadius(o,actorRadius);if((qx-o.x)**2+(qz-o.z)**2<r*r&&t<hitT){hit=o;hitT=t}}return hit?{o:hit,t:hitT}:null};
+function breadcrumbBuildRoute(start,goal,records,actorRadius=.4){
+ const route=[],findBlock=(a,b)=>{let hit=null,hitT=Infinity;const dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;if(len2<1e-8)return null;for(const o of records||[]){const t=THREE.MathUtils.clamp(((o.x-a.x)*dx+(o.z-a.z)*dz)/len2,0,1),qx=a.x+dx*t,qz=a.z+dz*t,r=breadcrumbObstacleRadius(o,actorRadius);if((qx-o.x)**2+(qz-o.z)**2<r*r&&t<hitT){hit=o;hitT=t}}return hit?{o:hit,t:hitT}:null};
  let cursor={x:start.x,z:start.z};
- for(let pass=0;pass<10;pass++){
-  const hit=blocked(cursor,goal);if(!hit)break;
-  const o=hit.o,dx=goal.x-cursor.x,dz=goal.z-cursor.z,len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len,nx=-uz,nz=ux,r=waypointObstacleRadius(o,actorRadius),along=Math.max(.35,r*.72),side=r*1.65;
-  const cx=o.x,cz=o.z,options=[];
+ for(let pass=0;pass<16;pass++){
+  const hit=findBlock(cursor,goal);if(!hit)break;
+  const o=hit.o,dx=goal.x-cursor.x,dz=goal.z-cursor.z,len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len,nx=-uz,nz=ux,r=breadcrumbObstacleRadius(o,actorRadius),along=Math.max(.4,r*.72),side=r*1.65;
+  const options=[];
   for(const sign of [1,-1]){
-   const entry={x:cx-ux*along+nx*side*sign,z:cz-uz*along+nz*side*sign};
-   const exit={x:cx+ux*along+nx*side*sign,z:cz+uz*along+nz*side*sign};
-   const clearIn=waypointSegmentClear(cursor,entry,records,actorRadius),clearOut=waypointSegmentClear(exit,goal,records,actorRadius);
+   const entry={x:o.x-ux*along+nx*side*sign,z:o.z-uz*along+nz*side*sign};
+   const exit={x:o.x+ux*along+nx*side*sign,z:o.z+uz*along+nz*side*sign};
+   const clearIn=breadcrumbSegmentClear(cursor,entry,records,actorRadius),clearOut=breadcrumbSegmentClear(exit,goal,records,actorRadius);
    const score=Math.hypot(entry.x-cursor.x,entry.z-cursor.z)+Math.hypot(exit.x-entry.x,exit.z-entry.z)+Math.hypot(goal.x-exit.x,goal.z-exit.z)+(clearIn?0:10000)+(clearOut?0:10000);
-   options.push({entry,exit,score,clearIn,clearOut});
+   options.push({entry,exit,score,clearIn});
   }
   options.sort((a,b)=>a.score-b.score);const chosen=options[0];
   if(!chosen||!chosen.clearIn)break;
-  route.push(new THREE.Vector3(chosen.entry.x,Number.isFinite(goal.y)?goal.y:0,chosen.entry.z),new THREE.Vector3(chosen.exit.x,Number.isFinite(goal.y)?goal.y:0,chosen.exit.z));
-  cursor=chosen.exit;
+  route.push(chosen.entry,chosen.exit);cursor=chosen.exit;
  }
- route.push(new THREE.Vector3(goal.x,Number.isFinite(goal.y)?goal.y:0,goal.z));
+ route.push({x:goal.x,z:goal.z});
  return route;
 }
-
-function waypointChainTarget(actor,target,spacing=5,reach=1.05,records=[],actorRadius=.4){
+function breadcrumbTrailTarget(actor,target,spacing=2.2,reach=.85,records=[],actorRadius=.4){
  if(!actor?.position)return target||null;
  const p=actor.position,path=actor.path||(actor.path={}),now=performance.now();
  const finite=q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z);
  if(finite(target)){
   const y=Number.isFinite(target.y)?target.y:0;
-  const moved=!path._chainTarget||Math.hypot(target.x-path._chainTarget.x,target.z-path._chainTarget.z)>2.6,obstaclesChanged=path._chainObstacleCount!==(records||[]).length,refreshRoute=now-(path.builtAt||0)>1500;
-  path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());
-  path.lastKnownGoal.set(target.x,y,target.z);
-  if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved||obstaclesChanged||refreshRoute){
-   path._chainTarget||(path._chainTarget=new THREE.Vector3());
-   path._chainTarget.set(target.x,y,target.z);
-   const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/spacing));
-   const coarse=[];for(let i=1;i<=count;i++){const f=i/count;coarse.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
-   path.waypoints=[];let cursor=new THREE.Vector3(p.x,y,p.z);
-   for(const point of coarse){const detours=waypointBuildObstacleRoute(cursor,point,records,actorRadius);for(const detour of detours)path.waypoints.push(detour);cursor=point;}
-   path.waypointIndex=0;path.completed=false;path.builtAt=now;path._chainObstacleCount=(records||[]).length;
+  const moved=!path._breadcrumbTarget||Math.hypot(target.x-path._breadcrumbTarget.x,target.z-path._breadcrumbTarget.z)>2.6;
+  const obstaclesChanged=path._breadcrumbObstacleCount!==(records||[]).length,refresh=now-(path.breadcrumbBuiltAt||0)>1800;
+  path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());path.lastKnownGoal.set(target.x,y,target.z);
+  if(!Array.isArray(path.breadcrumbs)||!path.breadcrumbs.length||moved||obstaclesChanged||refresh){
+   path._breadcrumbTarget||(path._breadcrumbTarget=new THREE.Vector3());path._breadcrumbTarget.set(target.x,y,target.z);
+   const route=breadcrumbBuildRoute({x:p.x,z:p.z},{x:target.x,z:target.z},records,actorRadius);
+   path.breadcrumbs=[];let from={x:p.x,z:p.z};
+   for(const node of route){
+    const dx=node.x-from.x,dz=node.z-from.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/Math.max(.5,spacing)));
+    for(let i=1;i<=count;i++){const f=i/count;path.breadcrumbs.push(new THREE.Vector3(from.x+dx*f,y,from.z+dz*f))}
+    from=node;
+   }
+   path.breadcrumbIndex=0;path.completed=false;path.breadcrumbBuiltAt=now;path._breadcrumbObstacleCount=(records||[]).length;
   }
  }
- const goal=path.lastKnownGoal||target;
- if(!finite(goal))return null;
- const points=path.waypoints;
- if(!Array.isArray(points)||!points.length)return goal;
- let index=Math.max(0,path.waypointIndex||0);
- while(index<points.length&&Math.hypot(points[index].x-p.x,points[index].z-p.z)<=reach)index++;
- path.waypointIndex=index;
- if(index>=points.length){path.completed=true;return goal}
- path.waypointChain=true;
- return points[index];
+ const goal=path.lastKnownGoal||target;if(!finite(goal))return null;
+ const trail=path.breadcrumbs;if(!Array.isArray(trail)||!trail.length){path.completed=true;return goal}
+ let index=Math.max(0,path.breadcrumbIndex||0);
+ while(index<trail.length&&Math.hypot(trail[index].x-p.x,trail[index].z-p.z)<=reach)index++;
+ path.breadcrumbIndex=index;
+ if(index>=trail.length){path.completed=true;return goal}
+ path.breadcrumbTrail=true;
+ return trail[index];
 }
-function moveAIOnSamples(actor,target,speed,r,dt){target=waypointChainTarget(actor,target,5,1.05,rakeObstacleRecords(),r);return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
+function moveAIOnSamples(actor,target,speed,r,dt){target=breadcrumbTrailTarget(actor,target,5,1.05,rakeObstacleRecords(),r);return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
 function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position)return false;return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z,candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestScore=-Infinity;for(const [x,z] of candidates){const score=(x-ox)*dx+(z-oz)*dz;if(score>bestScore){bestScore=score;best=[x,z]}}actor.position.x=best[0];actor.position.z=best[1]})}
 function applyActorGravity(actor,dt,baseOffset=0){const p=actor.position||actor,ud=actor.userData||(actor.userData={}),x=p.x,z=p.z,prevZ=ud._towerPrevZ??z,dz=z-prevZ,t=TOWER_STAIRS,inWidth=x>=t.minX&&x<=t.maxX,inRun=z>=t.topZ&&z<=t.bottomZ;let stairs=!!ud._towerStairs,platform=!!ud._towerPlatform;if(!stairs&&!platform&&inWidth&&prevZ>t.bottomZ&&z<=t.bottomZ&&dz<0)stairs=true;if(!stairs&&platform&&inWidth&&prevZ<t.topZ&&z>=t.topZ&&dz>0)stairs=true;if(stairs&&inWidth&&inRun){const depth=(t.bottomZ-t.topZ)/16,stepIndex=Math.min(15,Math.floor((t.bottomZ-z)/depth)),foot=(stepIndex+1)*t.height/16;p.y=baseOffset+THREE.MathUtils.clamp(foot,0,t.height);ud._towerStairs=true;ud._towerPlatform=false;ud._towerVy=0}else if(stairs&&z<t.topZ&&Math.abs(x)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerStairs=false;ud._towerPlatform=true;ud._towerVy=0}else if(stairs){ud._towerStairs=false;ud._towerPlatform=false}else if(platform&&Math.abs(x)<=t.platformHalf&&Math.abs(z)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerVy=0}else{ud._towerPlatform=false;ud._towerVy=(ud._towerVy||0)-24*dt;p.y+=ud._towerVy*dt;if(p.y<baseOffset){p.y=baseOffset;ud._towerVy=0}}ud._towerPrevZ=z;}
 
