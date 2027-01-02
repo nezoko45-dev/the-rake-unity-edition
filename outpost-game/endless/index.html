@@ -171,7 +171,7 @@ window.__repulsionGizmosVisible=false;
 window.__npcTrailVisible=false;
 window.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){window.__npcTrailVisible=!window.__npcTrailVisible;for(const line of scene?.children||[])if(line?.name==='NPC_Frozen_Target_Trail')line.visible=window.__npcTrailVisible;}});
 
-const globalDirectionalSampleNav={spacing:3,reach:8,nodes:new Map(),directions:null,lastBuild:0,centerX:Infinity,centerZ:Infinity,gizmo:null,lastGizmo:0};
+const globalDirectionalSampleNav={spacing:3,reach:3,nodes:new Map(),directions:null,lastBuild:0,centerX:Infinity,centerZ:Infinity,gizmo:null,lastGizmo:0};
 globalDirectionalSampleNav.directions=new Float32Array(1000);
 for(let i=0;i<500;i++){const a=i*Math.PI*2/500;globalDirectionalSampleNav.directions[i*2]=Math.sin(a);globalDirectionalSampleNav.directions[i*2+1]=Math.cos(a)}
 function globalDirectionalSampleNode(ix,iz){const key=ix+','+iz;let n=globalDirectionalSampleNav.nodes.get(key);if(!n){n={ix,iz,x:ix*globalDirectionalSampleNav.spacing,z:iz*globalDirectionalSampleNav.spacing,slots:globalDirectionalSampleNav.directions,blocked:new Uint8Array(500),walkable:true,checkedAt:0,obstacleCount:-1,clearanceRadius:-1};globalDirectionalSampleNav.nodes.set(key,n)}return n}
