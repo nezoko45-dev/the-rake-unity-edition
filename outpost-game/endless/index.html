@@ -167,7 +167,7 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
  addLine(p.x,p.z,p.x+vx*2.8,p.z+vz*2.8,0x72ff83);
  group.visible=true;
 }
-function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
+window.__repulsionGizmosVisible=false;\nfunction vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
  const goal=target.position||target.pos||target;
  if(!Number.isFinite(goal?.x)||!Number.isFinite(goal?.z))return false;
@@ -251,7 +251,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  if(window.__repulsionGizmosVisible){
   if(!line){
    line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(route.points),new THREE.LineBasicMaterial({color:0x55eaff,transparent:true,opacity:.95,depthWrite:false}));
-   line.name="NPC_Chained_Waypoint_Gizmos";line.frustumCulled=false;line.renderOrder=3;ud._splineTrailGizmo=line;scene.add(line);
+   line.name="NPC_Trail_Gizmos";line.frustumCulled=false;line.renderOrder=3;ud._splineTrailGizmo=line;scene.add(line);
   }else{line.geometry.setFromPoints(route.points);line.visible=true;}
  }else if(line){line.visible=false;}
  path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
