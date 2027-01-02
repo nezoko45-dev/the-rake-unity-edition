@@ -351,7 +351,34 @@ function setFOVDebug(show){
  }
 }
 function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,hx:o.hx,hz:o.hz,r:o.r,key:o}))}
-function moveAIOnSamples(actor,target,speed,r,dt){return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
+function waypointChainTarget(actor,target,spacing=5,reach=1.05){
+ if(!actor?.position)return target||null;
+ const p=actor.position,path=actor.path||(actor.path={}),now=performance.now();
+ const finite=q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z);
+ if(finite(target)){
+  const y=Number.isFinite(target.y)?target.y:0;
+  const moved=!path.lastKnownGoal||Math.hypot(target.x-path.lastKnownGoal.x,target.z-path.lastKnownGoal.z)>2.6;
+  path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());
+  path.lastKnownGoal.set(target.x,y,target.z);
+  if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved||now-(path.builtAt||0)>2600||path.completed){
+   const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/spacing));
+   path.waypoints=[];
+   for(let i=1;i<=count;i++){const f=i/count;path.waypoints.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
+   path.waypointIndex=0;path.completed=false;path.builtAt=now;
+  }
+ }
+ const goal=path.lastKnownGoal||target;
+ if(!finite(goal))return null;
+ const points=path.waypoints;
+ if(!Array.isArray(points)||!points.length)return goal;
+ let index=Math.max(0,path.waypointIndex||0);
+ while(index<points.length&&Math.hypot(points[index].x-p.x,points[index].z-p.z)<=reach)index++;
+ path.waypointIndex=index;
+ if(index>=points.length){path.completed=true;return goal}
+ path.waypointChain=true;
+ return points[index];
+}
+function moveAIOnSamples(actor,target,speed,r,dt){target=waypointChainTarget(actor,target);return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
 function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position)return false;return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z,candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestScore=-Infinity;for(const [x,z] of candidates){const score=(x-ox)*dx+(z-oz)*dz;if(score>bestScore){bestScore=score;best=[x,z]}}actor.position.x=best[0];actor.position.z=best[1]})}
 function applyActorGravity(actor,dt,baseOffset=0){const p=actor.position||actor,ud=actor.userData||(actor.userData={}),x=p.x,z=p.z,prevZ=ud._towerPrevZ??z,dz=z-prevZ,t=TOWER_STAIRS,inWidth=x>=t.minX&&x<=t.maxX,inRun=z>=t.topZ&&z<=t.bottomZ;let stairs=!!ud._towerStairs,platform=!!ud._towerPlatform;if(!stairs&&!platform&&inWidth&&prevZ>t.bottomZ&&z<=t.bottomZ&&dz<0)stairs=true;if(!stairs&&platform&&inWidth&&prevZ<t.topZ&&z>=t.topZ&&dz>0)stairs=true;if(stairs&&inWidth&&inRun){const depth=(t.bottomZ-t.topZ)/16,stepIndex=Math.min(15,Math.floor((t.bottomZ-z)/depth)),foot=(stepIndex+1)*t.height/16;p.y=baseOffset+THREE.MathUtils.clamp(foot,0,t.height);ud._towerStairs=true;ud._towerPlatform=false;ud._towerVy=0}else if(stairs&&z<t.topZ&&Math.abs(x)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerStairs=false;ud._towerPlatform=true;ud._towerVy=0}else if(stairs){ud._towerStairs=false;ud._towerPlatform=false}else if(platform&&Math.abs(x)<=t.platformHalf&&Math.abs(z)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerVy=0}else{ud._towerPlatform=false;ud._towerVy=(ud._towerVy||0)-24*dt;p.y+=ud._towerVy*dt;if(p.y<baseOffset){p.y=baseOffset;ud._towerVy=0}}ud._towerPrevZ=z;}
 
