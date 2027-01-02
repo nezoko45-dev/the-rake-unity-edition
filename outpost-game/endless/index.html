@@ -235,12 +235,25 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
    }
    points.splice(si+1,0,best);
   }
-  // Use exact straight segments between generated detour waypoints.
-  // Catmull-Rom interpolation rounded corners and introduced bends away from obstacles.
+  // Preserve straight path sections and round only the immediate 0.5 m around
+  // actual detour corners. The spawn/start section is never curved.
   const curvePoints=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
   const curve=new THREE.CurvePath();
-  for(let i=0;i<curvePoints.length-1;i++)curve.add(new THREE.LineCurve3(curvePoints[i],curvePoints[i+1]));
-  if(curve.curves.length===0)curve.add(new THREE.LineCurve3(points[0],points[points.length-1]));
+  let cursor=curvePoints[0].clone();
+  for(let i=1;i<curvePoints.length-1;i++){
+   const before=curvePoints[i-1],corner=curvePoints[i],after=curvePoints[i+1];
+   const inLen=before.distanceTo(corner),outLen=corner.distanceTo(after);
+   const trim=Math.min(.5,inLen*.4,outLen*.4);
+   if(trim<.025){curve.add(new THREE.LineCurve3(cursor,corner.clone()));cursor=corner.clone();continue;}
+   const entry=corner.clone().add(before.clone().sub(corner).normalize().multiplyScalar(trim));
+   const exit=corner.clone().add(after.clone().sub(corner).normalize().multiplyScalar(trim));
+   if(cursor.distanceTo(entry)>.001)curve.add(new THREE.LineCurve3(cursor,entry));
+   curve.add(new THREE.QuadraticBezierCurve3(entry,corner.clone(),exit));
+   cursor=exit;
+  }
+  const end=curvePoints[curvePoints.length-1];
+  if(cursor.distanceTo(end)>.001)curve.add(new THREE.LineCurve3(cursor,end));
+  if(curve.curves.length===0)curve.add(new THREE.LineCurve3(curvePoints[0],end));
   trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:goal.x,targetZ:goal.z,previous:curve.getPointAt(0),losBlocked:!losClear,mode:"continuous-obstacle-trail"};
   path.continuousTrailPoints=curvePoints.map(v=>({x:v.x,y:v.y,z:v.z}));
  }
