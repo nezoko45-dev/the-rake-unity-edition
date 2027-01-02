@@ -235,8 +235,12 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
    }
    points.splice(si+1,0,best);
   }
-  const curvePoints=points.length>2?[points[0],...points.slice(1,-1),points[points.length-1]]:points;
-  const curve=new THREE.CatmullRomCurve3(curvePoints,false,"centripetal");
+  // Use exact straight segments between generated detour waypoints.
+  // Catmull-Rom interpolation rounded corners and introduced bends away from obstacles.
+  const curvePoints=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
+  const curve=new THREE.CurvePath();
+  for(let i=0;i<curvePoints.length-1;i++)curve.add(new THREE.LineCurve3(curvePoints[i],curvePoints[i+1]));
+  if(curve.curves.length===0)curve.add(new THREE.LineCurve3(points[0],points[points.length-1]));
   trail=path.splineTrail={curve,progress:0,length:Math.max(.01,curve.getLength()),builtAt:now,targetX:goal.x,targetZ:goal.z,previous:curve.getPointAt(0),losBlocked:!losClear,mode:"continuous-obstacle-trail"};
   path.continuousTrailPoints=curvePoints.map(v=>({x:v.x,y:v.y,z:v.z}));
  }
