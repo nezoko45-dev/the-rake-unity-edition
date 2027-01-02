@@ -170,6 +170,63 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
 window.__repulsionGizmosVisible=false;
 window.__npcTrailVisible=false;
 window.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){window.__npcTrailVisible=!window.__npcTrailVisible;for(const line of scene?.children||[])if(line?.name==='NPC_Frozen_Target_Trail')line.visible=window.__npcTrailVisible;}});
+function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
+ const goal=target?(target.position||target.pos||target):null;
+ if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
+ const p=actor.position,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),ud=actor.userData||(actor.userData={});
+ const input=ud.softwareInput||(ud.softwareInput={keyboard:{w:false,a:false,s:false,d:false},mouse:{dx:0,dy:0,buttons:{left:false,right:false}},lookYaw:Math.atan2(dx,dz),lookDelta:0});
+ const keys=input.keyboard,mouse=input.mouse;keys.w=true;keys.a=keys.s=keys.d=false;mouse.buttons.left=mouse.buttons.right=false;
+ if(distance<.15){keys.w=false;input.lookDelta=0;mouse.dx=mouse.dy=0;ud._softwareInputNavigation={active:false,arrived:true,mode:"object-generated-500"};return false}
+ const fx=dx/distance,fz=dz/distance,spd=Math.max(.5,Number(speed)||0),list=records||[];
+ const sourceOf=o=>o?.bounds||(o?.key&&typeof o.key==="object"?o.key:o);
+ const radiusOf=o=>(Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Math.max(.45,Number(o.r)||.6))+Math.max(0,Number(radius)||0);
+ let blocker=null,bestAlong=Infinity;
+ for(const o of list){
+  if(!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
+  const ox=o.x-p.x,oz=o.z-p.z,along=ox*fx+oz*fz,lateral=Math.abs(ox*fz-oz*fx),clearance=radiusOf(o);
+  if(along>-.25&&along<Math.max(4.5,clearance+2.4)&&lateral<clearance+.75&&along<bestAlong){blocker=o;bestAlong=along}
+ }
+ let moveX=fx,moveZ=fz,lookDelta=0;
+ if(blocker){
+  const source=sourceOf(blocker)||blocker,now=performance.now();
+  if(input.sampleBlocker!==source||now-(input.sampleAt||0)>120){
+   const samples=getObjectDirectionSamples500(blocker),clearance=radiusOf(blocker)+.5,stepLen=Math.min(Math.max(3,Math.min(5,spd*.85)),Math.max(1.8,distance));
+   let bestScore=-Infinity,bestX=fx,bestZ=fz;
+   for(let i=0;i<500;i++){
+    const sx=samples[i*2],sz=samples[i*2+1],px=blocker.x+sx*clearance,pz=blocker.z+sz*clearance;
+    const vx=px-p.x,vz=pz-p.z,len=Math.hypot(vx,vz)||1,cx=vx/len,cz=vz/len;
+    let blocked=false,minClear=8;
+    for(const o of list){
+     if(!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
+     const ox=o.x-p.x,oz=o.z-p.z,along=ox*cx+oz*cz;
+     if(along<-.15||along>stepLen)continue;
+     const lateral=Math.abs(ox*cz-oz*cx),gap=lateral-radiusOf(o);
+     minClear=Math.min(minClear,gap);
+     if(gap<.12){blocked=true;break}
+    }
+    const alignment=cx*fx+cz*fz,score=(blocked?-14:0)+alignment*3+Math.max(-3,Math.min(3,minClear))*.55;
+    if(score>bestScore){bestScore=score;bestX=cx;bestZ=cz}
+   }
+   input.sampleBlocker=source;input.sampleAt=now;input.sampleX=bestX;input.sampleZ=bestZ;
+  }
+  moveX=input.sampleX??fx;moveZ=input.sampleZ??fz;
+  const desiredYaw=Math.atan2(moveX,moveZ);
+  lookDelta=Math.atan2(Math.sin(desiredYaw-input.lookYaw),Math.cos(desiredYaw-input.lookYaw));
+  if(Math.abs(lookDelta)<.05)lookDelta=0;else input.lookYaw+=THREE.MathUtils.clamp(lookDelta,-3.2*dt,3.2*dt);
+  const yaw=Math.atan2(moveX,moveZ);moveX=Math.sin(yaw);moveZ=Math.cos(yaw);
+  input.bypassKey=source;input.bypassSide=Math.sign(moveX*fz-moveZ*fx);
+  updateObjectSampleGizmo(blocker,moveX,moveZ,radius);
+ }else{input.bypassKey=null;input.bypassSide=0;input.lookYaw=Math.atan2(fx,fz)}
+ input.lookDelta=lookDelta;mouse.dx=lookDelta;mouse.dy=0;
+ const step=Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;
+ if(step>1e-6)moveStep(moveX*step,moveZ*step);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
+ ud.moving=moved;ud._gait=moved?1:0;
+ if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"object-generated-500",blocked:!!blocker,samples:blocker?500:0,lookDelta,side:input.bypassSide||0};
+ return moved;
+}
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  return virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep);
 }
