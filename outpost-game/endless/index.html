@@ -179,18 +179,29 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   ud._vectorNodeNavigation={active:false,arrived:true,mode:"chained-waypoints"};return false;
  }
  const bx=p.x,bz=p.z;
- const obs=(Array.isArray(records)?records:[]).map(o=>({x:Number(o.x),z:Number(o.z),r:Math.max(.2,Number(o.r)||.7)+bodyRadius+.72})).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
+ // Preserve each obstacle's rectangular footprint and only add modest body clearance.
+ const obs=(Array.isArray(records)?records:[]).map(o=>{
+  const hx=Number(o.hx),hz=Number(o.hz);
+  if(Number.isFinite(hx)&&Number.isFinite(hz))return {x:Number(o.x),z:Number(o.z),hx:hx+bodyRadius+.08,hz:hz+bodyRadius+.08};
+  const r=Math.max(.2,Number(o.r)||.7)+bodyRadius+.08;
+  return {x:Number(o.x),z:Number(o.z),r};
+ }).filter(o=>Number.isFinite(o.x)&&Number.isFinite(o.z));
  const segmentHit=(a,b,o)=>{
+  if(Number.isFinite(o.hx)){
+   const dx=b.x-a.x,dz=b.z-a.z;let lo=0,hi=1;
+   for(const [origin,delta,min,max] of [[a.x,dx,o.x-o.hx,o.x+o.hx],[a.z,dz,o.z-o.hz,o.z+o.hz]]){
+    if(Math.abs(delta)<1e-8){if(origin<min||origin>max)return false;}
+    else{let t1=(min-origin)/delta,t2=(max-origin)/delta;if(t1>t2){const q=t1;t1=t2;t2=q;}lo=Math.max(lo,t1);hi=Math.min(hi,t2);if(lo>hi)return false;}
+   }
+   return true;
+  }
   const vx=b.x-a.x,vz=b.z-a.z,ll=vx*vx+vz*vz;
   if(ll<1e-8)return false;
-  const startDistance=Math.hypot(a.x-o.x,a.z-o.z),endDistance=Math.hypot(b.x-o.x,b.z-o.z);
-  if(startDistance<o.r*.96)return endDistance<o.r||endDistance<=startDistance;
   const t=THREE.MathUtils.clamp(((o.x-a.x)*vx+(o.z-a.z)*vz)/ll,0,1);
-  if(t<.035||t>.965)return false;
   return Math.hypot(o.x-(a.x+vx*t),o.z-(a.z+vz*t))<o.r;
  };
  const segmentClear=(a,b)=>!obs.some(o=>segmentHit(a,b,o));
- const pointClear=c=>obs.every(o=>Math.hypot(c.x-o.x,c.z-o.z)>=o.r+.06);
+ const pointClear=c=>obs.every(o=>Number.isFinite(o.hx)?(c.x<o.x-o.hx||c.x>o.x+o.hx||c.z<o.z-o.hz||c.z>o.z+o.hz):Math.hypot(c.x-o.x,c.z-o.z)>=o.r);
  const directClear=segmentClear(p,goal);
  if(directClear){
   path.waypointChain=null;path.waypointChainPoints=null;
@@ -230,12 +241,12 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
    if(!hit)break;
    const {si,a,b,o}=hit;
    let best=null,bestScore=Infinity;
-   const base=o.r+Math.max(.3,bodyRadius*.35);
+   const base=Math.max(.3,bodyRadius*.35);
    for(const scale of [1,1.18,1.42,1.75,2.15,2.6,3.2]){
     const ring=base*scale;
     for(let k=0;k<32;k++){
      const angle=(Math.PI*2*k)/32;
-     const c=new THREE.Vector3(o.x+Math.cos(angle)*ring,p.y,o.z+Math.sin(angle)*ring);
+     const c=new THREE.Vector3(o.x+Math.cos(angle)*(Number.isFinite(o.hx)?o.hx+ring:ring),p.y,o.z+Math.sin(angle)*(Number.isFinite(o.hz)?o.hz+ring:ring));
      if(!pointClear(c)||!segmentClear(a,c))continue;
      const remaining=segmentClear(c,b)?0:1;
      const score=Math.hypot(c.x-a.x,c.z-a.z)+Math.hypot(b.x-c.x,b.z-c.z)+remaining*2+Math.hypot(c.x-goal.x,c.z-goal.z)*.08;
@@ -347,7 +358,7 @@ function setFOVDebug(show){
   for(const child of root?.children||[])if(child?.name==='NPC_Repulsion_Vector_Gizmos')child.visible=!!show;
  }
 }
-function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,r:o.r,key:o}))}
+function rakeObstacleRecords(){return obstacles.map((o,i)=>({x:o.x,z:o.z,hx:o.hx,hz:o.hz,r:o.r,key:o}))}
 function moveAIOnSamples(actor,target,speed,r,dt){return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z});}
 function moveSurvivorSafely(actor,target,speed,r,dt){if(!actor?.position||!target)return false;return moveWithFloorVectorNodes(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const [x,z]=moveXZ(actor.position.x,actor.position.z,dx,dz,r);actor.position.x=x;actor.position.z=z})}
 function applyActorGravity(actor,dt,baseOffset=0){const p=actor.position||actor,ud=actor.userData||(actor.userData={}),x=p.x,z=p.z,prevZ=ud._towerPrevZ??z,dz=z-prevZ,t=TOWER_STAIRS,inWidth=x>=t.minX&&x<=t.maxX,inRun=z>=t.topZ&&z<=t.bottomZ;let stairs=!!ud._towerStairs,platform=!!ud._towerPlatform;if(!stairs&&!platform&&inWidth&&prevZ>t.bottomZ&&z<=t.bottomZ&&dz<0)stairs=true;if(!stairs&&platform&&inWidth&&prevZ<t.topZ&&z>=t.topZ&&dz>0)stairs=true;if(stairs&&inWidth&&inRun){const depth=(t.bottomZ-t.topZ)/16,stepIndex=Math.min(15,Math.floor((t.bottomZ-z)/depth)),foot=(stepIndex+1)*t.height/16;p.y=baseOffset+THREE.MathUtils.clamp(foot,0,t.height);ud._towerStairs=true;ud._towerPlatform=false;ud._towerVy=0}else if(stairs&&z<t.topZ&&Math.abs(x)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerStairs=false;ud._towerPlatform=true;ud._towerVy=0}else if(stairs){ud._towerStairs=false;ud._towerPlatform=false}else if(platform&&Math.abs(x)<=t.platformHalf&&Math.abs(z)<=t.platformHalf){p.y=baseOffset+t.height;ud._towerVy=0}else{ud._towerPlatform=false;ud._towerVy=(ud._towerVy||0)-24*dt;p.y+=ud._towerVy*dt;if(p.y<baseOffset){p.y=baseOffset;ud._towerVy=0}}ud._towerPrevZ=z;}
