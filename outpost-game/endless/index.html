@@ -267,10 +267,10 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
  const p=actor.position,dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz);
  const ud=actor.userData||(actor.userData={});
- const input=ud.softwareInput||(ud.softwareInput={keyboard:{w:false,a:false,s:false,d:false},mouse:{dx:0,dy:0,buttons:{left:false,right:false}},turnRemaining:0,turnCooldown:0,bypassKey:null,bypassSide:0,yaw:actor.rotation?.y||0});
+ const input=ud.softwareInput||(ud.softwareInput={keyboard:{w:false,a:false,s:false,d:false},mouse:{dx:0,dy:0,buttons:{left:false,right:false}},lookYaw:Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(dx,dz),lookDelta:0,bypassKey:null,bypassSide:0});
  const keys=input.keyboard,mouse=input.mouse;
- keys.w=keys.a=keys.s=keys.d=false;mouse.buttons.left=mouse.buttons.right=false;
- if(distance<=.15){if(actor.path)actor.path.completed=true;ud._softwareInputNavigation={active:false,arrived:true,mode:"virtual-wasd"};return false}
+ keys.w=true;keys.a=keys.s=keys.d=false;mouse.buttons.left=mouse.buttons.right=false;
+ if(distance<=.15){keys.w=false;input.lookDelta=0;mouse.dx=mouse.dy=0;if(actor.path)actor.path.completed=true;ud._softwareInputNavigation={active:false,arrived:true,mode:"screen-space"};return false}
  if(actor.path)actor.path.completed=false;
  const fx=dx/distance,fz=dz/distance,sideX=-fz,sideZ=fx,spd=Math.max(.5,Number(speed)||0);
  const radiusOf=o=>(Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Math.max(.45,Number(o.r)||.6))+radius;
@@ -280,38 +280,36 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
   const ox=o.x-p.x,oz=o.z-p.z,along=ox*fx+oz*fz,lateral=Math.abs(ox*sideX+oz*sideZ),clearance=radiusOf(o);
   if(along>-.25&&along<Math.max(4.5,clearance+2.4)&&lateral<clearance+.75&&along<bestAlong){blocker=o;bestAlong=along}
  }
- input.turnRemaining=Math.max(0,(input.turnRemaining||0)-dt);
- input.turnCooldown=Math.max(0,(input.turnCooldown||0)-dt);
- if(!blocker){input.bypassKey=null;input.bypassSide=0;input.turnRemaining=0}
- else{
-  if(input.bypassKey!==blocker.key&&input.bypassKey!==blocker){
-   let bestSide=1,bestScore=-Infinity;
-   for(const sign of [1,-1]){
-    const qx=p.x+fx*Math.max(1,bestAlong)+sideX*sign*(radiusOf(blocker)+radius+.9);
-    const qz=p.z+fz*Math.max(1,bestAlong)+sideZ*sign*(radiusOf(blocker)+radius+.9);
-    let clearance=99;
-    for(const o of records||[]){if(o===blocker)continue;const gap=Math.hypot(qx-o.x,qz-o.z)-radiusOf(o);clearance=Math.min(clearance,gap)}
-    if(clearance>bestScore){bestScore=clearance;bestSide=sign}
-   }
-   input.bypassKey=blocker.key||blocker;input.bypassSide=bestSide;
+ if(!blocker){input.bypassKey=null;input.bypassSide=0}
+ else if(input.bypassKey!==(blocker.key||blocker)){
+  let bestSide=1,bestScore=-Infinity;
+  for(const sign of [1,-1]){
+   const qx=p.x+fx*Math.max(1,bestAlong)+sideX*sign*(radiusOf(blocker)+radius+.9);
+   const qz=p.z+fz*Math.max(1,bestAlong)+sideZ*sign*(radiusOf(blocker)+radius+.9);
+   let clearance=99;
+   for(const o of records||[]){if(o===blocker)continue;const gap=Math.hypot(qx-o.x,qz-o.z)-radiusOf(o);clearance=Math.min(clearance,gap)}
+   if(clearance>bestScore){bestScore=clearance;bestSide=sign}
   }
-  if(input.turnRemaining<=0&&input.turnCooldown<=0){
-   input.turnRemaining=THREE.MathUtils.clamp((radiusOf(blocker)+radius+.9)*1.65/spd,.28,1.35);
-   input.turnCooldown=input.turnRemaining+.22;
-  }
+  input.bypassKey=blocker.key||blocker;input.bypassSide=bestSide;
  }
- keys.w=true;
- if(blocker&&input.turnRemaining>0){if(input.bypassSide<0)keys.a=true;else keys.d=true}
- const steer=blocker&&input.turnRemaining>0?input.bypassSide*.95:0;
- let mx=fx+sideX*steer,mz=fz+sideZ*steer,ml=Math.hypot(mx,mz)||1;mx/=ml;mz/=ml;
- const targetYaw=Math.atan2(fx,fz),yawDelta=Math.atan2(Math.sin(targetYaw-input.yaw),Math.cos(targetYaw-input.yaw));
- mouse.dx=yawDelta;mouse.dy=0;input.yaw+=THREE.MathUtils.clamp(yawDelta,-3.2*dt,3.2*dt);
+ const targetYaw=Math.atan2(fx,fz);
+ let moveX=fx,moveZ=fz,lookDelta=0;
+ if(blocker){
+  const steerYaw=targetYaw+input.bypassSide*.78;
+  lookDelta=Math.atan2(Math.sin(steerYaw-input.lookYaw),Math.cos(steerYaw-input.lookYaw));
+  if(Math.abs(lookDelta)<.05)lookDelta=0;
+  else input.lookYaw+=THREE.MathUtils.clamp(lookDelta,-3.2*dt,3.2*dt);
+  moveX=Math.sin(input.lookYaw);moveZ=Math.cos(input.lookYaw);
+ }else{
+  input.lookYaw=targetYaw;
+ }
+ input.lookDelta=lookDelta;mouse.dx=lookDelta;mouse.dy=0;
  const step=Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;
- if(step>1e-6)moveStep(mx*step,mz*step);
+ if(step>1e-6)moveStep(moveX*step,moveZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
  ud.moving=moved;ud._gait=moved?1:0;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
- ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"virtual-wasd",keys:{...keys},turnRemaining:input.turnRemaining,side:input.bypassSide};
+ ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"screen-space",blocked:!!blocker,lookDelta,side:input.bypassSide};
  return moved;
 }
 function moveAIOnSamples(actor,target,speed,r,dt){return virtualKeyboardMove(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
