@@ -308,11 +308,20 @@ const dx=goal.x-p.x,dz=goal.z-p.z,distance=Math.hypot(dx,dz),travelSpeed=Math.ma
  const lookAhead=Math.min(1,t+Math.max(.08,travelSpeed*dt/Math.sqrt(ll)));
  const tx=a.x+vx*lookAhead,tz=a.z+vz*lookAhead,wx=tx-p.x,wz=tz-p.z,wd=Math.hypot(wx,wz);
  path._trailSegment=seg;
- let moved=false;
+ let moved=false,steerX=wx/(wd||1),steerZ=wz/(wd||1);
+ const velocity=ud._persistentNpcVelocity||(ud._persistentNpcVelocity={x:0,z:0,blockedTime:0});
+ const velocityLength=Math.hypot(velocity.x,velocity.z);
+ if(velocityLength>.001&&velocity.blockedTime<.5){
+  const blendX=steerX*.78+(velocity.x/velocityLength)*.22,blendZ=steerZ*.78+(velocity.z/velocityLength)*.22,blendLength=Math.hypot(blendX,blendZ)||1;
+  steerX=blendX/blendLength;steerZ=blendZ/blendLength;
+ }
  if(wd>.001){
   const step=Math.min(wd,travelSpeed*dt);
-  moveStep(wx/wd*step,wz/wd*step);
-  moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+  moveStep(steerX*step,steerZ*step);
+  const actualX=p.x-bx,actualZ=p.z-bz,actualLength=Math.hypot(actualX,actualZ);
+  moved=actualLength>.001;
+  if(moved){velocity.x=actualX/actualLength;velocity.z=actualZ/actualLength;velocity.blockedTime=0;}
+  else{velocity.blockedTime=(velocity.blockedTime||0)+dt;if(velocity.blockedTime>=.5){velocity.x=0;velocity.z=0;}}
  }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  path.isSteering=false;path.direction={x:wx/(wd||1),z:wz/(wd||1)};path.repulsionDirection=null;ud.isSteering=false;
