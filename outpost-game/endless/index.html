@@ -466,6 +466,26 @@ function perlinRangeNoise1D(x){
  const a=hash(i),b=hash(i+1);
  return a+(b-a)*t;
 }
+function perlinCrowdTarget(actor,candidates,current,now,positionOf){
+ const p=actor?.position||actor?.root?.position||actor?.group?.position;
+ const alive=t=>!!t&&!!positionOf(t)&&Number.isFinite(positionOf(t).x)&&Number.isFinite(positionOf(t).z)&&(!t.survivor||(!t.survivor.respawnAt&&t.survivor.health>0));
+ const within=candidates.filter(t=>alive(t)&&Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=45);
+ const currentValid=alive(current)&&Math.hypot(positionOf(current).x-p.x,positionOf(current).z-p.z)<=45;
+ const ud=actor.userData||(actor.userData={});
+ if(within.length<=1){
+  ud._perlinCrowdNext=0;
+  return currentValid?current:(within[0]||null);
+ }
+ if(!currentValid||!within.includes(current)||now>=(ud._perlinCrowdNext||0)){
+  let pool=within.filter(t=>t!==current);if(!pool.length)pool=within;
+  const seed=ud._perlinCrowdSeed??(ud._perlinCrowdSeed=(actor.id||1)*.137+Math.random()*10);
+  const n=perlinRangeNoise1D(now*.00023+seed);
+  const index=Math.min(pool.length-1,Math.floor((n+1)*.5*pool.length));
+  ud._perlinCrowdNext=now+1400+(perlinRangeNoise1D(now*.00011+seed+19)+1)*1900;
+  return pool[index];
+ }
+ return current;
+}
 function enemyTargetInRange(actor,target,now){
  const ud=actor.userData||(actor.userData={});
  if(!Number.isFinite(ud._rangeNoiseSeed))ud._rangeNoiseSeed=Math.random()*10000;
@@ -482,7 +502,7 @@ function enemyTargetInRange(actor,target,now){
  return Number.isFinite(target.x)&&Number.isFinite(target.z);
 }
 
-function chooseTarget(){const now=performance.now(),list=[{x:player.x,y:player.y,z:player.z,type:'player',obj:player},...allies.filter(a=>a.alive).map(a=>({x:a.group.position.x,y:a.group.position.y,z:a.group.position.z,type:'survivor',obj:a}))].filter(t=>enemyTargetInRange(rake,t,now));if(rakeTarget){const stillValid=list.find(t=>t.type===rakeTarget.type&&t.obj===rakeTarget.obj);if(stillValid&&!rake.userData?._perlinRetarget)return stillValid}if(rake.userData)rake.userData._perlinRetarget=false;return list.length?list[Math.floor(Math.random()*list.length)]:null}
+function chooseTarget(){const now=performance.now(),list=[{x:player.x,y:player.y,z:player.z,type:'player',obj:player},...allies.filter(a=>a.alive).map(a=>({x:a.group.position.x,y:a.group.position.y,z:a.group.position.z,type:'survivor',obj:a}))].filter(t=>enemyTargetInRange(rake,t,now));const current=list.find(t=>t.obj===rakeTarget?.obj)||null;return perlinCrowdTarget(rake,list,current,now,t=>t)}
 function updateRake(dt){if(!rake)return;if(!nightPhase||!rake.visible){const ud=rake.userData||(rake.userData={});ud._npcMoveVelocity||(ud._npcMoveVelocity=new THREE.Vector3());ud._npcMoveVelocity.set(0,0,0);ud._vectorNodeField&&(ud._vectorNodeField.nodes=[]);return;}$('threat').textContent='ACTIVE';if(!rakeSpawned){const spawn=findRakeSpawn(player.x,player.z);if(!spawn)return;rake.position.set(spawn.x,rake.userData.groundOffset||0,spawn.z);rakeSpawned=true;rakeLastSeen=elapsed}const liveTarget=chooseTarget();rakeTarget=liveTarget||rake.path?.lastKnownGoal;if(!rakeTarget)return;const dx=rakeTarget.x-rake.position.x,dz=rakeTarget.z-rake.position.z,d=Math.hypot(dx,dz);if(d<38)rakeLastSeen=elapsed;const speed=elapsed-rakeLastSeen<18?5.3:2.1;const rakeGoal=new THREE.Vector3(rakeTarget.x,rakeTarget.y??0,rakeTarget.z);moveAIOnSamples(rake,rakeGoal,speed,.8,dt);playRake(d<3?'attack':speed>3?'run':'walk');rakeAttack-=dt;if(liveTarget&&d<2.1&&rakeAttack<=0){rakeAttack=1.5;if(rakeTarget.type==='player'){player.hp-=28;$('health').textContent=Math.max(0,player.hp);notice('THE RAKE HIT YOU');if(player.hp<=0){player.hp=100;const spawn=randomSpawnNear(player.x,player.z,22,42,.38,allies.filter(a=>a.alive).map(a=>a.group.position));if(spawn){player.x=spawn.x;player.z=spawn.z;updateChunks(player);notice('YOU WOKE UP SOMEWHERE ELSE IN THE FOREST')}else notice('NO SAFE RESPAWN FOUND — TRYING AGAIN')}updateHUD()}else{const a=rakeTarget.obj;a.hp-=30;if(a.hp<=0)eliminateSurvivor(a)}}}
 function updatePlayer(dt){const f=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),r=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),v=new THREE.Vector3();if(keys.KeyW)v.add(f);if(keys.KeyS)v.sub(f);if(keys.KeyD)v.add(r);if(keys.KeyA)v.sub(r);if(v.lengthSq()){v.normalize();const speed=keys.ShiftLeft||keys.ShiftRight?9:5.5;[player.x,player.z]=moveXZ(player.x,player.z,v.x*speed*dt,v.z*speed*dt,.38)}applyActorGravity(player,dt);camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0);camera.position.set(player.x,player.y+1.7,player.z);updateAudioListener()}
 function updateHUD(){$('survivors').textContent=allies.filter(a=>a.alive).length+' / '+allies.length}
