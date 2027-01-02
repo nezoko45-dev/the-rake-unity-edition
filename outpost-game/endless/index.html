@@ -240,7 +240,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
    }
    if(!hit)break;
    const {si,a,b,o}=hit;
-   let best=null,bestScore=Infinity;
+   let best=null,candidates=[];
    const base=Math.max(.3,bodyRadius*.35);
    for(const scale of [1,1.18,1.42,1.75,2.15,2.6,3.2]){
     const ring=base*scale;
@@ -250,9 +250,9 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
      if(!pointClear(c)||!segmentClear(a,c))continue;
      const remaining=segmentClear(c,b)?0:1;
      const score=Math.hypot(c.x-a.x,c.z-a.z)+Math.hypot(b.x-c.x,b.z-c.z)+remaining*2+Math.hypot(c.x-goal.x,c.z-goal.z)*.08;
-     if(score<bestScore){bestScore=score;best=c;}
+     candidates.push(c);
     }
-    if(best)break;
+    if(candidates.length){best=candidates[Math.floor(Math.random()*candidates.length)];break;}
    }
    if(!best){valid=false;break;}
    points.splice(si+1,0,best);
