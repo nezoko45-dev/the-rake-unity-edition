@@ -357,10 +357,12 @@ function waypointChainTarget(actor,target,spacing=5,reach=1.05){
  const finite=q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z);
  if(finite(target)){
   const y=Number.isFinite(target.y)?target.y:0;
-  const moved=!path.lastKnownGoal||Math.hypot(target.x-path.lastKnownGoal.x,target.z-path.lastKnownGoal.z)>2.6;
+  const moved=!path._chainTarget||Math.hypot(target.x-path._chainTarget.x,target.z-path._chainTarget.z)>2.6;
   path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());
   path.lastKnownGoal.set(target.x,y,target.z);
   if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved){
+   path._chainTarget||(path._chainTarget=new THREE.Vector3());
+   path._chainTarget.set(target.x,y,target.z);
    const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/spacing));
    path.waypoints=[];
    for(let i=1;i<=count;i++){const f=i/count;path.waypoints.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
