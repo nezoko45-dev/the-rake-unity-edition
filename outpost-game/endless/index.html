@@ -272,7 +272,7 @@ function waypointBuildObstacleRoute(start,goal,records,actorRadius=.4){
  let cursor={x:start.x,z:start.z};
  for(let pass=0;pass<10;pass++){
   const hit=blocked(cursor,goal);if(!hit)break;
-  const o=hit.o,dx=goal.x-cursor.x,dz=goal.z-cursor.z,len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len,nx=-uz,nz=ux,r=waypointObstacleRadius(o,actorRadius),along=Math.max(.35,r*.72),side=r*1.18;
+  const o=hit.o,dx=goal.x-cursor.x,dz=goal.z-cursor.z,len=Math.hypot(dx,dz)||1,ux=dx/len,uz=dz/len,nx=-uz,nz=ux,r=waypointObstacleRadius(o,actorRadius),along=Math.max(.35,r*.72),side=r*1.65;
   const cx=o.x,cz=o.z,options=[];
   for(const sign of [1,-1]){
    const entry={x:cx-ux*along+nx*side*sign,z:cz-uz*along+nz*side*sign};
@@ -296,17 +296,17 @@ function waypointChainTarget(actor,target,spacing=5,reach=1.05,records=[],actorR
  const finite=q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z);
  if(finite(target)){
   const y=Number.isFinite(target.y)?target.y:0;
-  const moved=!path._chainTarget||Math.hypot(target.x-path._chainTarget.x,target.z-path._chainTarget.z)>2.6;
+  const moved=!path._chainTarget||Math.hypot(target.x-path._chainTarget.x,target.z-path._chainTarget.z)>2.6,obstaclesChanged=path._chainObstacleCount!==(records||[]).length,refreshRoute=now-(path.builtAt||0)>1500;
   path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());
   path.lastKnownGoal.set(target.x,y,target.z);
-  if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved){
+  if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved||obstaclesChanged||refreshRoute){
    path._chainTarget||(path._chainTarget=new THREE.Vector3());
    path._chainTarget.set(target.x,y,target.z);
    const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/spacing));
    const coarse=[];for(let i=1;i<=count;i++){const f=i/count;coarse.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
    path.waypoints=[];let cursor=new THREE.Vector3(p.x,y,p.z);
    for(const point of coarse){const detours=waypointBuildObstacleRoute(cursor,point,records,actorRadius);for(const detour of detours)path.waypoints.push(detour);cursor=point;}
-   path.waypointIndex=0;path.completed=false;path.builtAt=now;
+   path.waypointIndex=0;path.completed=false;path.builtAt=now;path._chainObstacleCount=(records||[]).length;
   }
  }
  const goal=path.lastKnownGoal||target;
