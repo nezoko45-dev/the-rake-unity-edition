@@ -410,7 +410,8 @@ function enemyTargetInRange(actor,target,now){
  const u=perlinRangeNoise1D(now*.00042+ud._rangeNoiseSeed);
  if(u<=.12){ud._rangeDropout=true;return false}
  ud._rangeDropout=false;
- const range=u>=.999?Infinity:-Math.log1p(-u)*48;
+ // Detection has no distance cap: Perlin controls dropout timing, not maximum range.
+ const range=Infinity;
  const dx=target.x-actor.position.x,dz=target.z-actor.position.z;
  return Math.hypot(dx,dz)<=range;
 }
