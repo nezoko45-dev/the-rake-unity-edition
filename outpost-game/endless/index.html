@@ -391,6 +391,9 @@ function enemyTargetInRange(actor,target,now){
  const ud=actor.userData||(actor.userData={});
  if(!Number.isFinite(ud._rangeNoiseSeed))ud._rangeNoiseSeed=Math.random()*10000;
  const u=perlinRangeNoise1D(now*.00011+ud._rangeNoiseSeed);
+ // A low Perlin trough briefly collapses detection range to zero and drops the lock.
+ if(u<=.045){ud._rangeDropout=true;return false}
+ ud._rangeDropout=false;
  const range=u>=1?Infinity:-Math.log1p(-u)*35;
  const dx=target.x-actor.position.x,dz=target.z-actor.position.z;
  return Math.hypot(dx,dz)<=range;
