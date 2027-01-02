@@ -261,6 +261,38 @@ function plainDirectMove(actor,target,speed,dt,moveStep){
  return moved;
 }
 
+function updateScreenSampleGizmo(actor,records,radius,chosenX,chosenZ,blocked){
+ if(!window.__screenSampleGizmos||!actor?.position)return;
+ const ud=actor.userData||(actor.userData={}),now=performance.now();
+ if(now-(ud._screenSampleGizmoAt||0)<180)return;
+ ud._screenSampleGizmoAt=now;
+ let group=ud._screenSampleGizmo;
+ if(!group){group=new THREE.Group();group.name="NPC_500_Angle_Samples";scene.add(group);ud._screenSampleGizmo=group}
+ const count=500,reach=3.2,positions=new Float32Array(count*6),colors=new Float32Array(count*6);
+ const p=actor.position,baseY=(p.y||0)+.22;
+ for(let i=0;i<count;i++){
+  const a=i*Math.PI*2/count,x=Math.sin(a),z=Math.cos(a),offset=i*6;
+  positions[offset]=p.x;positions[offset+1]=baseY;positions[offset+2]=p.z;
+  positions[offset+3]=p.x+x*reach;positions[offset+4]=baseY;positions[offset+5]=p.z+z*reach;
+  const dot=x*chosenX+z*chosenZ,chosen=dot>.999;
+  const red=chosen?1:(blocked?.95:.25),green=chosen?.9:.55,blue=chosen?.2:1;
+  for(let k=0;k<2;k++){colors[offset+k*3]=red;colors[offset+k*3+1]=green;colors[offset+k*3+2]=blue}
+ }
+ let line=group.userData.lines;
+ if(!line){
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute("position",new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute("color",new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
+  line=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.72,depthTest:false}));
+  line.renderOrder=30;group.add(line);group.userData.lines=line;
+ }else{
+  line.geometry.attributes.position.array.set(positions);line.geometry.attributes.position.needsUpdate=true;
+  line.geometry.attributes.color.array.set(colors);line.geometry.attributes.color.needsUpdate=true;
+ }
+ group.visible=true;
+}
+window.__screenSampleGizmos=window.__screenSampleGizmos||false;
+window.addEventListener("keydown",e=>{if(e.code==="KeyG"&&!e.repeat){window.__screenSampleGizmos=!window.__screenSampleGizmos;scene?.traverse(o=>{if(o?.name==="NPC_500_Angle_Samples")o.visible=window.__screenSampleGizmos;});}});
 function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const goal=target?(target.position||target.pos||target):null;
@@ -270,46 +302,53 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  const input=ud.softwareInput||(ud.softwareInput={keyboard:{w:false,a:false,s:false,d:false},mouse:{dx:0,dy:0,buttons:{left:false,right:false}},lookYaw:Number.isFinite(actor.rotation?.y)?actor.rotation.y:Math.atan2(dx,dz),lookDelta:0,bypassKey:null,bypassSide:0});
  const keys=input.keyboard,mouse=input.mouse;
  keys.w=true;keys.a=keys.s=keys.d=false;mouse.buttons.left=mouse.buttons.right=false;
- if(distance<=.15){keys.w=false;input.lookDelta=0;mouse.dx=mouse.dy=0;if(actor.path)actor.path.completed=true;ud._softwareInputNavigation={active:false,arrived:true,mode:"screen-space"};return false}
+ if(distance<=.15){keys.w=false;input.lookDelta=0;mouse.dx=mouse.dy=0;if(actor.path)actor.path.completed=true;ud._softwareInputNavigation={active:false,arrived:true,mode:"screen-space-500"};return false}
  if(actor.path)actor.path.completed=false;
- const fx=dx/distance,fz=dz/distance,sideX=-fz,sideZ=fx,spd=Math.max(.5,Number(speed)||0);
+ const fx=dx/distance,fz=dz/distance,spd=Math.max(.5,Number(speed)||0),list=records||[];
  const radiusOf=o=>(Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Math.max(.45,Number(o.r)||.6))+radius;
  let blocker=null,bestAlong=Infinity;
- for(const o of records||[]){
+ for(const o of list){
   if(!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
-  const ox=o.x-p.x,oz=o.z-p.z,along=ox*fx+oz*fz,lateral=Math.abs(ox*sideX+oz*sideZ),clearance=radiusOf(o);
+  const ox=o.x-p.x,oz=o.z-p.z,along=ox*fx+oz*fz,lateral=Math.abs(ox*fz-oz*fx),clearance=radiusOf(o);
   if(along>-.25&&along<Math.max(4.5,clearance+2.4)&&lateral<clearance+.75&&along<bestAlong){blocker=o;bestAlong=along}
  }
- if(!blocker){input.bypassKey=null;input.bypassSide=0}
- else if(input.bypassKey!==(blocker.key||blocker)){
-  let bestSide=1,bestScore=-Infinity;
-  for(const sign of [1,-1]){
-   const qx=p.x+fx*Math.max(1,bestAlong)+sideX*sign*(radiusOf(blocker)+radius+.9);
-   const qz=p.z+fz*Math.max(1,bestAlong)+sideZ*sign*(radiusOf(blocker)+radius+.9);
-   let clearance=99;
-   for(const o of records||[]){if(o===blocker)continue;const gap=Math.hypot(qx-o.x,qz-o.z)-radiusOf(o);clearance=Math.min(clearance,gap)}
-   if(clearance>bestScore){bestScore=clearance;bestSide=sign}
-  }
-  input.bypassKey=blocker.key||blocker;input.bypassSide=bestSide;
- }
- const targetYaw=Math.atan2(fx,fz);
  let moveX=fx,moveZ=fz,lookDelta=0;
  if(blocker){
-  const steerYaw=targetYaw+input.bypassSide*.78;
-  lookDelta=Math.atan2(Math.sin(steerYaw-input.lookYaw),Math.cos(steerYaw-input.lookYaw));
+  const samples=500,horizon=Math.max(2.8,Math.min(4.8,spd*.8)),stepLen=Math.min(horizon,Math.max(1.8,distance));
+  let bestScore=-Infinity,bestX=fx,bestZ=fz,bestClear=-Infinity;
+  for(let i=0;i<samples;i++){
+   const a=i*Math.PI*2/samples,cx=Math.sin(a),cz=Math.cos(a);
+   let blocked=false,minClear=8;
+   for(const o of list){
+    if(!Number.isFinite(o.x)||!Number.isFinite(o.z))continue;
+    const ox=o.x-p.x,oz=o.z-p.z,along=ox*cx+oz*cz;
+    if(along<-.15||along>stepLen)continue;
+    const lateral=Math.abs(ox*cz-oz*cx),clearance=radiusOf(o)-along*.04;
+    minClear=Math.min(minClear,lateral-clearance);
+    if(lateral<clearance+.12){blocked=true;break}
+   }
+   const alignment=cx*fx+cz*fz;
+   const score=(blocked?-12:0)+alignment*2.4+Math.max(-3,Math.min(3,minClear))*.65;
+   if(score>bestScore){bestScore=score;bestX=cx;bestZ=cz;bestClear=minClear}
+  }
+  moveX=bestX;moveZ=bestZ;
+  const desiredYaw=Math.atan2(moveX,moveZ);
+  lookDelta=Math.atan2(Math.sin(desiredYaw-input.lookYaw),Math.cos(desiredYaw-input.lookYaw));
   if(Math.abs(lookDelta)<.05)lookDelta=0;
   else input.lookYaw+=THREE.MathUtils.clamp(lookDelta,-3.2*dt,3.2*dt);
-  moveX=Math.sin(input.lookYaw);moveZ=Math.cos(input.lookYaw);
+  const yaw=Math.atan2(moveX,moveZ);moveX=Math.sin(yaw);moveZ=Math.cos(yaw);
+  input.bypassKey=blocker.key||blocker;input.bypassSide=Math.sign(moveX*fz-moveZ*fx);
  }else{
-  input.lookYaw=targetYaw;
+  input.bypassKey=null;input.bypassSide=0;input.lookYaw=Math.atan2(fx,fz);
  }
  input.lookDelta=lookDelta;mouse.dx=lookDelta;mouse.dy=0;
+ updateScreenSampleGizmo(actor,list,radius,moveX,moveZ,!!blocker);
  const step=Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;
  if(step>1e-6)moveStep(moveX*step,moveZ*step);
  const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
  ud.moving=moved;ud._gait=moved?1:0;
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
- ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"screen-space",blocked:!!blocker,lookDelta,side:input.bypassSide};
+ ud._softwareInputNavigation={active:moved,arrived:distance<=step+.15,mode:"screen-space-500",blocked:!!blocker,samples:blocker?500:0,lookDelta,side:input.bypassSide};
  return moved;
 }
 function moveAIOnSamples(actor,target,speed,r,dt){return virtualKeyboardMove(actor,target,speed,dt,rakeObstacleRecords(),r,(dx,dz)=>{const ox=actor.position.x,oz=actor.position.z;const candidates=[moveXZ(ox,oz,dx,dz,r),moveXZ(ox,oz,dx,0,r),moveXZ(ox,oz,0,dz,r)];let best=candidates[0],bestProgress=-Infinity;for(const [cx,cz] of candidates){const progress=(cx-ox)*dx+(cz-oz)*dz;const displacement=Math.hypot(cx-ox,cz-oz);const score=progress+displacement*.0001;if(score>bestProgress){bestProgress=score;best=[cx,cz]}}actor.position.x=best[0];actor.position.z=best[1]});}
