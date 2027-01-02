@@ -360,7 +360,7 @@ function waypointChainTarget(actor,target,spacing=5,reach=1.05){
   const moved=!path.lastKnownGoal||Math.hypot(target.x-path.lastKnownGoal.x,target.z-path.lastKnownGoal.z)>2.6;
   path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());
   path.lastKnownGoal.set(target.x,y,target.z);
-  if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved||now-(path.builtAt||0)>2600||path.completed){
+  if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved||now-(path.builtAt||0)>2600){
    const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/spacing));
    path.waypoints=[];
    for(let i=1;i<=count;i++){const f=i/count;path.waypoints.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
